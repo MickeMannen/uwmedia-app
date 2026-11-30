@@ -13,7 +13,6 @@ import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
-import 'package:uwmedia_app/pages/shared/tank_names.dart';
 
 /// The folder settings the page sets, by kind.
 const folderKinds = {
@@ -34,11 +33,16 @@ class AdvancedController extends ChangeNotifier {
     required this.dataDir,
     required this.finder,
     required this.onUnitsChanged,
+    this.capabilities = const Capabilities(desktop: true),
   }) {
     refreshTools();
   }
 
   final ConfigStore config;
+
+  /// What the system can do: says which video engine is in force when
+  /// none was chosen.
+  final Capabilities capabilities;
   final String home;
   final Directory Function() dataDir;
   final ToolFinder Function() finder;
@@ -82,16 +86,16 @@ class AdvancedController extends ChangeNotifier {
 
   /// Which engine writes the videos on a desktop that has two
   /// ([videoEngineKey]).
-  String get videoEngine =>
-      config.settings()[videoEngineKey] == videoEngineNative
-      ? videoEngineNative
-      : videoEngineFfmpeg;
+  String get videoEngine => videoEngineIn(config.settings(), capabilities);
 
   set videoEngine(String value) {
     if (value == videoEngine) {
       return;
     }
     _update({videoEngineKey: value});
+    // The page shows the choice (it was saved, and the list kept showing
+    // the engine before it: owner, 2026-11-30, on Windows).
+    notifyListeners();
   }
 
   // -- units ---------------------------------------------------------------
@@ -126,9 +130,6 @@ class AdvancedController extends ChangeNotifier {
 
   /// The folder of the user's `color.yaml`.
   String get colorDirText => p.dirname(config.colorYamlPath);
-
-  /// Where the tank names are kept.
-  String get tankNamesPathText => config.configYamlPath;
 
   /// [path] as its row shows it: short when it is in the app's own folders
   /// (spec §10.113). The path itself is the row's tooltip.
@@ -195,12 +196,6 @@ class AdvancedController extends ChangeNotifier {
     await refreshTools();
   }
 
-  // -- the tank sensor names ---------------------------------------------------
-
-  /// The sensors' names (shared with the phones' Settings page).
-  late final TankNamesEditor tanks = TankNamesEditor(config: config)
-    ..addListener(notifyListeners);
-
   bool _disposed = false;
 
   @override
@@ -213,7 +208,6 @@ class AdvancedController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    tanks.dispose();
     super.dispose();
   }
 }

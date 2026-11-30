@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/pages/settings/settings_controller.dart';
-import 'package:uwmedia_app/pages/shared/tank_names.dart';
 import 'package:uwmedia_app/pages/shared/watermarks_section.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
@@ -60,21 +59,6 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     controller?.dispose();
     super.dispose();
-  }
-
-  // The sensors of the dive logs the app keeps (spec §10.104).
-  Future<void> _tankNames() async {
-    final c = controller!;
-    c.tanks.open();
-    unawaited(c.tanks.readKept(widget.services.logStore.folder.path));
-    await showDialog<void>(
-      context: context,
-      builder: (context) => TankNamesDialog(
-        editor: c.tanks,
-        units: c.units,
-        onSaved: widget.services.tankNamesSaved,
-      ),
-    );
   }
 
   Widget _choice<T>(
@@ -146,24 +130,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           WatermarksSection(services: widget.services),
-          SectionCard(
-            title: 'Tank sensors',
-            children: [
-              const MutedText(
-                'Name your Garmin tank sensors and set their order: an '
-                "overlay's primary tank is the first one listed that the "
-                'dive has.',
-                size: 13,
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton(
-                  onPressed: _tankNames,
-                  child: const Text('Tank Sensor Names…'),
-                ),
-              ),
-            ],
-          ),
           if (c.statusText.isNotEmpty) MutedText(c.statusText, size: 13),
         ],
       ),

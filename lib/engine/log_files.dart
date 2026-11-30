@@ -3,12 +3,14 @@
 /// of a set of files with a warning per file that gave none.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/model/dive_choice.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 
 /// The dives read and the warnings, one per file that could not be read
@@ -76,6 +78,30 @@ String _reason(Object e) => switch (e) {
   _ => '$e',
 };
 
+/// The file in a folder of logs that holds which log counts when two
+/// computers logged the same dive (spec §10.129; hidden, so no log).
+const diveChoiceFile = '.dive_choice.json';
+
+/// The choice kept in [folder]; none when there is no such file.
+DiveChoice diveChoiceIn(String folder) {
+  try {
+    return DiveChoice.fromJson(
+      jsonDecode(File(p.join(folder, diveChoiceFile)).readAsStringSync()),
+    );
+  } on Object {
+    return const DiveChoice();
+  }
+}
+
+/// [choice] kept in [folder].
+void writeDiveChoice(String folder, DiveChoice choice) {
+  Directory(folder).createSync(recursive: true);
+  final target = p.join(folder, diveChoiceFile);
+  File('$target.new')
+    ..writeAsStringSync(jsonEncode(choice.toJson()), flush: true)
+    ..renameSync(target);
+}
+
 /// The log files of [folder] (not its subfolders, not hidden files), by
 /// name whatever the case.
 List<String> logFilesIn(String folder) {
@@ -85,15 +111,24 @@ List<String> logFilesIn(String folder) {
     if (entry is! File || name.startsWith('.')) {
       continue;
     }
-    if (isLogFile(entry.path, _head(entry))) {
+    if (isLogFileAt(entry.path)) {
       found.add(entry.path);
     }
   }
-  return found..sort(
+  return sortLogFiles(found);
+}
+
+/// [paths] by their file names whatever the case, as [logFilesIn] gives
+/// them.
+List<String> sortLogFiles(List<String> paths) => paths
+  ..sort(
     (a, b) =>
         p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase()),
   );
-}
+
+/// Whether the file at [path] is a log the app reads, told by its name
+/// and its first bytes.
+bool isLogFileAt(String path) => isLogFile(path, _head(File(path)));
 
 // The first bytes of a file, which tell an XML or CSV log from others.
 Uint8List _head(File file) {

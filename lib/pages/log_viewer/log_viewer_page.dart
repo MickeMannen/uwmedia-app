@@ -85,16 +85,11 @@ class LogViewerPage extends StatefulWidget {
 }
 
 class _LogViewerPageState extends State<LogViewerPage> {
-  late final LogViewerController controller = widget.reader == null
-      ? LogViewerController(
-          config: widget.services.config,
-          home: widget.services.home,
-        )
-      : LogViewerController(
-          config: widget.services.config,
-          home: widget.services.home,
-          reader: widget.reader!,
-        );
+  late final LogViewerController controller = LogViewerController(
+    config: widget.services.config,
+    home: widget.services.home,
+    reader: widget.reader,
+  );
   final _listFocus = FocusNode();
   final _filter = TextEditingController();
   bool samplesOpen = false;
@@ -494,7 +489,8 @@ class _LogViewerPageState extends State<LogViewerPage> {
           ],
         ),
         Text(
-          d?.title ?? 'No dive selected',
+          d?.title ??
+              (c.loadingDive ? 'Reading the dive…' : 'No dive selected'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(

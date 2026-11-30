@@ -33,6 +33,9 @@ void main() {
       [
         ['vibrance', 'Vibrance', 0.0, 2.0, 0.0, false],
         ['contrast', 'Contrast', 0.0, 1.0, 0.0, false],
+        // After the balance (spec §10.134).
+        ['red_push', 'Red Push', -0.4, 0.4, 0.0, false],
+        ['blue_push', 'Blue Push', -0.4, 0.4, 0.0, false],
       ],
     );
     expect(colorSliderScale, reference['slider_scale']);
@@ -53,6 +56,6 @@ void main() {
     final fromTable = ColorProfile.fromMap(values);
     const builtIn = ColorProfile();
     expect(fromTable.toMap(), builtIn.toMap());
-    expect(colorParamsByKey.length, 28);
+    expect(colorParamsByKey.length, 30);
   });
 }

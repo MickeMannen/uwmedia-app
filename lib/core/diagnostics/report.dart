@@ -17,6 +17,25 @@ String logLine(DateTime at, String source, String text) {
   return '$stamp [$source] $flat';
 }
 
+/// Where a report is sent by mail (owner, 2026-11-30).
+const contactAddress = 'contact@uwmedia.app';
+
+/// The mail a report is pasted into: to [contactAddress], with the app's
+/// [version] in its subject. The report itself is not in it (a mail link
+/// holds a few thousand characters at most on some systems): it is on the
+/// clipboard, and the mail says where to paste it.
+Uri reportMailUri(String version) {
+  String part(String text) => Uri.encodeComponent(text);
+  final subject =
+      'UWMedia problem report${version.isEmpty ? '' : ' ($version)'}';
+  const body =
+      'What I did:\n\n\nWhat I expected:\n\n\n'
+      'The report (paste it here; it was copied when this mail opened):\n\n';
+  return Uri.parse(
+    'mailto:$contactAddress?subject=${part(subject)}&body=${part(body)}',
+  );
+}
+
 /// The report: the [facts] (name and value, in order), then the [log]'s
 /// last [reportLogLines] lines.
 String reportText(Map<String, String> facts, List<String> log) {

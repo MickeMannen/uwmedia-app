@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
@@ -24,10 +25,11 @@ import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_choice.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/units/units.dart';
+import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_run.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
@@ -35,6 +37,8 @@ import 'package:uwmedia_app/engine/desktop/overlay_run.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/desktop/wipe_run.dart';
 import 'package:uwmedia_app/engine/dive_cache.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
+import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
@@ -81,6 +85,15 @@ class OverlayInstance {
       );
 }
 
+/// What the log says of the profile Auto chose for the photo [name].
+String autoPhotoMessage(String name, AutoColor choice) =>
+    '$name: $autoProfileName chose ${choice.summary}';
+
+/// What a run says of a video under Auto.
+String autoVideoMessage(String name) =>
+    '$name: $autoProfileName chooses for photos; a video is corrected with '
+    '$autoBaseProfileName.';
+
 /// What the page asks of a run.
 class ColorBatchSettings {
   const ColorBatchSettings({
@@ -91,6 +104,7 @@ class ColorBatchSettings {
     this.keptLogsDir,
     this.colorProfileName,
     this.colorProfile,
+    this.autoColor = false,
     this.overlays = const [],
     this.filenameFormat,
     this.noOverwrite = false,
@@ -128,6 +142,11 @@ class ColorBatchSettings {
   /// correction.
   final String? colorProfileName;
   final ColorProfile? colorProfile;
+
+  /// "Auto": each photo gets a profile of its own, worked out from the
+  /// picture and starting from [colorProfile] (`autoColorFor`). A video
+  /// takes [colorProfile] as it is so far.
+  final bool autoColor;
   final List<OverlayInstance> overlays;
 
   /// The name pattern; `null` keeps each source's name.
@@ -241,7 +260,12 @@ Future<LoadedDives> loadDiveSources(
     dives.addAll(loaded.dives);
     messages.addAll(loaded.messages);
   }
-  return (dives: dives, messages: messages);
+  // Where two computers logged one dive, the log the user wants (spec
+  // §10.129), across the kept logs and the folder.
+  return (
+    dives: kept == null ? dives : chosenDives(dives, diveChoiceIn(kept)),
+    messages: messages,
+  );
 }
 
 /// The dives [loadDiveLogs] gives for [folder], through the app's cache
@@ -259,7 +283,9 @@ Future<LoadedDives> loadDiveLogsOffThread(
   ]..sort();
   final files = await diveCache.files(paths, tanks);
   return (
-    dives: [for (final file in files) ...?file.dives],
+    dives: chosenDives([
+      for (final file in files) ...?file.dives,
+    ], diveChoiceIn(folder)),
     messages: [
       for (final (i, file) in files.indexed)
         if (file.raw != null)
@@ -339,6 +365,9 @@ class ColorBatch {
     this.tanks,
     this.units = UnitSystem.metric,
     this.native,
+    this.nativeFrames = true,
+    this.nativeFallback = false,
+    this.nativeMovingCrop = true,
     int? workers,
   }) : workers = workers ?? math.min(4, Platform.numberOfProcessors);
 
@@ -348,6 +377,20 @@ class ColorBatch {
   /// video with nothing to change is copied by it (by ffmpeg when it
   /// cannot). The metadata is still copied by exiftool.
   final MobileMediaEngine? native;
+
+  /// Whether [native] writes a video of pictures the app draws (a photo's
+  /// wipe video): the Mac's does, Windows' not, where ffmpeg writes it.
+  final bool nativeFrames;
+
+  /// Whether a video [native] cannot write (a format Windows has no
+  /// decoder for) goes to ffmpeg, with a line that says so. Only where
+  /// ffmpeg is there beside the engine.
+  final bool nativeFallback;
+
+  /// Whether [native] moves a crop window through a video (spec
+  /// §10.122). Where it does not and ffmpeg is there ([nativeFallback]),
+  /// ffmpeg writes a video whose window moves.
+  final bool nativeMovingCrop;
 
   // The engine writes one video at a time: the files of a folder that
   // run side by side take their turn for it.
@@ -400,14 +443,18 @@ class ColorBatch {
     }
 
     // The dives, read on another isolate.
-    final manager = DiveManager();
-    final loaded = await loadDiveSources(
+    final loaded = await loadDiveLibrary(
       tanks ?? TankConfig(),
       kept: settings.keptLogsDir,
       folder: settings.logsDir,
     );
     loaded.messages.forEach(listener.message);
-    manager.addDives(loaded.dives);
+    final manager = loaded.dives;
+    // An ffmpeg older than 9 shifts the colours of the videos it writes
+    // (roadmap v0.2.0 E6): said before the run.
+    if (await tools.ffmpeg.ageWarning() case final warning?) {
+      listener.message(warning);
+    }
 
     final layers = [
       for (final overlay in settings.overlays) overlayLayerSource(overlay),
@@ -534,7 +581,7 @@ class ColorBatch {
     required bool sourceIsFolder,
     required String? forcedFilename,
     required ColorBatchSettings settings,
-    required DiveManager manager,
+    required DiveLibrary manager,
     required List<HudLayerSource> layers,
     required UniquePaths unique,
     required ColorBatchListener listener,
@@ -619,10 +666,8 @@ class ColorBatch {
     final matchDate = creationDate.add(
       Duration(microseconds: (settings.mediaShiftSeconds * 1e6).round()),
     );
-    final dive = manager.dives.isEmpty
-        ? null
-        : manager.findDiveForTimestamp(matchDate);
-    if (manager.dives.isNotEmpty && dive == null) {
+    final dive = await manager.diveAt(matchDate);
+    if (manager.isNotEmpty && dive == null) {
       listener.message('Warning: No matching dive log found for $name.');
     }
 
@@ -636,6 +681,14 @@ class ColorBatch {
         : ownPart;
     final drawn = layersToDraw(layers, matched: dive != null);
     final overlays = layers.isNotEmpty;
+    final auto = settings.autoColor && colorCorrect;
+    if (auto && isVideoPath(source)) {
+      listener.message(autoVideoMessage(name));
+    }
+    // To the log only (owner, 2026-11-28): a line per photo made the
+    // page's list long.
+    void autoChosen(AutoColor choice) =>
+        AppLog.note('Color', autoPhotoMessage(name, choice));
     final control = RunControl();
     _running.add(control);
     // A Stop while the file was looked at: no encode.
@@ -646,8 +699,24 @@ class ColorBatch {
     try {
       void progress(double percent) => listener.progress(name, percent);
       final native = this.native;
+      // Written by the engine; false when it is not asked, or could not
+      // and ffmpeg is there to do it ([nativeFallback]).
+      var byEngine = false;
+      // A window that moves, on an engine that cannot move one: ffmpeg's.
+      final movesBeyondEngine =
+          !nativeMovingCrop &&
+          nativeFallback &&
+          isVideoPath(source) &&
+          (size?.track?.moves ?? false);
+      if (movesBeyondEngine && native != null) {
+        listener.message(
+          '$name: written by FFmpeg (the engine cannot move the crop '
+          'window yet)',
+        );
+      }
       if (isVideoPath(source) &&
           native != null &&
+          !movesBeyondEngine &&
           (colorCorrect || overlays || size != null || part != null)) {
         final profile = settings.colorProfile;
         final before = _nativeTurn;
@@ -665,6 +734,7 @@ class ColorBatch {
                 renderer: renderer,
                 painter: painter,
                 units: units,
+                movingCrop: nativeMovingCrop,
               ).process(
                 input: source,
                 output: targetPath,
@@ -683,10 +753,23 @@ class ColorBatch {
           for (final line in lines) {
             listener.message('$name: $line');
           }
+          byEngine = true;
+        } on EngineException catch (e) {
+          if (!nativeFallback) {
+            rethrow;
+          }
+          listener.message(
+            '$name: written by FFmpeg (the engine could not: ${e.message})',
+          );
         } finally {
           turn.complete();
         }
-        await _copyMetadata(source, targetPath, listener);
+        if (byEngine) {
+          await _copyMetadata(source, targetPath, listener);
+        }
+      }
+      if (byEngine) {
+        // Done above.
       } else if (isVideoPath(source)) {
         if (colorCorrect && !overlays && size == null && compare == null) {
           await _colorRun(settings, part).processVideoLut(
@@ -766,6 +849,8 @@ class ColorBatch {
               painter: painter,
               engine: ColorEngine(settings.colorProfile!),
               units: units,
+              autoColor: auto,
+              onAutoColor: autoChosen,
             ).pair(
               File(source).readAsBytesSync(),
               layers: drawn,
@@ -779,7 +864,7 @@ class ColorBatch {
         Future<void> write() =>
             WipeRun(
               tools: tools.ffmpeg,
-              native: native,
+              native: nativeFrames ? native : null,
               hwAccel: settings.hwAccel,
             ).write(
               before: pair.before,
@@ -792,7 +877,7 @@ class ColorBatch {
               onProgress: progress,
               control: control,
             );
-        if (native == null) {
+        if (native == null || !nativeFrames) {
           await write();
         } else {
           // The engine writes one video at a time: this one in its turn.
@@ -819,6 +904,8 @@ class ColorBatch {
                 painter: painter,
                 engine: profile == null ? null : ColorEngine(profile),
                 units: units,
+                autoColor: auto,
+                onAutoColor: autoChosen,
               ).processFile(
                 source,
                 targetPath,

@@ -5,6 +5,7 @@
 /// it to the list. The logs themselves are never changed.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/pages/log_viewer.dart';
 import 'package:uwmedia_app/core/pages/log_viewer_tools.dart' as tools;
 import 'package:uwmedia_app/core/parsers/fit_merge.dart';
@@ -19,14 +21,31 @@ import 'package:uwmedia_app/core/parsers/fit_time.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/engine/dive_cache.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
+import 'package:uwmedia_app/engine/log_index.dart';
 
-/// Reads the logs at the paths; by default through the app's cache, on
-/// other isolates.
+/// Reads the logs at the paths in full (a test's own way to the dives).
 typedef LogReader = Future<LogRead> Function(
   List<String> paths,
   TankConfig tanks,
 );
+
+/// The dives of the logs at the paths, without their samples, and a
+/// warning per file that gave none.
+typedef LogListing = ({List<DiveEntry> dives, List<String> warnings});
+
+/// Lists the logs at the paths; by default from the logs' index (spec
+/// §10.132).
+typedef LogLister = Future<LogListing> Function(
+  List<String> paths,
+  TankConfig tanks,
+);
+
+/// One dive of the list read in full; `null` when its log is gone or no
+/// longer holds it.
+/// A dive the loader holds already comes back at once.
+typedef DiveLoader = FutureOr<Dive?> Function(DiveEntry dive, TankConfig tanks);
 
 /// A Save As dialog: where to save, starting at [suggested]; `null` when
 /// cancelled.
@@ -37,18 +56,81 @@ typedef SaveDialog = Future<String?> Function(String suggested, String title);
 Future<LogRead> _readCached(List<String> paths, TankConfig tanks) =>
     diveCache.read(paths, tanks);
 
+// The list from the logs' index, a folder's at a time: a log is parsed
+// once, and only its dives' times, depths and computers are held
+// (spec §10.132). The app's own folder keeps its index in itself; any
+// other in the app's cache.
+Future<LogListing> _listIndexed(List<String> paths, TankConfig tanks) async {
+  final byFolder = <String, List<String>>{};
+  for (final path in paths) {
+    (byFolder[p.dirname(path)] ??= []).add(path);
+  }
+  final dives = <DiveEntry>[];
+  final warnings = <String>[];
+  for (final MapEntry(key: folder, value: files) in byFolder.entries) {
+    final index = File(p.join(folder, logIndexFile)).existsSync()
+        ? LogIndex.inFolder(folder)
+        : LogIndex.cached(folder);
+    final entries = await indexLogsOffThread(files, tanks, index);
+    for (final path in files) {
+      final entry = entries[path]!;
+      dives.addAll(entryDives(path, entry));
+      if (entry['warning'] case final String warning) {
+        warnings.add(warning);
+      }
+    }
+  }
+  return (dives: dives, warnings: warnings);
+}
+
+Future<Dive?> _loadCached(DiveEntry dive, TankConfig tanks) =>
+    DiveLibrary(DiveIndex(), tanks).load(dive);
+
 class LogViewerController extends ChangeNotifier {
+  /// With [reader], the logs are read in full by it (a test's); without,
+  /// the list comes from the logs' index and a dive is read when it is
+  /// selected.
   LogViewerController({
     required this.config,
     required this.home,
-    this.reader = _readCached,
-  });
+    LogReader? reader,
+  }) : _reader = reader {
+    if (reader == null) {
+      _lister = _listIndexed;
+      _loader = _loadCached;
+    } else {
+      _lister = (paths, tanks) async {
+        final read = await reader(paths, tanks);
+        final seen = <String, int>{};
+        final dives = <DiveEntry>[];
+        for (final dive in read.dives) {
+          final path = dive.logPath ?? dive.logFilename ?? '';
+          final at = seen.update(path, (n) => n + 1, ifAbsent: () => 0);
+          final entry = DiveEntry.of(dive, path: path, at: at);
+          _held[(path, entry.start)] = dive;
+          dives.add(entry);
+        }
+        return (dives: dives, warnings: read.warnings);
+      };
+      _loader = (dive, tanks) => _held[(dive.path, dive.start)];
+    }
+  }
 
   final ConfigStore config;
   final String home;
-  final LogReader reader;
+  final LogReader? _reader;
+  late final LogLister _lister;
+  late final DiveLoader _loader;
+  final Map<(String, DateTime), Dive> _held = {};
 
-  List<Dive> _dives = [];
+  /// The way logs are read in full: the given reader, else the app's
+  /// cache.
+  LogReader get reader => _reader ?? _readCached;
+
+  List<DiveEntry> _dives = [];
+  // The selected dive read in full, and the reads of it that go on.
+  Dive? _full;
+  int _loads = 0;
   List<DiveRow> _rows = [];
   List<String> _files = [];
   List<String> _warnings = [];
@@ -62,7 +144,7 @@ class LogViewerController extends ChangeNotifier {
   // Worked out when the selection or the list changes (they look at the
   // disk), not on every rebuild.
   bool _canAdjust = false;
-  List<Dive> _mergeWith = const [];
+  List<DiveEntry> _mergeWith = const [];
 
   List<DiveRow> get rows => _rows;
   int get diveCount => _dives.length;
@@ -140,9 +222,9 @@ class LogViewerController extends ChangeNotifier {
     _setMessage(
       'Reading ${paths.length} file${paths.length != 1 ? 's' : ''}...',
     );
-    LogRead read;
+    LogListing read;
     try {
-      read = await reader(paths, config.tankConfig().tanks);
+      read = await _lister(paths, config.tankConfig().tanks);
     } on Object catch (e) {
       read = (dives: const [], warnings: ['Could not read the logs: $e']);
     }
@@ -151,9 +233,9 @@ class LogViewerController extends ChangeNotifier {
     }
   }
 
-  void _applyRead(LogRead read) {
-    bool same(Dive a, Dive b) =>
-        a.logPath == b.logPath && a.startTime == b.startTime;
+  void _applyRead(LogListing read) {
+    bool same(DiveEntry a, DiveEntry b) =>
+        a.path == b.path && a.start == b.start;
     final current = _current >= 0 ? _dives[_current] : null;
     final added = [
       for (final dive in read.dives)
@@ -165,7 +247,7 @@ class LogViewerController extends ChangeNotifier {
     final all = [..._dives, ...added];
     final order = [for (var i = 0; i < all.length; i++) i]
       ..sort((a, b) {
-        final byStart = all[a].startTime.compareTo(all[b].startTime);
+        final byStart = all[a].start.compareTo(all[b].start);
         return byStart != 0 ? byStart : a.compareTo(b);
       });
     _dives = [for (final i in order) all[i]];
@@ -186,14 +268,14 @@ class LogViewerController extends ChangeNotifier {
   }
 
   // By identity: the same dive read from two files is two dives.
-  int _rowOf(Dive dive) => _dives.indexWhere((d) => identical(d, dive));
+  int _rowOf(DiveEntry dive) => _dives.indexWhere((d) => identical(d, dive));
 
   void _refreshRows() {
     final system = units;
-    _rows = [for (final dive in _dives) diveRow(dive, system)];
+    _rows = [for (final dive in _dives) diveRowOf(dive, system)];
     _files = {
       for (final dive in _dives)
-        if ((dive.logFilename ?? '').isNotEmpty) dive.logFilename!,
+        if (dive.logFilename.isNotEmpty) dive.logFilename,
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
   }
 
@@ -205,9 +287,64 @@ class LogViewerController extends ChangeNotifier {
     }
   }
 
+  // The dive of [row] selected: its log read in full (through the app's
+  // cache), then its details and samples shown.
   void _setCurrent(int row) {
     _current = row;
+    _filter = '';
+    final ticket = ++_loads;
+    _loading = false;
     if (row < 0) {
+      _full = null;
+      _showFull();
+      return;
+    }
+    final entry = _dives[row];
+    final loaded = _loader(entry, config.tankConfig().tanks);
+    if (loaded is! Future<Dive?>) {
+      _full = loaded;
+      _showFull();
+      return;
+    }
+    // Until it is read, nothing of another dive is shown.
+    _loading = true;
+    _full = null;
+    _selected = null;
+    _allRows = [];
+    notifyListeners();
+    unawaited(
+      loaded.then(
+        (dive) {
+          if (_disposed || ticket != _loads) {
+            return;
+          }
+          _loading = false;
+          _full = dive;
+          if (dive == null) {
+            _message = 'Could not read ${entry.logFilename} again.';
+          }
+          _showFull();
+        },
+        onError: (Object e) {
+          if (_disposed || ticket != _loads) {
+            return;
+          }
+          _loading = false;
+          _full = null;
+          _message = 'Could not read ${entry.logFilename}: $e';
+          _showFull();
+        },
+      ),
+    );
+  }
+
+  /// The selected dive is still being read.
+  bool get loadingDive => _loading;
+  bool _loading = false;
+
+  void _showFull() {
+    final dive = _full;
+    if (dive == null) {
       _selected = null;
       _allRows = [];
     } else {
@@ -217,20 +354,38 @@ class LogViewerController extends ChangeNotifier {
           value: key,
       };
       final system = units;
-      _selected = diveDetails(_dives[row], reverse, system);
-      _allRows = sampleRows(_dives[row], reverse, system);
+      _selected = diveDetails(dive, reverse, system);
+      _allRows = sampleRows(dive, reverse, system);
     }
-    _filter = '';
-    final dive = _selectedDive;
-    _canAdjust = dive != null && _isFitFile(dive);
-    _mergeWith = _canAdjust
-        ? tools.mergeCandidates(
-            _dives,
-            dive!,
-            fileExists: (path) => File(path).existsSync(),
-          )
-        : const [];
+    final entry = _selectedEntry;
+    _canAdjust = dive != null && entry != null && _isFitFile(entry);
+    _mergeWith = _canAdjust ? _mergeCandidates(entry!) : const [];
     notifyListeners();
+  }
+
+  // The FIT dives of the list that start after [dive] ends, within the
+  // merge's limit, by start (tools.mergeCandidates on the list's dives).
+  List<DiveEntry> _mergeCandidates(DiveEntry dive) {
+    final found = <DiveEntry>[];
+    for (final other in _dives) {
+      if (identical(other, dive) ||
+          other.logFormat != 'fit' ||
+          other.path.isEmpty ||
+          other.path == dive.path ||
+          !File(other.path).existsSync()) {
+        continue;
+      }
+      final gap = other.start.difference(dive.end).inMicroseconds / 1e6;
+      if (gap > 0 && gap <= maxMergeGapSeconds) {
+        found.add(other);
+      }
+    }
+    final order = [for (var i = 0; i < found.length; i++) i]
+      ..sort((a, b) {
+        final byStart = found[a].start.compareTo(found[b].start);
+        return byStart != 0 ? byStart : a.compareTo(b);
+      });
+    return [for (final i in order) found[i]];
   }
 
   /// Takes the selected dive off the list; the file is not touched.
@@ -257,7 +412,7 @@ class LogViewerController extends ChangeNotifier {
   /// The unit system changed: the list, the details and the table follow.
   void unitsChanged() {
     _refreshRows();
-    _setCurrent(_current);
+    _showFull();
   }
 
   // -- samples table -------------------------------------------------------
@@ -281,13 +436,15 @@ class LogViewerController extends ChangeNotifier {
 
   // -- Adjust time (Garmin FIT) ----------------------------------------------
 
-  Dive? get _selectedDive =>
+  DiveEntry? get _selectedEntry =>
       _current >= 0 && _current < _dives.length ? _dives[_current] : null;
 
-  static bool _isFitFile(Dive dive) =>
+  Dive? get _selectedDive => _selectedEntry == null ? null : _full;
+
+  static bool _isFitFile(DiveEntry dive) =>
       dive.logFormat == 'fit' &&
-      (dive.logPath ?? '').isNotEmpty &&
-      File(dive.logPath!).existsSync();
+      dive.path.isNotEmpty &&
+      File(dive.path).existsSync();
 
   bool get canAdjustTime => _canAdjust;
 
@@ -379,7 +536,7 @@ class LogViewerController extends ChangeNotifier {
 
   // -- Merge dives (Garmin FIT) ------------------------------------------------
 
-  List<Dive> _candidates() => _mergeWith;
+  List<DiveEntry> _candidates() => _mergeWith;
 
   /// A FIT dive is selected and a later FIT dive in the list starts within
   /// the merge's limit after it ends.
@@ -388,9 +545,12 @@ class LogViewerController extends ChangeNotifier {
   /// The dives the selected one can be merged with, as the dialog lists
   /// them.
   List<String> get mergeCandidateLabels {
-    final dive = _selectedDive;
+    final dive = _selectedEntry!;
     return [
-      for (final other in _candidates()) tools.candidateLabel(dive!, other),
+      for (final other in _candidates())
+        '${pyStrftime(other.start, '%H:%M')} · ${other.logFilename} '
+            '(${(other.start.difference(dive.end).inSeconds / 60).floor()} '
+            'min after this dive)',
     ];
   }
 
@@ -413,7 +573,7 @@ class LogViewerController extends ChangeNotifier {
       return 'Pick the dive to merge with';
     }
     final first = _selectedDive!.logPath!;
-    final second = candidates[candidate].logPath!;
+    final second = candidates[candidate].path;
     final picked = await save(tools.mergedName(first), 'Save the merged dive');
     if (picked == null || picked.isEmpty) {
       return '';

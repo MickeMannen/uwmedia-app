@@ -11,6 +11,7 @@
 library;
 
 import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/units/units.dart' as u;
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
@@ -157,9 +158,12 @@ double? averageDepth(Dive dive) {
 }
 
 /// The computer's maker and model, the maker once.
-String deviceText(Dive dive) {
-  final device = dive.device ?? '';
-  var maker = dive.manufactor ?? '';
+String deviceText(Dive dive) => deviceTextOf(dive.device, dive.manufactor);
+
+/// [deviceText] of a computer's name and maker.
+String deviceTextOf(String? deviceName, String? manufactor) {
+  final device = deviceName ?? '';
+  var maker = manufactor ?? '';
   if (maker.isNotEmpty &&
       device.toLowerCase().startsWith(maker.toLowerCase())) {
     maker = '';
@@ -193,6 +197,20 @@ class DiveRow {
     'file': file,
     'device': device,
   };
+}
+
+/// [diveRow] of a dive as the logs' index has it: its samples are not
+/// read for the list (spec §10.132).
+DiveRow diveRowOf(DiveEntry dive, u.UnitSystem units) {
+  assert(dive.start.isUtc, naiveTimeMessage);
+  return DiveRow(
+    date: pyStrftime(dive.start, '%Y-%m-%d'),
+    time: pyStrftime(dive.start, '%H:%M'),
+    maxDepth: displayNumber(dive.maxDepth ?? 0, units, unit: 'm'),
+    duration: minutesText(dive.duration),
+    file: dive.logFilename,
+    device: deviceTextOf(dive.device, dive.manufactor),
+  );
 }
 
 DiveRow diveRow(Dive dive, u.UnitSystem units) {

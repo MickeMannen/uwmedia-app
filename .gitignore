@@ -101,3 +101,4 @@ app.*.map.json
 # (the home network's addresses, docs/local-ci.md).
 /tool/local.env
 /docs/local-ci.private.md
+/docs/google-play-submission.private.md

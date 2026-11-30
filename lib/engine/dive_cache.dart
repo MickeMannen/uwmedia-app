@@ -37,8 +37,23 @@ Future<List<FileDives>> _parseOnIsolate(List<String> paths, TankConfig tanks) =>
 /// were parsed again for every run and every pick (three to seven seconds
 /// each time, owner 2026-11-27), and nothing was saved by it, as the Color
 /// page holds every dive it was given (spec §10.115).
+///
+/// 300 MB on a phone, 1.5 GB on a computer (owner, 2026-11-30): since
+/// only the dives that are matched are read in full (spec §10.132), the
+/// cache no longer holds every dive, and a held sample was measured at
+/// 1.2 to 1.5 kB in a compiled app. On a phone some 90 hour-long dives
+/// logged every second; past that, the dives used longest ago are let
+/// go.
 int get defaultMaxWaypoints =>
-    Platform.isIOS || Platform.isAndroid ? 500000 : 1000000;
+    (Platform.isIOS || Platform.isAndroid
+        ? phoneDiveCacheBytes
+        : desktopDiveCacheBytes) ~/
+    diveSampleBytes;
+
+/// What the cache may hold, and what one sample is reckoned to cost.
+const phoneDiveCacheBytes = 300 * 1000 * 1000;
+const desktopDiveCacheBytes = 1500 * 1000 * 1000;
+const diveSampleBytes = 1250;
 
 /// The cache every page reads its logs through.
 final DiveCache diveCache = DiveCache();

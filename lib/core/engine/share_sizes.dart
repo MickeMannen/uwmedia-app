@@ -6,6 +6,7 @@
 library;
 
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 
 /// Where a copy goes: [name] on the page, [tag] in the file's name, the
@@ -350,17 +351,52 @@ class OutputSize {
     String this.resolution, {
     this.always = false,
     this.cut = const PictureCut(),
+    this.track,
+    this.smoothness = 0,
   }) : share = null;
-  const OutputSize.share(ShareCopy this.share)
-    : resolution = null,
-      always = true,
-      cut = const PictureCut();
+  const OutputSize.share(
+    ShareCopy this.share, {
+    this.track,
+    this.smoothness = 0,
+  }) : resolution = null,
+       always = true,
+       cut = const PictureCut();
 
   /// The videos' own size, [cut] kept of the picture.
-  const OutputSize.original(this.cut)
+  const OutputSize.original(this.cut, {this.track, this.smoothness = 0})
     : resolution = null,
       share = null,
       always = false;
+
+  /// Where the window cut out of a video is through the video (spec
+  /// §10.122); `null` or empty for a window that stands still where the
+  /// cut has it. The times are the video's own.
+  final CropTrack? track;
+
+  /// How gently the window starts and stops between two keyframes.
+  final double smoothness;
+
+  /// The window's way over a [sourceW] by [sourceH] video of which the
+  /// part from [partStart] seconds on is written; `null` when the window
+  /// stands still (no track, one place only, or nothing cut out).
+  CropMotion? motionFor(int sourceW, int sourceH, {double partStart = 0}) {
+    final way = track;
+    if (way == null || !way.moves) {
+      return null;
+    }
+    final crop = pictureCut.cropOf(sourceW, sourceH);
+    if (crop == null) {
+      return null;
+    }
+    return CropMotion(
+      width: crop.width,
+      height: crop.height,
+      roomX: sourceW - crop.width,
+      roomY: sourceH - crop.height,
+      track: way.shifted(-partStart),
+      smoothness: smoothness,
+    );
+  }
 
   /// Whether a video that does not reach [resolution] is written in it
   /// all the same (the Resize page, where the size was asked for by

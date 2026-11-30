@@ -118,7 +118,16 @@ abstract interface class ConvertionEngine {
 
 /// The engine on the desktop: ffmpeg and exiftool as found now.
 class DesktopConvertionEngine implements ConvertionEngine {
-  DesktopConvertionEngine(this.tools, {this.kit, this.tempDir, this.native});
+  DesktopConvertionEngine(
+    this.tools, {
+    this.kit,
+    this.tempDir,
+    this.native,
+    this.nativeFallback = false,
+  });
+
+  /// Whether ffmpeg writes a video [native] cannot (Windows).
+  final bool nativeFallback;
 
   /// The runner's media engine when the videos are to be written by it
   /// (asked for at each run: the setting may have changed); `null`, or
@@ -169,6 +178,7 @@ class DesktopConvertionEngine implements ConvertionEngine {
                   renderer: drawing?.renderer,
                   painter: drawing?.painter,
                 ),
+          nativeFallback: nativeFallback,
           marker: drawing == null
               ? null
               : (hw) => OverlayRun(

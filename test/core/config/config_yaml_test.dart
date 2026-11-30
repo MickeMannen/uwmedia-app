@@ -243,16 +243,27 @@ void main() {
   group('color.yaml, parity with Python', () {
     final color = reference['color'] as Map<String, dynamic>;
 
-    test('the bundled file is the Python app\'s as far as subtle, which '
-        'punchy stands in for (spec §10.101)', () {
+    test('the bundled file is the Python app\'s as far as its default; its '
+        'vivid and subtle are not bundled (spec §10.101, §10.119)', () {
       final ours = File('assets/color.yaml').readAsStringSync();
       final pythons = color['bundled'] as String;
-      // default and vivid, to the letter.
+      // default, to the letter.
+      expect(pythons, contains('\nvivid:\n'));
       expect(pythons, contains('\nsubtle:\n'));
       expect(
-        ours.substring(0, ours.indexOf('\npunchy:\n')),
-        pythons.substring(0, pythons.indexOf('\nsubtle:\n')),
+        ours.substring(0, ours.indexOf('\nvivid:\n')),
+        pythons.substring(0, pythons.indexOf('\nvivid:\n')),
       );
+      // The app's vivid is its own since the owner's choices of
+      // 2026-11-29 (punchy with more vibrance and a falling red fill),
+      // not the Python app's.
+      String block(String text, String from, String to) =>
+          text.substring(text.indexOf('\n$from:\n'), text.indexOf('\n$to:\n'));
+      expect(
+        block(ours, 'vivid', 'punchy'),
+        isNot(block(pythons, 'vivid', 'subtle')),
+      );
+      expect(block(ours, 'vivid', 'punchy'), contains('  vibrance: 1.0\n'));
       expect(ours, isNot(contains('subtle')));
     });
 

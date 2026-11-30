@@ -20,8 +20,7 @@ import 'package:uwmedia_app/core/hud/image_size.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/hud/true_size.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
-import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
@@ -32,9 +31,7 @@ import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/overlay_batch.dart';
-import 'package:uwmedia_app/engine/dive_cache.dart';
-import 'package:uwmedia_app/engine/log_files.dart';
-import 'package:uwmedia_app/engine/log_store.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/source_dates.dart';
@@ -207,36 +204,29 @@ class OverlayGeneratorController extends ChangeNotifier
     }
     final ticket = ++_logLoads;
     final tanks = config.tankConfig().tanks;
-    // Through the app's cache: only the logs not read yet are parsed
-    // (spec §10.106).
-    final LogRead read = await diveCache.read(
-      // None when the folder is not there yet.
-      await compute(
-        (String folder) => LogStore(Directory(folder)).files(),
-        dir,
-      ),
-      tanks,
-    );
+    // Every dive's times from the logs' index: no log is read in full
+    // for the list or the matching (spec §10.132).
+    final read = await loadDiveLibrary(tanks, kept: dir);
     if (_disposed || ticket != _logLoads) {
       return;
     }
-    final first = <String, Dive>{};
-    for (final dive in read.dives) {
-      first.putIfAbsent(dive.logFilename ?? '', () => dive);
+    final first = <String, DiveEntry>{};
+    for (final dive in read.all) {
+      first.putIfAbsent(dive.logFilename, () => dive);
     }
     _logChoices = [
       for (final MapEntry(key: name, value: dive)
           in first.entries.toList()
-            ..sort((a, b) => b.value.startTime.compareTo(a.value.startTime)))
+            ..sort((a, b) => b.value.start.compareTo(a.value.start)))
         if (name.isNotEmpty)
           (
             path: p.join(dir, name),
             label:
-                '${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')} · '
+                '${pyStrftime(dive.start, '%Y-%m-%d %H:%M')} · '
                 '${(dive.duration / 60).round()} min · $name',
           ),
     ];
-    _dives = DiveManager()..addDives(read.dives);
+    _dives = read.dives.index;
     unawaited(_readSourceDates());
     // A log typed in an older version, or removed on Dive Logs since: the
     // list shows none chosen, so none is. (A loop: a closure here would
@@ -253,7 +243,7 @@ class OverlayGeneratorController extends ChangeNotifier
 
   // -- the dives of the source files (spec §10.67(c)) -----------------------
 
-  DiveManager _dives = DiveManager();
+  DiveIndex _dives = DiveIndex();
   DiveMatches? _matches;
   late final _sourceDates = SourceDates(
     reader: () async => (await engine()).metadata,
@@ -268,7 +258,7 @@ class OverlayGeneratorController extends ChangeNotifier
   /// whole dive, and with no file or no log at all.
   DiveMatches? get diveMatches {
     final dates = _sourceDates.dates;
-    if (dates == null || _logFileMode || _dives.dives.isEmpty) {
+    if (dates == null || _logFileMode || _dives.isEmpty) {
       return null;
     }
     return _matches ??= matchDives(_dives, dates);
@@ -276,7 +266,7 @@ class OverlayGeneratorController extends ChangeNotifier
 
   /// Whether the files' dates are being read for [diveMatches].
   bool get diveMatchesPending =>
-      _sourceDates.reading && !_logFileMode && _dives.dives.isNotEmpty;
+      _sourceDates.reading && !_logFileMode && _dives.isNotEmpty;
 
   // The files a run would take, as far as they are there.
   List<String> _sourceList() {
@@ -304,7 +294,7 @@ class OverlayGeneratorController extends ChangeNotifier
   // log to match them to (one exiftool call a file).
   Future<void> _readSourceDates() async {
     _matches = null;
-    if (!_logFileMode && _dives.dives.isNotEmpty) {
+    if (!_logFileMode && _dives.isNotEmpty) {
       await _sourceDates.load(_sourceList());
     }
   }

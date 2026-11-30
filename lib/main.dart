@@ -13,6 +13,7 @@ import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/desktop_window.dart';
 import 'package:uwmedia_app/engine/file_picks.dart';
+import 'package:uwmedia_app/engine/log_index.dart';
 import 'package:uwmedia_app/engine/opened_files.dart';
 import 'package:uwmedia_app/engine/start_folders.dart';
 
@@ -94,6 +95,9 @@ void _startLog() {
   final log = AppLog.instance = AppLog(
     File(p.join(userCacheDir().path, appLogFilename)),
   );
+  // What the logs of the user's own logs folder hold is remembered
+  // here, not in that folder (spec §10.132).
+  logIndexCache = Directory(p.join(userCacheDir().path, 'log_index'));
   log.add(
     'App',
     'Started on ${Platform.operatingSystem} '

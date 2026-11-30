@@ -1,0 +1,536 @@
+// The subject stage as it is shown (lib/pages/color/subject_stage_page.dart,
+// spec §10.120 and §10.121): the three steps beside the picture on a wide
+// window and as tabs on a phone, the player's controls, the timeline, and
+// what a drag on the picture does.
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/crop/crop_track.dart';
+import 'package:uwmedia_app/core/crop/subject_follow.dart';
+import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/engine/mobile_engine.dart' show SubjectTracker;
+import 'package:uwmedia_app/pages/color/subject_stage.dart';
+import 'package:uwmedia_app/pages/color/subject_stage_page.dart';
+
+class _Tracker implements SubjectTracker {
+  int stops = 0;
+
+  @override
+  Future<({List<TrackedBox> boxes, double? lost, bool stopped})> track(
+    String path, {
+    required double start,
+    required ({double x, double y, double width, double height}) box,
+    double? end,
+    bool backward = false,
+    void Function(double fraction)? onProgress,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    if (backward) {
+      // Nothing before the box: the guided flow follows forward only.
+      return (boxes: const <TrackedBox>[], lost: null, stopped: false);
+    }
+    return (
+      boxes: [
+        for (var i = 0; i <= 500; i++)
+          TrackedBox(
+            start + i / 50,
+            0.3 + 0.2 * i / 500 + (i >= 300 ? 0.15 : 0),
+            0.4,
+            0.1,
+            0.2,
+            confidence: 0.9,
+          ),
+      ],
+      lost: null,
+      stopped: false,
+    );
+  }
+
+  @override
+  Future<void> stopTracking() async => stops++;
+}
+
+void main() {
+  late ui.Image picture;
+
+  SubjectStage stage() => SubjectStage(
+    path: '/m/Abyss.MP4',
+    fps: 50,
+    seconds: 65,
+    width: 3840,
+    height: 2160,
+    stillWidth: 1920,
+    frameAt: (seconds, w, h) async => RgbImage(w, h, Uint8List(w * h * 3)),
+    player: null,
+    lookOf: (frame) async => null,
+    imageOf: (frame, look) async => picture.clone(),
+    at: 12.16,
+    shapes: const [
+      ShareShape.asShot,
+      ShareShape.portraitCropped,
+      ShareShape.squareCropped,
+    ],
+    shape: ShareShape.portraitCropped,
+    partStart: 4,
+    partEnd: 57,
+  );
+
+  // A tracker that has the subject going right, with a jump on the way.
+  SubjectStage followable() => SubjectStage(
+    path: '/m/Abyss.MP4',
+    fps: 50,
+    seconds: 65,
+    width: 3840,
+    height: 2160,
+    stillWidth: 1920,
+    frameAt: (seconds, w, h) async => RgbImage(w, h, Uint8List(w * h * 3)),
+    player: null,
+    lookOf: (frame) async => null,
+    imageOf: (frame, look) async => picture.clone(),
+    at: 12.16,
+    shapes: const [
+      ShareShape.asShot,
+      ShareShape.portraitCropped,
+      ShareShape.squareCropped,
+    ],
+    tracker: _Tracker(),
+  );
+
+  Future<SubjectStage> pump(
+    WidgetTester tester,
+    Size size, {
+    bool fine = true,
+    bool tracker = false,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    picture = (await tester.runAsync(
+      () => createTestImage(width: 16, height: 9),
+    ))!;
+    final s = tracker ? followable() : stage();
+    addTearDown(s.dispose);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: SubjectStagePage(stage: s),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    if (fine) {
+      // The fine-tuning by hand, by way of the steps: the shape, then
+      // "Place the window by hand" (no tracker here).
+      await tester.tap(find.byKey(const ValueKey('guided next')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('guided next')));
+      await tester.pump();
+    }
+    return s;
+  }
+
+  Future<void> real(WidgetTester tester, [int ms = 100]) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(Duration(milliseconds: ms)),
+    );
+    await tester.pump();
+  }
+
+  Finder key(String name) => find.byKey(ValueKey(name));
+
+  test('a time: minutes, seconds and the frame of the second', () {
+    expect(stageTime(0, 50), '0:00.00');
+    expect(stageTime(12.16, 50), '0:12.08');
+    expect(stageTime(65, 50), '1:05.00');
+    expect(stageTime(59.98, 50), '0:59.49');
+    expect(stageTime(1 / 3, 30), '0:00.10');
+    // 29.97 a second counts as 30; no rate at all as 30 too.
+    expect(stageTime(2, 29.97), '0:01.29');
+    expect(stageTime(1, 0), '0:01.00');
+  });
+
+  testWidgets('a wide window: the three steps beside the picture', (
+    tester,
+  ) async {
+    final s = await pump(tester, const Size(1280, 800));
+    expect(find.text('Follow a subject · Abyss.MP4'), findsOneWidget);
+    expect(find.text('1 · SUBJECT'), findsOneWidget);
+    expect(find.text('2 · CROP WINDOW'), findsOneWidget);
+    expect(find.text('3 · KEYFRAMES'), findsOneWidget);
+    expect(key('subject tabs'), findsNothing);
+    expect(find.text('0:12.08 / 1:05.00', findRichText: true), findsOneWidget);
+    // Following is not built: its button is there, and off.
+    expect(
+      tester.widget<FilledButton>(key('subject follow')).onPressed,
+      isNull,
+    );
+    expect(find.text('No subject chosen.'), findsOneWidget);
+
+    // Placing by hand opens with the window's tool: with "Draw subject"
+    // a drag draws the subject's box.
+    await tester.tap(find.text('Draw subject'));
+    await tester.pump();
+    final picture = tester.getRect(key('subject picture'));
+    await tester.dragFrom(
+      picture.center - const Offset(60, 40),
+      const Offset(120, 80),
+    );
+    await tester.pump();
+    expect(s.box, isNotNull);
+    expect(s.boxAt, 12.16);
+    expect(find.textContaining('Subject chosen at 0:12.08'), findsOneWidget);
+    final box = s.box!;
+    final before = s.window!;
+    // With "Place window" a touch puts the window's middle there, as a
+    // keyframe at this time: here a tenth of the picture right of the
+    // middle.
+    await tester.tap(find.text('Place window'));
+    await tester.pump();
+    await tester.tapAt(picture.center + Offset(picture.width * 0.1, 0));
+    await tester.pump();
+    expect(s.box, box);
+    expect(s.window!.center.dx, closeTo(0.6, 0.01));
+    expect(s.window!.left, greaterThan(before.left + 0.05));
+    expect(s.track.keyframes.single.byHand, isTrue);
+    expect(s.track.keyframes.single.seconds, 12.16);
+    // A drag takes it along by as far as the finger goes (from anywhere,
+    // owner 2026-11-30): a tenth of the picture to the left.
+    await tester.dragFrom(picture.center, Offset(-picture.width * 0.1, 0));
+    await tester.pump();
+    expect(s.window!.center.dx, closeTo(0.5, 0.01));
+    expect(s.track.keyframes, hasLength(1));
+
+    // The window centred on the subject, and the subject cleared.
+    await tester.tap(key('subject centre'));
+    await tester.pump();
+    expect(s.window!.center.dx, closeTo(box.center.dx, 0.01));
+    await tester.tap(key('subject clear'));
+    await tester.pump();
+    expect(s.box, isNull);
+  });
+
+  testWidgets('a wide window: keyframes, the window, the views', (
+    tester,
+  ) async {
+    final s = await pump(tester, const Size(1280, 900));
+    expect(
+      find.textContaining('None: the window stands still.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('touch the subject'), findsWidgets);
+    await tester.ensureVisible(key('subject add key'));
+    await tester.tap(key('subject add key'));
+    await tester.pump();
+    expect(s.track.keyframes.single.seconds, 12.16);
+    expect(find.text('0:12.08'), findsOneWidget);
+    expect(find.text('by hand'), findsOneWidget);
+    expect(find.textContaining('1 set.'), findsOneWidget);
+
+    // A tap on the timeline goes there; a second keyframe.
+    final line = tester.getRect(key('subject time'));
+    await tester.tapAt(Offset(line.left + line.width * 0.5, line.center.dy));
+    await real(tester, 200);
+    expect(s.position, closeTo(32.5, 0.1));
+    await tester.tap(key('subject add key'));
+    await tester.pump();
+    expect(s.track.keyframes, hasLength(2));
+    // A tap on a keyframe in the list goes to it; its cross removes it.
+    await tester.ensureVisible(key('subject key 0'));
+    await tester.tap(find.text('0:12.08'));
+    await real(tester, 200);
+    expect(s.position, 12.16);
+    await tester.tap(key('subject key 1 remove'));
+    await tester.pump();
+    expect(s.track.keyframes, hasLength(1));
+    await tester.ensureVisible(key('subject clear keys'));
+    await tester.tap(key('subject clear keys'));
+    await tester.pump();
+    expect(s.track.isEmpty, isTrue);
+
+    // The window's shape and size.
+    await tester.ensureVisible(key('subject shape'));
+    await tester.tap(key('subject shape'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Square 1:1').last);
+    await tester.pumpAndSettle();
+    expect(s.shape, ShareShape.squareCropped);
+    await tester.drag(key('subject size'), const Offset(80, 0));
+    await tester.pump();
+    expect(s.windowSize, lessThan(1));
+    await tester.drag(key('subject smoothness'), const Offset(-200, 0));
+    await tester.pump();
+    expect(s.smoothness, 0);
+
+    // A frame on and back, the speed, the views.
+    await tester.tap(key('subject on'));
+    await real(tester, 200);
+    expect(s.position, closeTo(12.18, 1e-9));
+    await tester.tap(key('subject back'));
+    await real(tester, 200);
+    expect(s.position, closeTo(12.16, 1e-9));
+    await tester.tap(key('subject speed'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2×').last);
+    await tester.pumpAndSettle();
+    expect(s.speed, 2);
+    final whole = tester.getSize(key('subject picture'));
+    await tester.tap(key('subject cropped'));
+    await tester.pump();
+    expect(s.asCropped, isTrue);
+    // The window's own shape now: a square.
+    final cut = tester.getSize(key('subject picture'));
+    expect(cut.width, closeTo(cut.height, 1));
+    expect(whole.width, greaterThan(whole.height));
+    await tester.tap(key('subject original'));
+    await real(tester, 200);
+    expect(s.original, isTrue);
+  });
+
+  testWidgets('the guided flow: shape, subject, check, result', (tester) async {
+    final s = await pump(
+      tester,
+      const Size(1280, 800),
+      fine: false,
+      tracker: true,
+    );
+    // 1: the shape. As shot the whole picture is kept: no way on.
+    expect(find.text('Choose the shape of the video'), findsOneWidget);
+    expect(find.text('1 of 4'), findsOneWidget);
+    expect(s.window, isNull);
+    expect(tester.widget<FilledButton>(key('guided next')).onPressed, isNull);
+    // "As shot, zoomed in" zooms in by itself; a shape is a window.
+    await tester.tap(key('guided shape asShot'));
+    await tester.pump();
+    expect(s.windowSize, 0.7);
+    await tester.tap(key('guided shape portraitCropped'));
+    await tester.pump();
+    expect(s.shape, ShareShape.portraitCropped);
+    // A drag moves the window here.
+    final picture = tester.getRect(key('subject picture'));
+    final before = s.window!;
+    await tester.dragFrom(picture.center, Offset(picture.width * 0.1, 0));
+    await tester.pump();
+    expect(s.window!.left, greaterThan(before.left + 0.05));
+    expect(s.box, isNull);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+
+    // 2: the subject. No box, nothing to follow.
+    expect(find.text('Mark the subject'), findsOneWidget);
+    expect(find.text('Follow it'), findsOneWidget);
+    expect(tester.widget<FilledButton>(key('guided next')).onPressed, isNull);
+    // A drag draws the box now.
+    await tester.dragFrom(
+      picture.center - const Offset(60, 40),
+      const Offset(120, 80),
+    );
+    await tester.pump();
+    expect(s.box, isNotNull);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(find.text('Following the subject…'), findsOneWidget);
+    // The tracker's time passes.
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+
+    // 3: the check, by itself once followed: the jump is listed.
+    expect(find.text('Check where it may be wrong'), findsOneWidget);
+    expect(s.followed.doubtful, hasLength(1));
+    expect(find.text('It jumped'), findsOneWidget);
+    expect(find.textContaining('In 1 place the window'), findsOneWidget);
+    await tester.tap(key('guided doubt 0'));
+    await real(tester, 200);
+    expect(s.position, closeTo(s.followed.doubtful.single.$1, 1e-9));
+    // The window dragged there: a keyframe by hand.
+    await tester.dragFrom(picture.center, Offset(picture.width * 0.05, 0));
+    await tester.pump();
+    expect(s.track.keyframes.where((k) => k.byHand), hasLength(1));
+    await tester.tap(key('guided right 0'));
+    await tester.pump();
+    await tester.tap(key('guided next'));
+    await tester.pump();
+
+    // 4: the result, as cropped.
+    expect(find.text('This is what will be written'), findsOneWidget);
+    expect(s.asCropped, isTrue);
+    final summary = tester.widget<Text>(key('guided summary')).data!;
+    expect(summary, contains('Portrait 9:16'));
+    expect(summary, contains('Followed 0:12.08 to 0:22.08'));
+    expect(summary, contains('1 of 1 doubtful place found right'));
+    expect(summary, contains('1 place set by hand'));
+    expect(find.text('Done'), findsOneWidget);
+
+    // Back shows the whole picture again; the fine-tuning and back.
+    await tester.tap(key('guided back'));
+    await tester.pump();
+    expect(s.asCropped, isFalse);
+    expect(find.text('Check where it may be wrong'), findsOneWidget);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    await tester.tap(key('guided fine'));
+    await tester.pump();
+    expect(find.text('3 · KEYFRAMES'), findsOneWidget);
+    expect(s.asCropped, isFalse);
+    await tester.tap(key('subject steps'));
+    await tester.pump();
+    expect(find.text('This is what will be written'), findsOneWidget);
+
+    // Marked again from the check: the box cleared, back at step 2.
+    await tester.tap(key('guided back'));
+    await tester.pump();
+    await tester.tap(key('guided again'));
+    await tester.pump();
+    expect(find.text('Mark the subject'), findsOneWidget);
+    expect(s.box, isNull);
+  });
+
+  testWidgets('the guided flow without a tracker, and on a phone', (
+    tester,
+  ) async {
+    final s = await pump(tester, const Size(390, 844), fine: false);
+    expect(find.text('Follow a subject'), findsOneWidget);
+    expect(find.text('Choose the shape of the video'), findsOneWidget);
+    // No player's controls on the first step.
+    expect(key('subject play'), findsNothing);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    // Nothing follows here: the window is placed by hand.
+    expect(find.text('Place the window'), findsOneWidget);
+    expect(find.text('Place the window by hand'), findsOneWidget);
+    expect(key('guided by hand'), findsNothing);
+    expect(key('subject play'), findsOneWidget);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(key('subject tabs'), findsOneWidget);
+    await tester.tap(key('subject steps'));
+    await tester.pump();
+    expect(find.text('Place the window'), findsOneWidget);
+    // On to the check with nothing followed, and to the result.
+    expect(s.followed.isEmpty, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opened again: where the work was left', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    picture = (await tester.runAsync(
+      () => createTestImage(width: 16, height: 9),
+    ))!;
+    SubjectStage made({
+      Followed followed = const Followed(),
+      CropTrack? track,
+    }) => SubjectStage(
+      path: '/m/Abyss.MP4',
+      fps: 50,
+      seconds: 65,
+      width: 3840,
+      height: 2160,
+      stillWidth: 1920,
+      frameAt: (seconds, w, h) async => null,
+      player: null,
+      lookOf: (frame) async => null,
+      imageOf: (frame, look) async => picture.clone(),
+      shapes: const [ShareShape.asShot, ShareShape.squareCropped],
+      shape: ShareShape.squareCropped,
+      followed: followed,
+      track: track,
+    );
+    // Something followed: at the check.
+    final followed = made(
+      followed: const Followed(
+        boxes: [
+          TrackedBox(1, 0.4, 0.4, 0.1, 0.1),
+          TrackedBox(2, 0.4, 0.4, 0.1, 0.1),
+        ],
+      ),
+    );
+    addTearDown(followed.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: SubjectStagePage(stage: followed),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Followed, nothing looks wrong'), findsOneWidget);
+    // Keyframes by hand only: at the fine-tuning.
+    final byHand = made(track: CropTrack(const [CropKeyframe(1, 0.2, 0.5)]));
+    addTearDown(byHand.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: SubjectStagePage(key: UniqueKey(), stage: byHand),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('3 · KEYFRAMES'), findsOneWidget);
+  });
+
+  testWidgets('a phone: the picture on top, the steps as tabs', (tester) async {
+    final s = await pump(tester, const Size(390, 844));
+    expect(find.text('Follow a subject'), findsOneWidget);
+    expect(find.text('1 · SUBJECT'), findsNothing);
+    expect(key('subject tabs'), findsOneWidget);
+    // Placing by hand opens on the keyframes, which say what to do.
+    expect(key('subject add key'), findsOneWidget);
+    expect(find.textContaining('touch the subject'), findsOneWidget);
+    expect(key('subject follow'), findsNothing);
+    // The picture takes the width, or what the controls leave of it.
+    expect(tester.getSize(key('subject picture')).width, greaterThan(300));
+
+    // A touch on the picture puts the window's middle there, as a
+    // keyframe; one at another time is one more.
+    final picture = tester.getRect(key('subject picture'));
+    await tester.tapAt(picture.center + Offset(picture.width * 0.1, 0));
+    await tester.pump();
+    expect(s.window!.center.dx, closeTo(0.6, 0.02));
+    expect(s.track.keyframes, hasLength(1));
+    expect(s.box, isNull);
+    expect(find.textContaining('1 set.'), findsOneWidget);
+    // A drag from the window's frame moves it by as far as the finger
+    // goes, not its middle under the finger (owner, 2026-11-30).
+    final framed = s.window!;
+    final edge = Offset(
+      picture.left + framed.left * picture.width + 2,
+      picture.top + framed.center.dy * picture.height,
+    );
+    await tester.dragFrom(edge, Offset(-picture.width * 0.15, 0));
+    await tester.pump();
+    expect(s.window!.center.dx, closeTo(framed.center.dx - 0.15, 0.01));
+    expect(s.window!.center.dy, closeTo(framed.center.dy, 0.02));
+    expect(s.track.keyframes, hasLength(1), reason: 'the same time');
+
+    // On the Subject tab a drag draws the box and leaves the window.
+    await tester.tap(find.text('Subject'));
+    await tester.pump();
+    expect(key('subject follow'), findsOneWidget);
+    expect(key('subject shape'), findsNothing);
+    final before = s.window!;
+    await tester.dragFrom(
+      picture.center - const Offset(40, 30),
+      const Offset(80, 60),
+    );
+    await tester.pump();
+    expect(s.box, isNotNull);
+    expect(s.window, before);
+
+    // On the Window tab the shape, and a touch places the window again.
+    await tester.tap(find.text('Window'));
+    await tester.pump();
+    expect(key('subject shape'), findsOneWidget);
+    final box = s.box;
+    await tester.tapAt(picture.center - Offset(picture.width * 0.1, 0));
+    await tester.pump();
+    expect(s.window!.center.dx, closeTo(0.4, 0.02));
+    expect(s.box, box);
+    expect(s.track.keyframes, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+}

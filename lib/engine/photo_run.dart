@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/overlay_canvas.dart';
@@ -59,6 +60,8 @@ class PhotoRun {
     required this.painter,
     this.engine,
     this.units = UnitSystem.metric,
+    this.autoColor = false,
+    this.onAutoColor,
   });
 
   final HudRenderer renderer;
@@ -69,21 +72,29 @@ class PhotoRun {
   final ColorEngine? engine;
   final UnitSystem units;
 
+  /// The profile worked out for each picture ("Auto", spec §10 and
+  /// `lib/core/color/auto_color.dart`), starting from the [engine]'s;
+  /// [onAutoColor] is told what was chosen.
+  final bool autoColor;
+  final void Function(AutoColor choice)? onAutoColor;
+
   // The colour correction on another isolate, with the loops that turn
   // the pixels into the engine's three bytes and back (a large photo
   // takes seconds, and four are worked on at once: on the app's own
   // isolate the window stood still meanwhile; owner, 2026-11-22). The
   // closure holds only the engine and the picture.
-  static Future<Uint8List> _correctedOffThread(
-    ColorEngine colour,
+  static Future<(Uint8List, AutoColor?)> _correctedOffThread(
+    ColorEngine given,
     Uint8List rgba,
     int width,
     int height,
+    bool auto,
   ) => Isolate.run(() {
     final frame = RgbImage(width, height, _rgbOf(rgba));
-    final corrected = colour
-        .applyFilter(frame, colour.analyze(frame).filter)
-        .rgb;
+    final choice = auto ? autoColorFor(frame, given.profile) : null;
+    final corrected = choice == null
+        ? given.applyFilter(frame, given.analyze(frame).filter).rgb
+        : choice.correct(frame).rgb;
     final out = Uint8List(rgba.length);
     var o = 0;
     for (var i = 0; i < out.length; i += 4) {
@@ -92,7 +103,7 @@ class PhotoRun {
       out[i + 2] = corrected[o++];
       out[i + 3] = 255;
     }
-    return out;
+    return (out, choice);
   });
 
   // The JPEG file of [rgba], on another isolate as well: the encoder is
@@ -256,12 +267,24 @@ class PhotoRun {
   }
 
   // [rgba] colour-corrected by [colour], as a picture of its own.
-  static Future<Uint8List> _corrected(
+  Future<Uint8List> _corrected(
     ColorEngine colour,
     Uint8List rgba,
     int width,
     int height,
-  ) => _correctedOffThread(colour, rgba, width, height);
+  ) async {
+    final (corrected, choice) = await _correctedOffThread(
+      colour,
+      rgba,
+      width,
+      height,
+      autoColor,
+    );
+    if (choice != null) {
+      onAutoColor?.call(choice);
+    }
+    return corrected;
+  }
 
   // [rgba] with the [layers] a run draws laid over it for the dive
   // sample at [matchDate]. Without a dive only the layers that need none

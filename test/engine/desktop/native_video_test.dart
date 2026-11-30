@@ -36,6 +36,22 @@ import 'package:uwmedia_app/hud/hud_painter.dart';
 import '../../helpers/tools.dart';
 import '../mobile_video_run_test.dart' show FakeEngine;
 
+/// The fake engine as one that cannot write the video it is given (a
+/// format Windows has no decoder for).
+class Refuses extends FakeEngine {
+  Refuses(super.clip);
+
+  @override
+  Future<EncodeResult> encode(
+    EncodeJob job, {
+    void Function(double percent)? onProgress,
+    void Function()? onRestart,
+  }) async {
+    jobs.add(job);
+    throw const EngineException('no decoder here');
+  }
+}
+
 /// The fake engine, which refuses a second encode while one is going, as
 /// the runner's does.
 class OneAtATime extends FakeEngine {
@@ -140,7 +156,7 @@ void main() {
       }
     });
 
-    ColorBatch batch(MobileMediaEngine? native) {
+    ColorBatch batch(MobileMediaEngine? native, {bool fallback = false}) {
       final fonts = TtfFonts(
         (file) => File('assets/fonts/$file').readAsBytesSync(),
         inkTables: InkTables.parse(
@@ -159,8 +175,92 @@ void main() {
         painter: HudPainter(fonts),
         tempDir: (prefix) => tmp.createTempSync(prefix),
         native: native,
+        nativeFallback: fallback,
       );
     }
+
+    test('Resize: a video the engine cannot write is written by ffmpeg where '
+        'it is there beside the engine, this size and the next', () async {
+      final engine = Refuses(clipInfo);
+      final out = p.join(tmp.path, 'resize_fallback');
+      final result =
+          await ConvertRun(
+            ffmpeg: tools.ffmpeg,
+            exiftool: tools.exiftool,
+            native: MobileVideoRun(
+              engine: engine,
+              tempDir: (prefix) => tmp.createTempSync(prefix),
+            ),
+            nativeFallback: true,
+          ).convert(
+            source: p.join(media, 'A.MP4'),
+            outputDir: out,
+            resolutions: ['720p', '1080p'],
+            hwAccel: false,
+          );
+      expect(result.failed, isEmpty, reason: '${result.messages}');
+      // Asked once; the second size went straight to ffmpeg.
+      expect(engine.jobs, hasLength(1));
+      expect(
+        result.messages.where((m) => m.contains('written by FFmpeg')),
+        hasLength(1),
+        reason: '${result.messages}',
+      );
+      final made = Directory(out).listSync().whereType<File>().toList();
+      expect(made, hasLength(2));
+      for (final file in made) {
+        expect(await tools.ffmpeg.frameCount(file.path), 25);
+      }
+    });
+
+    test('Color: a video the engine cannot write goes to ffmpeg where it is '
+        'there beside the engine (Windows), and the run says so', () async {
+      final profiles = mergedColorProfiles(
+        File('assets/color.yaml').readAsStringSync(),
+        null,
+      );
+      ColorBatchSettings settings(String out) => ColorBatchSettings(
+        source: p.join(media, 'A.MP4'),
+        output: out,
+        colorProfileName: 'default',
+        colorProfile: ColorProfile.fromMap(
+          profiles['default']!.cast<String, dynamic>(),
+        ),
+        hwAccel: false,
+      );
+      // With the fallback: ffmpeg's result, and a line about it.
+      var engine = Refuses(clipInfo);
+      var heard = Heard();
+      final out = p.join(tmp.path, 'fallback');
+      var results = await batch(
+        engine,
+        fallback: true,
+      ).run(settings(out), heard);
+      expect(
+        results.single.status,
+        FileStatus.done,
+        reason: '$results ${heard.messages}',
+      );
+      expect(engine.jobs, hasLength(1));
+      expect(
+        heard.messages.where(
+          (m) =>
+              m.contains('written by FFmpeg') && m.contains('no decoder here'),
+        ),
+        hasLength(1),
+        reason: '${heard.messages}',
+      );
+      final made = Directory(out).listSync().whereType<File>().single.path;
+      expect(await tools.ffmpeg.frameCount(made), 25);
+      // Without it (a Mac, whose engine takes every video it is given):
+      // the file fails with the engine's words.
+      engine = Refuses(clipInfo);
+      heard = Heard();
+      results = await batch(engine)
+          .run(settings(p.join(tmp.path, 'no_fallback')), heard);
+      expect(results.single.status, FileStatus.error);
+      expect(results.single.error, contains('no decoder here'));
+    });
 
     test('Color: each video through the engine, one at a time, and the '
         'metadata by exiftool', () async {

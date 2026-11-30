@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
@@ -72,9 +73,12 @@ class FakeEngine implements ColorPageEngine {
         : tags;
   }
 
+  /// The frames of the video the engine says it has: ten seconds.
+  int videoFrames = 250;
+
   @override
   Future<({double fps, int frames})> videoFacts(String path) async =>
-      (fps: 25.0, frames: 250);
+      (fps: 25.0, frames: videoFrames);
 
   @override
   Future<(int, int)> dimensions(String path) async => (1280, 720);
@@ -328,7 +332,12 @@ void main() {
     await reading;
     expect(c.divesLoading, isFalse);
     await pumpEventQueue();
-    expect(c.diveMatches!.dives, [c.matchedDive!]);
+    // The matches name the dives without their samples (spec §10.132);
+    // the previewed file's dive is read in full.
+    expect(
+      [for (final dive in c.diveMatches!.dives) (dive.path, dive.start)],
+      [(c.matchedDive!.logPath, c.matchedDive!.startTime)],
+    );
     expect((c.diveMatches!.files, c.diveMatches!.unmatched), (3, 0));
     expect(
       diveMatchText(c.diveMatches!),
@@ -599,6 +608,214 @@ void main() {
     });
   });
 
+  testWidgets('a subject to follow: with one video, on a stage of its own', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      // Several files: no subject.
+      await c.setSource(media);
+      expect(c.canFollowSubject, isFalse);
+      expect(await c.openSubjectStage(), isNull);
+
+      await c.setSource(clip);
+      expect(c.canFollowSubject, isTrue);
+      expect(c.subjectBox, isNull);
+      final stage = (await c.openSubjectStage())!;
+      // The video's own shape and length, standing where the preview does.
+      expect((stage.width, stage.height), (1280, 720));
+      expect(stage.fps, 25);
+      expect(stage.seconds, 10);
+      expect(stage.position, 10 / 25);
+      // The fake engine has no player: a frame at a time.
+      expect(stage.player, isNull);
+      engine.frames.clear();
+      await stage.seek(2);
+      expect(engine.frames.single, 2);
+      expect(stage.image, isNotNull);
+      // Corrected as the page is set, and plain with the correction off.
+      expect((stage.image!.width, stage.image!.height), (1280, 720));
+
+      stage.setBox(const ui.Rect.fromLTRB(0.25, 0.25, 0.5, 0.75));
+      c.closeSubjectStage(stage);
+      expect(c.subjectBox, const ui.Rect.fromLTRB(0.25, 0.25, 0.5, 0.75));
+      expect(c.subjectAt, 2);
+
+      // Opened again: the box is there. Cleared: gone from the page too.
+      final again = (await c.openSubjectStage())!;
+      expect(again.box, c.subjectBox);
+      expect(again.boxAt, 2);
+      again.setBox(null);
+      c.closeSubjectStage(again);
+      expect(c.subjectBox, isNull);
+      expect(c.subjectAt, isNull);
+
+      // A window and keyframes set on the stage: the page takes the
+      // window, and the run's output size carries its way (spec §10.122).
+      expect(c.outputSizeChoice, isNull);
+      final moved = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await moved.seek(1);
+      moved
+        ..addKeyframe()
+        ..setSmoothness(0.25);
+      await moved.seek(5);
+      moved.moveWindow(0.2, 0);
+      expect(moved.track.keyframes, hasLength(2));
+      c.closeSubjectStage(moved);
+      expect(c.pictureShape, ShareShape.squareCropped);
+      expect(c.subjectTrack.keyframes, hasLength(2));
+      final size = c.outputSizeChoice!;
+      expect(size.track, c.subjectTrack);
+      expect(size.smoothness, 0.25);
+      final motion = size.motionFor(1280, 720)!;
+      expect((motion.width, motion.height, motion.roomX), (720, 720, 560));
+      expect(motion.cornerAt(0).$1, closeTo(280, 1));
+      expect(motion.cornerAt(9).$1, greaterThan(400));
+
+      // Keyframes all in one place, or cleared: a window that stands
+      // still, as before.
+      final cleared = (await c.openSubjectStage())!;
+      expect(cleared.track.keyframes, hasLength(2));
+      cleared.clearKeyframes();
+      c.closeSubjectStage(cleared);
+      expect(c.outputSizeChoice!.track, isNull);
+      expect(c.outputSizeChoice!.motionFor(1280, 720), isNull);
+      c.dispose();
+    });
+  });
+
+  testWidgets('Auto and a video: shown as the run writes it, with punchy', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final asked = <ColorProfile>[];
+      final c = controller(
+        correct: (job) async {
+          asked.add(job.$1);
+          return job.$2;
+        },
+      );
+      await c.setSource(clip);
+      c.colorProfile = autoProfileName;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(c.autoColor, isTrue);
+      // A video takes the profile Auto starts from (spec §10.119 (b)):
+      // the preview is corrected with it, and says so.
+      expect(c.autoColorSummary, 'a video is corrected with punchy');
+      final punchy = ColorProfile.fromMap(
+        profiles[autoBaseProfileName]!.cast<String, dynamic>(),
+      );
+      expect(asked.last.toMap(), punchy.toMap());
+      c.dispose();
+    });
+  });
+
+  testWidgets('the preview plays: the slider goes along, and it stops', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      // No video, nothing to play.
+      expect(c.canPlay, isFalse);
+      await c.play();
+      expect(c.playing, isFalse);
+
+      await c.setSource(clip);
+      expect(c.canPlay, isTrue);
+      expect(c.scrubValue, 10);
+      engine.frames.clear();
+      final going = c.play();
+      expect(c.playing, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect(c.playing, isTrue);
+      // The engine here has no player: frames asked for as the clock
+      // goes, from where the slider stood, the slider following. (A
+      // test corrects without the graphics card, so the frames are few.)
+      expect(engine.frames.first, 10 / 25);
+      expect(engine.frames.length, greaterThan(2));
+      expect(c.scrubValue, greaterThan(12));
+      expect(c.previewImage, isNotNull);
+      final reached = c.scrubValue;
+
+      // Pause: the still frame of where it stopped.
+      await c.pausePlay();
+      await going;
+      expect(c.playing, isFalse);
+      expect(c.scrubValue, reached);
+      expect(engine.frames.last, reached / 25);
+
+      // Near the end it plays to the end and stops by itself.
+      await c.scrubTo(244);
+      await c.play();
+      expect(c.playing, isFalse);
+      expect(c.scrubValue, greaterThanOrEqualTo(244));
+
+      // At the end it starts over; the slider moved stops it.
+      await c.scrubTo(249);
+      engine.frames.clear();
+      final again = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(engine.frames.first, 0);
+      await c.scrubTo(100);
+      await again;
+      expect(c.playing, isFalse);
+      expect(c.scrubValue, 100);
+
+      // Another source stops it too.
+      final third = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await c.setSource(media);
+      await third;
+      expect(c.playing, isFalse);
+      c.dispose();
+    });
+  });
+
+  test(
+    'a short part of a long video is shown wide, a large one is not',
+    () async {
+      // Two minutes.
+      engine.videoFrames = 3000;
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      expect(c.videoSeconds, 120);
+      expect((c.partFrom, c.partUntil), (0.0, 120.0));
+      // Ten seconds of it: while an end is held the line stays; let go, it
+      // shows the part with five seconds around it.
+      c.setPart(60, 70);
+      expect((c.partFrom, c.partUntil), (0.0, 120.0));
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (55.0, 75.0));
+      // An end dragged into the margin makes the part longer, and the line
+      // follows when it is let go again.
+      c.setPart(56, 70);
+      expect(c.partFrom, 55.0);
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (51.0, 75.0));
+      // A part that with its margin is a third of the video or more: the
+      // whole video's line, which does not change under the hand (owner,
+      // 2026-11-29).
+      c.setPart(40, 70);
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (0.0, 120.0));
+      c.setPart(30, 110);
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (0.0, 120.0));
+      // Near the video's ends the margin stops at them.
+      c.setPart(0, 8);
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (0.0, 13.0));
+      c.setPart(115, 120);
+      c.settlePartView();
+      expect((c.partFrom, c.partUntil), (110.0, 120.0));
+      // No part: the whole video again.
+      c.clearPart();
+      expect((c.partFrom, c.partUntil), (0.0, 120.0));
+      c.dispose();
+    },
+  );
+
   test('a shape, a window and a part: with one file only', () async {
     final c = controller(correct: (job) async => job.$2);
     await c.setSource(clip);
@@ -794,18 +1011,13 @@ void main() {
     expect(c.part.start, closeTo(2.2, 1e-9));
     c.setPart(2, 2.2);
     expect(c.part, (start: 2.0, end: 3.0));
-    // The part's slider shows the whole video until an end is let go,
-    // then the part with five seconds around it; an end dragged into
-    // those makes the part longer, and the slider follows when it is
-    // let go again.
+    // The part's line shows the whole video. In a clip this short it
+    // stays so when an end is let go: a part with its margin is not lost
+    // on it (the long clip's line is in a test of its own).
     expect((c.partFrom, c.partUntil), (0.0, 10.0));
     c.setPart(6, 7.5);
     c.settlePartView();
-    expect((c.partFrom, c.partUntil), (1.0, 10.0));
-    c.setPart(1.5, 7.5);
-    expect(c.partFrom, 1.0);
-    c.settlePartView();
-    expect(c.partFrom, 0.0);
+    expect((c.partFrom, c.partUntil), (0.0, 10.0));
     c.setPart(0, 10);
     expect(c.trimmed, isFalse);
     c.setPart(2, 6);
@@ -1017,6 +1229,46 @@ void main() {
     c.dispose();
   });
 
+  test('"Auto" in the profile list: a run is told, a fixed profile is as '
+      'before', () async {
+    final c = controller(correct: (job) async => job.$2);
+    expect(c.colorProfileList, [...profiles.keys, autoProfileName]);
+    expect(c.autoColor, isFalse);
+    await c.setSource(media);
+    c
+      ..setOutput(p.join(tmp.path, 'out'))
+      ..colorProfile = autoProfileName;
+    expect(c.autoColor, isTrue);
+    engine.results = const [];
+    await c.startOrStop();
+    final auto = engine.ran!;
+    expect(auto.autoColor, isTrue);
+    expect(auto.colorProfileName, autoProfileName);
+    // Auto starts from punchy.
+    expect(
+      auto.colorProfile!.toMap(),
+      ColorProfile.fromMap(
+        profiles[autoBaseProfileName]!.cast<String, dynamic>(),
+      ).toMap(),
+    );
+    // The choice is remembered like any other.
+    expect(config.fields()[colorProfileField], autoProfileName);
+    expect(controller().colorProfile, autoProfileName);
+
+    // A fixed profile, and colour off, send no Auto.
+    c.colorProfile = 'vivid';
+    await c.startOrStop();
+    expect(engine.ran!.autoColor, isFalse);
+    expect(engine.ran!.colorProfileName, 'vivid');
+    c
+      ..colorProfile = autoProfileName
+      ..colorChecked = false;
+    await c.startOrStop();
+    expect(engine.ran!.autoColor, isFalse);
+    expect(engine.ran!.colorProfile, isNull);
+    c.dispose();
+  });
+
   test('Stop while the tools are still being found', () async {
     final found = Completer<ColorPageEngine>();
     final c = ColorController(
@@ -1064,6 +1316,115 @@ void main() {
       expect(engine.frames.sublist(asked), [2.0, 2.8]);
       c.dispose();
     });
+  });
+
+  testWidgets('"Follow a subject…": the stage over the page, and back', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> real([int ms = 300]) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(Duration(milliseconds: ms)),
+      );
+      await tester.pump();
+    }
+
+    // Several files: no button.
+    config.updateSettings({
+      'fields': {sourceField: media, outputField: '/out'},
+    });
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+              ),
+              setup: (_) async =>
+                  made = controller(correct: (job) async => job.$2),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    const button = ValueKey('follow subject');
+    expect(find.byKey(button), findsNothing);
+
+    // One video: the button, and the stage it opens.
+    await tester.runAsync(() => made.setSource(clip));
+    await _settleReal(tester);
+    expect(find.byKey(button), findsOneWidget);
+    expect(find.text('Follow a subject…'), findsOneWidget);
+    // A video shown: Play beside the slider.
+    expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(button));
+    await tester.tap(find.byKey(button));
+    await real();
+    await real();
+    expect(find.text('Follow a subject · Abyss.MP4'), findsOneWidget);
+    // The guided flow (spec §10.124): the shape first.
+    expect(find.text('Choose the shape of the video'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('guided shape squareCropped')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('guided next')));
+    await tester.pump();
+    // No tracker in a test: the window is placed by hand. The step has
+    // the player, and a drag on its picture draws the subject's box.
+    expect(find.text('Place the window'), findsOneWidget);
+    expect(find.byKey(const ValueKey('subject play')), findsOneWidget);
+    expect(find.byKey(const ValueKey('subject time')), findsOneWidget);
+    final picture = tester.getRect(
+      find.byKey(const ValueKey('subject picture')),
+    );
+    await tester.dragFrom(
+      picture.topLeft + Offset(picture.width * 0.25, picture.height * 0.25),
+      Offset(picture.width * 0.5, picture.height * 0.5),
+    );
+    await real(50);
+    await tester.tap(find.byKey(const ValueKey('guided next')));
+    await tester.pump();
+    expect(find.textContaining('Subject chosen at'), findsOne);
+    expect(find.textContaining('following it is on the Mac'), findsOne);
+
+    await tester.tap(find.byKey(const ValueKey('subject done')));
+    await real();
+    await _settleReal(tester);
+    expect(find.text('Follow a subject · Abyss.MP4'), findsNothing);
+    // Kept by the page, in fractions of the picture (a drag starts a
+    // little late, so the box is about a quarter in), with the shape.
+    final box = made.subjectBox!;
+    expect(box.left, closeTo(0.25, 0.03));
+    expect(box.top, closeTo(0.25, 0.03));
+    expect(box.right, closeTo(0.75, 0.01));
+    expect(box.bottom, closeTo(0.75, 0.01));
+    expect(made.pictureShape, ShareShape.squareCropped);
+    expect(find.byKey(button), findsOneWidget);
+
+    // Opened again and cancelled: what was changed there is not taken.
+    await tester.ensureVisible(find.byKey(button));
+    await tester.tap(find.byKey(button));
+    await real();
+    await real();
+    await tester.tap(
+      find.byKey(const ValueKey('guided shape portraitCropped')),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('guided cancel')));
+    await real();
+    await _settleReal(tester);
+    expect(find.text('Follow a subject · Abyss.MP4'), findsNothing);
+    expect(made.pictureShape, ShareShape.squareCropped);
+    expect(made.subjectBox, box);
   });
 
   testWidgets('Apple Photos as the source and the output (spec §10.50)', (
@@ -1292,8 +1653,92 @@ void main() {
     // (spec §10.75), and the picture is moved and zoomed on the preview
     // itself (spec §10.78).
     expect(find.byKey(const ValueKey('output size')), findsOneWidget);
-    // On a computer too a part of the video can be chosen.
-    expect(find.byKey(const ValueKey('video part')), findsOneWidget);
+    // One line for where the video stands and the part of it to keep
+    // (spec §10.126), on a computer too: no plain sliders for a video.
+    final timeline = find.byKey(const ValueKey('video timeline'));
+    expect(timeline, findsOneWidget);
+    expect(find.byKey(const ValueKey('scrub')), findsNothing);
+    await tester.ensureVisible(timeline);
+    await tester.pump();
+    final line = tester.getRect(timeline);
+    // A touch half way along a ten-second clip: five seconds in.
+    await tester.tapAt(line.center);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pump();
+    expect(made.scrubSeconds, closeTo(5, 0.1));
+    // The end's handle dragged to the middle: the part is the first half.
+    expect(made.trimmed, isFalse);
+    // The part's buttons are there before a part is set, switched off:
+    // the page is as high with a part as without (owner, 2026-11-29: it
+    // jumped when one was set).
+    for (final name in ['part earlier', 'part later', 'whole video']) {
+      expect(
+        tester.widget<IconButton>(find.byKey(ValueKey(name))).onPressed,
+        isNull,
+        reason: name,
+      );
+    }
+    final earlier = find.byKey(const ValueKey('part earlier'));
+    final placed = tester.getRect(earlier);
+    final lineBefore = tester.getRect(timeline);
+    await tester.dragFrom(
+      Offset(line.right - 4, line.center.dy),
+      Offset(-line.width / 2 + 4, 0),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pump();
+    expect(made.trimmed, isTrue);
+    expect(made.part.start, 0);
+    expect(made.part.end, closeTo(5, 0.2));
+    // Nothing moved up or down: the line stands where it stood, and the
+    // buttons at their height (the text before them is longer now).
+    expect(tester.getRect(timeline), lineBefore);
+    expect(tester.getRect(earlier).top, placed.top);
+    expect(tester.getRect(earlier).height, placed.height);
+    expect(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('whole video')))
+          .onPressed,
+      isNotNull,
+    );
+    expect(made.partUntil, closeTo(10, 0.01));
+    made.clearPart();
+    await tester.pump();
+    // The start first, then the end (owner on the Mac, 2026-11-29: the
+    // end would not move once the start was set).
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump();
+    }
+
+    var now = tester.getRect(timeline);
+    await tester.dragFrom(
+      Offset(now.left + 4, now.center.dy),
+      Offset(now.width * 0.3, 0),
+    );
+    await settle();
+    expect(made.part.start, closeTo(3, 0.3));
+    expect(made.part.end, 10);
+    now = tester.getRect(timeline);
+    final endX =
+        now.left +
+        (made.part.end - made.partFrom) /
+            (made.partUntil - made.partFrom) *
+            now.width;
+    await tester.dragFrom(
+      Offset(endX - 4, now.center.dy),
+      Offset(-now.width * 0.3, 0),
+    );
+    await settle();
+    expect(made.part.end, lessThan(9));
+    made.clearPart();
+    await tester.pump();
     // The picture at its own shape, as wide as its card holds it: the box
     // and the pointer are scaled by that width (owner, 2026-11-19: the
     // column's width squeezed the picture, and the box went off it more

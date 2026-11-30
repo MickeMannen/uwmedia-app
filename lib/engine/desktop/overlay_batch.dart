@@ -16,7 +16,6 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/units/units.dart';
@@ -26,6 +25,7 @@ import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/desktop/telemetry_run.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/layout_package.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
@@ -180,13 +180,13 @@ class OverlayBatch {
             : 'Layout ${settings.layoutPath} not found.',
       );
     }
-    final loaded = await loadDiveSources(
+    final loaded = await loadDiveLibrary(
       tanks ?? TankConfig(),
       kept: settings.keptLogsDir,
       folder: settings.logsDir,
     );
     loaded.messages.forEach(listener.message);
-    final manager = DiveManager()..addDives(loaded.dives);
+    final manager = loaded.dives;
     final layer = layerOf(settings.layoutPath);
 
     final files = picked ?? (sourceIsFolder ? batchFiles(source) : [source]);
@@ -259,7 +259,7 @@ class OverlayBatch {
     required String outputDir,
     required bool sourceIsFolder,
     required OverlayFolderSettings settings,
-    required DiveManager manager,
+    required DiveLibrary manager,
     required HudLayerSource layer,
     required UniquePaths unique,
     required ColorBatchListener listener,
@@ -308,10 +308,8 @@ class OverlayBatch {
       return (file: name, status: FileStatus.skipped, error: null);
     }
     final targetPath = target.path;
-    final dive = manager.dives.isEmpty
-        ? null
-        : manager.findDiveForTimestamp(creationDate);
-    if (manager.dives.isNotEmpty && dive == null) {
+    final dive = await manager.diveAt(creationDate);
+    if (manager.isNotEmpty && dive == null) {
       listener.message('Warning: No matching dive log found for $name.');
     }
     final look = settings.look;

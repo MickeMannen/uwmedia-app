@@ -14,6 +14,7 @@ import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/garmin/garmin_personal.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
@@ -92,6 +93,27 @@ void main() {
     expect(store.remove('air.FIT'), isTrue);
     expect(store.remove('air.FIT'), isFalse);
     expect(store.files().map(p.basename), ['123456_ACTIVITY.fit']);
+  });
+
+  test('every log removed; the settings kept (spec §10.139)', () {
+    final store = LogStore(Directory(p.join(tmp.path, 'data', logStoreFolder)));
+    expect(store.removeAll(), 0);
+    store
+      ..import([file('air.FIT', _fit('air')), garminZip()])
+      ..summaries(TankConfig())
+      ..garminPeriod = GarminPeriod.year;
+    final folder = store.folder.path;
+    File(p.join(folder, diveComputersFile)).writeAsStringSync('{}');
+    File(p.join(folder, diveChoiceFile)).writeAsStringSync('{"prefer":[]}');
+    expect(File(p.join(folder, logIndexFile)).existsSync(), isTrue);
+    expect(store.removeAll(), 2);
+    expect(store.files(), isEmpty);
+    for (final gone in [logIndexFile, diveComputersFile]) {
+      expect(File(p.join(folder, gone)).existsSync(), isFalse, reason: gone);
+    }
+    expect(store.garminList(), isEmpty);
+    expect(store.garminPeriod, GarminPeriod.year);
+    expect(File(p.join(folder, diveChoiceFile)).existsSync(), isTrue);
   });
 
   test('a FIT log saved as .bin is known by its header and kept as .fit '
@@ -392,6 +414,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No dive logs yet.'), findsOneWidget);
     expect(services.keptLogsRevision.value, 4);
+    expect(find.byKey(const ValueKey('delete all logs')), findsNothing);
+
+    // Every log deleted at once, after the question (spec §10.139).
+    dialogs.picked = [file('air.FIT', _fit('air')), garminZip()];
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Import logs…'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    final deleteAll = find.byKey(const ValueKey('delete all logs'));
+    await tester.ensureVisible(deleteAll);
+    await tester.tap(deleteAll);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Delete all 2 dive logs'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(services.logStore.files(), hasLength(2));
+    await tester.tap(deleteAll);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Delete all'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 3)),
+    );
+    await tester.pumpAndSettle();
+    expect(services.logStore.files(), isEmpty);
+    expect(find.text('No dive logs yet.'), findsOneWidget);
+    expect(find.textContaining('Deleted 2 dive logs.'), findsOneWidget);
   });
 
   testWidgets('the desktop: the logs folder of before is offered once', (

@@ -21,7 +21,7 @@ const Map<String, int> logFormatRank = {
 const Duration sameDiveStartTolerance = Duration(seconds: 60);
 
 /// How long before a dive's start a timestamp still belongs to it.
-const Duration _beforeDiveWindow = Duration(minutes: 30);
+const Duration beforeDiveWindow = Duration(minutes: 30);
 
 /// Why [DiveManager.addDives] did not keep a dive.
 enum DroppedDiveReason {
@@ -151,7 +151,7 @@ class DiveManager {
   Dive? findDiveForTimestamp(DateTime timestamp) {
     assert(timestamp.isUtc, naiveTimeMessage);
     for (final dive in dives.values) {
-      final earliest = dive.startTime.subtract(_beforeDiveWindow);
+      final earliest = dive.startTime.subtract(beforeDiveWindow);
       if (!timestamp.isBefore(earliest) && !timestamp.isAfter(dive.endTime)) {
         return dive;
       }

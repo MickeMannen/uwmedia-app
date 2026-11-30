@@ -12,13 +12,11 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
-import 'package:uwmedia_app/core/parsers/fit_reader.dart';
-import 'package:uwmedia_app/core/parsers/garmin.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
+import 'package:uwmedia_app/engine/log_index.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
@@ -49,22 +47,19 @@ Map<String, SensorSeen> keptTankSensors(String folder) {
   } on Object {
     // No dates then.
   }
+  // The sensors each log heard, from the logs' index: a log is read
+  // once, not each time the list opens (spec §10.132).
+  final known = LogIndex.inFolder(folder).read();
   final seen = <String, SensorSeen>{};
-  for (final entry in dir.listSync()) {
-    final name = p.basename(entry.path);
-    if (entry is! File ||
-        p.extension(name).toLowerCase() != '.fit' ||
+  for (final MapEntry(key: name, value: entry) in known.entries) {
+    if (entry is! Map<String, dynamic> ||
+        entry['tanks'] is! List<dynamic> ||
         (copies.contains(name) && !starts.containsKey(name))) {
       continue;
     }
-    final List<String> serials;
-    try {
-      serials = uniqueTankSerials(readFitMessages(entry.readAsBytesSync()));
-    } on Object {
-      continue;
-    }
     final start = starts[name];
-    for (final serial in serials) {
+    for (final serial
+        in (entry['tanks'] as List<dynamic>).whereType<String>()) {
       final before = seen[serial];
       final last = before?.last;
       seen[serial] = (

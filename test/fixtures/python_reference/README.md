@@ -23,7 +23,7 @@ Python repo for a module that is yet to be ported.
 | `overlay_golden/` | the Python HUD renderer's output for every bundled template in nine states, three of them also imperial, plus the rebreather pages at five moments | mirrored 2026-11-14 (Python 0.8.0) |
 | `model/` | the dive model and the dive manager on invented values: computed properties, rounding, waypoint lookup, same-dive ranking | generated 2026-11-12 (Python 0.7.20) |
 | `deco/` | the deco engine, SAC and gas time, and the parsers' deco pass on invented profiles | generated 2026-11-12 (Python 0.7.20) |
-| `dives/` | parsed `Dive`/`Waypoint` JSON from synthetic logs, per parser | all six formats and the format detection generated 2026-11-12; `fit_edit_cases.json.gz` (the Log Viewer's "Adjust time" and "Merge dives" on invented FIT files) 2026-11-13 |
+| `dives/` | parsed `Dive`/`Waypoint` JSON from synthetic logs, per parser | all six formats and the format detection generated 2026-11-12; `fit_edit_cases.json.gz` (the Log Viewer's "Adjust time" and "Merge dives" on invented FIT files) 2026-11-13; `fit_hr.json` (the FIT SDK's heart-rate merge on invented FIT files, roadmap v0.2.0 E2) 2026-11-27 |
 | `dates/` | the creation date and timezone logic and the Tag Editor's, on invented exiftool tag sets | generated 2026-11-13 (Python 0.7.20) |
 | `rules/` | the rules engine: every lookup, the colour and tank rules, and the states and phases per waypoint over ten invented dives, per brand | generated 2026-11-12 (Python 0.7.20) |
 | `renderer/` | the HUD renderer's drawing operations for every bundled template in 53 or 58 situations each, with Pillow's text measurements | generated 2026-11-14 (Python 0.8.0) |

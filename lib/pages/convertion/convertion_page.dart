@@ -208,6 +208,9 @@ class _ConvertionPageState extends State<ConvertionPage> {
                 kit: _hudKit,
                 tempDir: widget.services.tempDir,
                 native: () => widget.services.nativeVideoEngine,
+                nativeFallback:
+                    !widget.services.capabilities.nativeFrames &&
+                    widget.services.capabilities.externalTools,
               )),
   );
 

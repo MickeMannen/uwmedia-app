@@ -19,6 +19,7 @@ real dive. A fixture made from a real log never goes here (see
 | `garmin.json` | `0fdefd8` (0.7.20), garmin_fit_sdk 21.221.0 | 2026-11-12 | see the docstring of `tool/python_reference/garmin_fixture.py` |
 | `fit_edit_cases.json.gz` | `0fdefd8` (0.7.20), garmin_fit_sdk 21.221.0 | 2026-11-13 | see the docstring of `tool/python_reference/fit_edit_fixture.py` |
 | `suunto.json` | `249e1e9` (0.8.1) | 2026-11-14 | see the docstring of `tool/python_reference/suunto_fixture.py` |
+| `fit_hr.json` | none (the SDK alone), garmin_fit_sdk 21.221.0 | 2026-11-27 | see the docstring of `tool/python_reference/fit_hr_fixture.py` |
 
 `subsurface_csv.json`: twelve Subsurface dive-profile CSVs through
 `SubsurfaceCSVParser` and through `parse_log_file`; 26 file names and
@@ -109,3 +110,18 @@ here. Also made 2026-11-14: `model/model_cases.json` has `gas_percent`.
 `--full <folder>` on the generator writes the result files themselves
 (into a scratch folder), for looking at a difference.
 
+`fit_hr.json` (made by `tool/python_reference/fit_hr_fixture.py`,
+2026-11-27, with garmin_fit_sdk 21.221.0 from PyPI in a scratch venv: the
+generator needs the SDK only, not the Python app): the heart-rate merge
+of spec §10.18. 16 invented FIT files as base64, written with the SDK's
+own Encoder, each with records and the `hr` messages (FIT message 132) of
+a heart-rate strap that stores and forwards; per file the `heart_rate`
+the SDK's `Decoder.read()` leaves on each record, the event times and the
+fractions of a second it reads from the `hr` messages, and its errors.
+The cases: a strap's messages after and before the records, records with
+a heart rate of their own, lost contact for 3, 12 and 40 s, `time256`,
+two stretches of beats, records at uneven and equal times, two files in
+one, and what the SDK's merge refuses or breaks off on (no fraction of a
+second, a beat before the first, beats and times that do not pair up, a
+record without a timestamp, a wrong checksum). No person's dive log and
+no device's serial.

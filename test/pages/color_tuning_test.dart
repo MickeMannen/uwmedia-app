@@ -294,28 +294,55 @@ void main() {
       'red_restore',
       'blue_reduce',
       'dehaze_min',
-      'exposure_max',
-      'darkness',
+      'brightness',
       'vibrance',
       'contrast',
       'sharpness',
     ]);
-    // The default profile's red and blue pairs read as half strength.
+    // A profile without a push reads in the middle: the picture as it is
+    // (spec §10.134).
     expect(c.liteValueOf(byKey['red_restore']!), closeTo(0.5, 1e-9));
     expect(c.liteValueOf(byKey['blue_reduce']!), closeTo(0.5, 1e-9));
-    // Strength sets the pair together; more strength, a lower pair.
+    final threshold = c.valueOf('red_threshold');
+    // Red restore: more red to the right, 40 % at most either way; the
+    // threshold and scale of before are left as the profile has them.
     c.setLite(byKey['red_restore']!, 1.0);
-    expect(c.valueOf('red_threshold'), 0.0);
-    expect(c.valueOf('red_scale'), 0.01);
+    expect(c.valueOf('red_push'), 0.4);
     c.setLite(byKey['red_restore']!, 0.0);
-    expect(c.valueOf('red_threshold'), 0.6);
-    expect(c.valueOf('red_scale'), 0.4);
-    c.setLite(byKey['blue_reduce']!, 0.5);
-    expect(c.valueOf('blue_threshold'), 0.3);
-    expect(c.valueOf('blue_scale'), closeTo(0.605, 1e-9));
+    expect(c.valueOf('red_push'), -0.4);
+    c.setLite(byKey['red_restore']!, 0.75);
+    expect(c.valueOf('red_push'), closeTo(0.2, 1e-9));
+    expect(c.liteValueOf(byKey['red_restore']!), closeTo(0.75, 1e-9));
+    expect(c.valueOf('red_threshold'), threshold);
+    // Blue reduce: less blue to the right.
+    c.setLite(byKey['blue_reduce']!, 1.0);
+    expect(c.valueOf('blue_push'), -0.4);
+    c.setLite(byKey['blue_reduce']!, 0.25);
+    expect(c.valueOf('blue_push'), closeTo(0.2, 1e-9));
+    expect(c.liteValueOf(byKey['blue_reduce']!), closeTo(0.25, 1e-9));
+    // Brightness (spec §10.135): the profile's darkness, the picture as it
+    // is in the middle, a quarter of its light at the left, 1.75 times at
+    // the right.
+    // The profile's own darkness shows: the default brightens a little.
+    expect(
+      c.liteValueOf(byKey['brightness']!),
+      closeTo(0.5 - c.valueOf('darkness') / 1.5, 1e-9),
+    );
+    c.setLite(byKey['brightness']!, 0.0);
+    expect(c.valueOf('darkness'), 0.75);
+    c.setLite(byKey['brightness']!, 1.0);
+    expect(c.valueOf('darkness'), -0.75);
+    c.setLite(byKey['brightness']!, 0.75);
+    expect(c.valueOf('darkness'), closeTo(-0.375, 1e-9));
+    expect(c.liteValueOf(byKey['brightness']!), closeTo(0.75, 1e-9));
+    // What the line shows beside the slider.
+    expect(liteValueText(byKey['brightness']!, 0.75), '+50');
+    expect(liteValueText(byKey['blue_reduce']!, 0.25), '-50');
+    expect(liteValueText(byKey['red_restore']!, 0.5), '+0');
+    expect(liteValueText(byKey['dehaze_min']!, 0.81), '0.810');
     // A one-to-one slider sets its own parameter.
-    c.setLite(byKey['exposure_max']!, 3.25);
-    expect(c.valueOf('exposure_max'), 3.25);
+    c.setLite(byKey['dehaze_min']!, 0.9);
+    expect(c.valueOf('dehaze_min'), 0.9);
     c.dispose();
   });
 

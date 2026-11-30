@@ -151,6 +151,7 @@ void main() {
     expect(find.text('Open-source licenses'), findsOneWidget);
   });
 
+  final opened = <Uri>[];
   testWidgets('on screen', (tester) async {
     tester.view.physicalSize = const Size(1000, 1600);
     tester.view.devicePixelRatio = 1;
@@ -169,6 +170,7 @@ void main() {
                 config: ConfigStore(() => Directory(p.join(tmp.path, 'c'))),
                 home: '/Users/x',
               ),
+              open: (uri) async => opened.add(uri),
               version: '1.0.0',
               log: AppLog(File(p.join(tmp.path, 'uwmedia.log')))
                 ..add('Color', 'Reef.MP4: Could not analyze any frames.'),
@@ -222,5 +224,30 @@ void main() {
     expect(copied, contains('[Color] Reef.MP4: Could not analyze any frames.'));
     expect(copied, contains('FFmpeg: FFmpeg — using local install'));
     expect(find.textContaining('Copied.'), findsOneWidget);
+
+    // By mail (owner, 2026-11-30): the report is copied and a mail to the
+    // app's address opens to paste it into.
+    copied = null;
+    await tester.ensureVisible(find.text(mailReportLabel));
+    await tester.tap(find.text(mailReportLabel));
+    await tester.pumpAndSettle();
+    expect(copied, startsWith('UWMedia problem report\n'));
+    expect(opened.single.scheme, 'mailto');
+    expect(opened.single.path, 'contact@uwmedia.app');
+    expect(
+      opened.single.queryParameters['subject'],
+      'UWMedia problem report (1.0.0)',
+    );
+    expect(
+      find.textContaining('Paste it into the mail to contact@uwmedia.app'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'to contact@uwmedia.app or as an issue on GitHub '
+        '(github.com/MickeMannen/uwmedia-app/issues).',
+      ),
+      findsOneWidget,
+    );
   });
 }

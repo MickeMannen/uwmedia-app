@@ -52,14 +52,42 @@ with deco. The Overlay Designer changes any of them or makes a new one.
 ## Computer and phone
 
 On a computer the app does all of it, with FFmpeg and ExifTool included
-in the download. On a phone it does Color, Resize, Color Tuning, the dive
+in the download, except in the downloads for an Intel Mac and for Linux on
+ARM: there, install them yourself (`brew install ffmpeg exiftool`, or
+`sudo apt install ffmpeg libimage-exiftool-perl`); FFmpeg must be 9 or
+later. On a phone it does Color, Resize, Color Tuning, the dive
 logs and a simple tag editor, with the phone's own video engine.
+
+- Windows, macOS, Linux: the [releases page](https://github.com/MickeMannen/uwmedia-app/releases/latest).
+- iPhone and iPad:
+
+  <a href="https://apps.apple.com/app/uwmedia/id6839809637"><img src="docs/images/app-store-badge.svg" alt="Download on the App Store" height="48"></a>
+- Android: in a beta test on Google Play, see below.
+
+## Android beta: testers wanted
+
+UWMedia for Android is in a closed test on Google Play before it can be
+released there, and Google asks for at least 12 testers who keep it for
+14 days. To join:
+
+1. Join the group [uwmedia-testers](https://groups.google.com/g/uwmedia-testers)
+   with the Google account you use on your phone.
+2. Open [the test's page on Google Play](https://play.google.com/apps/testing/org.christersson.uwmedia),
+   signed in with the same account, and press "Become a tester".
+3. Install UWMedia from Google Play, and keep it installed for at least
+   14 days.
+
+Problems and ideas: About, "Report a problem" in the app, or
+contact@uwmedia.app.
 
 ## License
 
 MIT, see [LICENSE](LICENSE). The ffmpeg, ffprobe and exiftool shipped
 with the desktop builds are separate programs under their own licences
-(`assets/licenses/`, and About in the app).
+(`assets/licenses/`, and About in the app). The dive computers are read by
+libdivecomputer (LGPL 2.1 or later), whose unchanged source is in
+`third_party/libdivecomputer` and which is built as a library of its own
+beside the app.
 
 ## Code signing policy
 
@@ -79,9 +107,9 @@ with the desktop builds are separate programs under their own licences
   started by hand.
 - [Privacy policy](PRIVACY.md): this program will not transfer any
   information to other networked systems unless specifically requested by
-  the user or the person installing or operating it. (The one request it
-  makes, the update check on the About page, is sent only when that
-  button is pressed.)
+  the user or the person installing or operating it. (Its requests, the
+  update check on the About page and the fetch from Garmin with your own
+  key, are sent only when you press their buttons.)
 
 ## Development
 

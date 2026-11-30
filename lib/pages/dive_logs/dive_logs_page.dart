@@ -1,31 +1,54 @@
 /// The Dive Logs page (spec §12.3; on the desktop too since §10.57): logs
 /// picked with the document picker (a Garmin "Export Original" zip too),
 /// or on a computer dropped on the page, kept in the app, their dives
-/// listed, a log removed; and how to get the logs off Garmin Connect and
+/// listed, a log removed or all of them, the tank sensors named; and how to get the logs off Garmin Connect and
 /// Shearwater Cloud.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/garmin/garmin_personal.dart';
+import 'package:uwmedia_app/core/model/dive_choice.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
+import 'package:uwmedia_app/core/pages/log_reading.dart';
 import 'package:uwmedia_app/core/units/units.dart' as u;
+import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
+import 'package:uwmedia_app/engine/divecomputer/ble_link.dart';
+import 'package:uwmedia_app/engine/divecomputer/dive_computer_fetch.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
+import 'package:uwmedia_app/engine/garmin_client.dart';
+import 'package:uwmedia_app/engine/garmin_fetch.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
+import 'package:uwmedia_app/engine/secret_store.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
+import 'package:uwmedia_app/pages/shared/tank_names.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
 const _garminUrl = 'https://connect.garmin.com/';
+
+/// What the list says of one kept log: Garmin's name of the dive first
+/// when the log was fetched from there, with the dive's [number] as the
+/// computer counted it before it; else the file.
+String logTitle(String file, Map<String, String> garminNames, [int? number]) {
+  final name = garminNames[file];
+  return name == null
+      ? file
+      : number == null
+      ? name
+      : '#$number · $name';
+}
+
 const _shearwaterUrl = 'https://shearwater.com/pages/shearwater-cloud';
 
 /// The page's state: the kept logs and their dives.
@@ -34,7 +57,21 @@ class DiveLogsController extends ChangeNotifier {
     required this.store,
     required this.tanks,
     this.onChanged,
-  });
+    SecretStore? secrets,
+    GarminClient? garmin,
+    this.radio,
+    this.download,
+  }) : secrets = secrets ?? MemorySecretStore(),
+       garmin = garmin ?? GarminClient();
+
+  /// The radio to the dive computers near; `null` where there is none.
+  final DiveComputerRadio? radio;
+
+  /// A test's own download in place of libdivecomputer's.
+  final DownloadMaker? download;
+
+  final SecretStore secrets;
+  final GarminClient garmin;
 
   final LogStore store;
   final TankConfig Function() tanks;
@@ -43,28 +80,192 @@ class DiveLogsController extends ChangeNotifier {
   final VoidCallback? onChanged;
 
   List<DiveSummary> dives = [];
+
+  /// Which log counts where two computers logged one dive (spec
+  /// §10.129), and what that says of [dives].
+  DiveChoice choice = const DiveChoice();
+  DiveChoices choices = (others: const [], lost: const {});
+
+  void _choose() {
+    choices = chooseDives([
+      for (final dive in dives)
+        (
+          file: dive.file,
+          start: dive.start,
+          seconds: dive.seconds,
+          device: dive.device,
+        ),
+    ], choice);
+  }
+
+  /// The computers of the kept logs in the user's order, those outside
+  /// it after it by name.
+  List<String> get computers {
+    final seen = <String, String>{};
+    for (final dive in dives) {
+      if (deviceKey(dive.device).isNotEmpty) {
+        seen.putIfAbsent(deviceKey(dive.device), () => dive.device);
+      }
+    }
+    final ordered = <String>[];
+    for (final device in choice.prefer) {
+      final name = seen.remove(deviceKey(device));
+      if (name != null) {
+        ordered.add(name);
+      }
+    }
+    return [...ordered, ...seen.values.toList()..sort()];
+  }
+
+  void _keepChoice(DiveChoice changed, String said) {
+    choice = changed;
+    try {
+      writeDiveChoice(store.folder.path, changed);
+      status = said;
+    } on FileSystemException catch (e) {
+      status = 'The choice could not be kept: ${e.message}';
+    }
+    AppLog.note('Dive Logs', status);
+    _choose();
+    onChanged?.call();
+    notifyListeners();
+  }
+
+  /// [device] moved one place up ([by] -1) or down (1) in the order;
+  /// the order as shown is the one in force from then on.
+  void moveComputer(String device, int by) {
+    final order = computers;
+    final at = order.indexOf(device);
+    final to = at + by;
+    if (at < 0 || to < 0 || to >= order.length) {
+      return;
+    }
+    order
+      ..removeAt(at)
+      ..insert(to, device);
+    _keepChoice(
+      DiveChoice(prefer: order, use: choice.use),
+      'Where two computers logged a dive, ${order.first} counts first.',
+    );
+  }
+
+  /// The order dropped: the richer log counts again.
+  void clearComputerOrder() =>
+      _keepChoice(DiveChoice(use: choice.use), 'No order among the computers.');
+
+  /// The dive at [index] of [dives] counts, whatever the order says, and
+  /// not the same dive's other logs.
+  void useDive(int index) {
+    final dive = dives[index];
+    final use = {...choice.use}
+      ..removeAll([
+        for (final other in choices.others[index])
+          diveChoiceKey(dives[other].file, dives[other].start),
+      ])
+      ..add(diveChoiceKey(dive.file, dive.start));
+    _keepChoice(
+      DiveChoice(prefer: choice.prefer, use: use),
+      'This dive is taken from ${logTitle(dive.file, garminNames)}.',
+    );
+  }
+
+  /// The choice by hand for the dive at [index] dropped.
+  void unuseDive(int index) {
+    final dive = dives[index];
+    _keepChoice(
+      DiveChoice(
+        prefer: choice.prefer,
+        use: {...choice.use}..remove(diveChoiceKey(dive.file, dive.start)),
+      ),
+      'The choice by hand is dropped.',
+    );
+  }
+
+  /// Whether the dive at [index] is one a run takes: not put aside by
+  /// the choice, and no copy of a richer log (unless the choice put that
+  /// one aside).
+  bool counts(int index) {
+    if (choices.lost.containsKey(index)) {
+      return false;
+    }
+    final copyOf = dives[index].copyOf;
+    return copyOf == null ||
+        choices.others[index].any(
+          (o) => dives[o].file == copyOf && choices.lost.containsKey(o),
+        );
+  }
+
+  /// Whether the dive at [index] was chosen by hand.
+  bool usedByHand(int index) =>
+      choice.use.contains(diveChoiceKey(dives[index].file, dives[index].start));
+
+  /// Garmin's name of each fetched dive, by its log file.
+  Map<String, String> garminNames = {};
+
+  /// Whether a Garmin key is kept; `null` until the store has answered.
+  bool? garminKeySet;
+
+  /// A fetch from Garmin goes on, and what it is at.
+  bool fetching = false;
+  String garminStatus = '';
+  bool _stopFetch = false;
   List<String> warnings = [];
   String status = '';
   bool busy = false;
   bool _disposed = false;
   int _loads = 0;
 
+  /// How far a first read of new logs is: how many of how many (none
+  /// while nothing new is read).
+  int readDone = 0;
+  int readTotal = 0;
+  final Stopwatch _readWatch = Stopwatch();
+
+  /// What the page says of a first read of new logs; `null` when none
+  /// goes on (spec §10.132).
+  String? get readingText => busy && readTotal > 0
+      ? logReadingText(readDone, readTotal, _readWatch.elapsed)
+      : null;
+
+  /// How much of it is done, 0 to 1; `null` when none goes on.
+  double? get readFraction =>
+      busy && readTotal > 0 ? readDone / readTotal : null;
+
   /// The dives of the kept logs, read off the UI isolate.
   Future<void> load() async {
     final ticket = ++_loads;
     busy = true;
+    readDone = 0;
+    readTotal = 0;
     notifyListeners();
     final folder = store.folder.path;
     final config = tanks();
-    final LogSummaries read = await compute(
-      (String dir) => LogStore(Directory(dir)).summaries(config),
-      folder,
+    // On other isolates, the logs not yet known several at once.
+    final LogSummaries read = await store.summariesOffThread(
+      config,
+      onProgress: (done, total) {
+        if (_disposed || ticket != _loads) {
+          return;
+        }
+        if (readTotal == 0) {
+          _readWatch
+            ..reset()
+            ..start();
+        }
+        readDone = done;
+        readTotal = total;
+        notifyListeners();
+      },
     );
+    _readWatch.stop();
     // A later load (a log opened meanwhile) has the newer list.
     if (_disposed || ticket != _loads) {
       return;
     }
     dives = read.dives..sort((a, b) => b.start.compareTo(a.start));
+    garminNames = store.garminNames();
+    choice = diveChoiceIn(folder);
+    _choose();
     if (read.warnings.join() != warnings.join()) {
       for (final warning in read.warnings) {
         AppLog.note('Dive Logs', warning);
@@ -75,12 +276,245 @@ class DiveLogsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The dive computers found near, while looking and after.
+  List<FoundComputer> nearby = [];
+
+  /// Looking for dive computers, or downloading from one.
+  bool looking = false;
+  bool downloading = false;
+  String computerStatus = '';
+  StreamSubscription<FoundComputer>? _scan;
+  Timer? _scanEnd;
+  DiveComputerFetch? _fetch;
+
+  /// How long a look for dive computers goes on.
+  static const lookFor = Duration(seconds: 30);
+
+  /// Looks for dive computers near, for [lookFor] or until
+  /// [stopLooking].
+  void lookForComputers() {
+    final radio = this.radio;
+    if (radio == null || looking || downloading) {
+      return;
+    }
+    nearby = [];
+    looking = true;
+    computerStatus =
+        'Looking… Put the dive computer in its Bluetooth mode and keep '
+        'it near.';
+    notifyListeners();
+    _scan = radio.scan().listen(
+      (found) {
+        if (nearby.every((c) => c.id != found.id)) {
+          nearby = [...nearby, found];
+          notifyListeners();
+        }
+      },
+      onError: (Object e) {
+        _endLook();
+        computerStatus = '$e';
+        notifyListeners();
+      },
+    );
+    _scanEnd = Timer(lookFor, stopLooking);
+  }
+
+  void _endLook() {
+    _scanEnd?.cancel();
+    _scanEnd = null;
+    unawaited(_scan?.cancel());
+    _scan = null;
+    looking = false;
+  }
+
+  /// The look ended.
+  void stopLooking() {
+    if (!looking) {
+      return;
+    }
+    _endLook();
+    computerStatus = nearby.isEmpty
+        ? 'No dive computer found. Is it in its Bluetooth mode?'
+        : '';
+    notifyListeners();
+  }
+
+  /// The dives of [computer] that are not here yet downloaded and kept;
+  /// every dive it has with [all].
+  Future<void> downloadFrom(FoundComputer computer, {bool all = false}) async {
+    final radio = this.radio;
+    if (radio == null || downloading) {
+      return;
+    }
+    _endLook();
+    downloading = true;
+    notifyListeners();
+    final fetch = _fetch = DiveComputerFetch(
+      radio: radio,
+      store: store,
+      download: download,
+    );
+    final done = await fetch.run(
+      computer,
+      all: all,
+      onStatus: (text) {
+        computerStatus = text;
+        notifyListeners();
+      },
+      // Into the app's log, for a report of a try that did not work.
+      onLog: (line) => AppLog.note('Dive Logs', line),
+    );
+    _fetch = null;
+    downloading = false;
+    computerStatus = done.summary(computer.name);
+    AppLog.note('Dive Logs', computerStatus);
+    if (done.kept.isNotEmpty) {
+      onChanged?.call();
+      await load();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// The download that goes on ended; what came stays.
+  void stopDownload() {
+    _fetch?.cancel();
+    computerStatus = 'Stopping…';
+    notifyListeners();
+  }
+
+  /// Whether a Garmin key is kept, asked of the system's store.
+  Future<void> loadGarminKey() async {
+    try {
+      garminKeySet = (await secrets.read(garminKeySecret)) != null;
+    } on SecretStoreException {
+      // Said when a key is to be kept, not on every visit to the page.
+      garminKeySet = false;
+    }
+    notifyListeners();
+  }
+
+  /// [key] tried at Garmin and, when it is taken, kept in the system's
+  /// store.
+  Future<void> saveGarminKey(String key) async {
+    if (fetching || key.trim().isEmpty) {
+      return;
+    }
+    fetching = true;
+    garminStatus = 'Asking Garmin…';
+    notifyListeners();
+    try {
+      await garmin.token(key);
+      await secrets.write(garminKeySecret, key.trim());
+      garminKeySet = true;
+      garminStatus =
+          'Garmin took the key. It is kept in this '
+          'system\'s store for secrets, not in the settings.';
+      AppLog.note('Dive Logs', 'A Garmin key was set.');
+    } on GarminException catch (e) {
+      garminStatus = e.message;
+    } on SecretStoreException catch (e) {
+      garminStatus =
+          'Garmin took the key, but it could not be kept: '
+          '${e.message}';
+    }
+    fetching = false;
+    notifyListeners();
+  }
+
+  /// The kept key forgotten.
+  Future<void> forgetGarminKey() async {
+    try {
+      await secrets.delete(garminKeySecret);
+      garminKeySet = false;
+      garminStatus =
+          'The key is forgotten here. It still works at '
+          'Garmin until you delete it there.';
+      AppLog.note('Dive Logs', 'The Garmin key was forgotten.');
+    } on SecretStoreException catch (e) {
+      garminStatus = e.message;
+    }
+    notifyListeners();
+  }
+
+  /// How far back "Fetch from Garmin" goes; the choice is remembered.
+  GarminPeriod get garminPeriod => _garminPeriod ??= store.garminPeriod;
+  set garminPeriod(GarminPeriod period) {
+    _garminPeriod = period;
+    store.garminPeriod = period;
+    notifyListeners();
+  }
+
+  GarminPeriod? _garminPeriod;
+
+  /// The dives Garmin has that are not kept yet (of [garminPeriod]),
+  /// fetched and kept.
+  Future<void> fetchGarmin() async {
+    if (fetching) {
+      return;
+    }
+    fetching = true;
+    _stopFetch = false;
+    garminStatus = 'Asking Garmin for the list of dives…';
+    notifyListeners();
+    GarminFetched? done;
+    try {
+      final key = await secrets.read(garminKeySecret);
+      if (key == null) {
+        garminKeySet = false;
+        garminStatus = 'No Garmin key is set.';
+      } else {
+        done = await fetchGarminDives(
+          client: garmin,
+          key: key,
+          store: store,
+          since: garminPeriod.since(naiveNow()),
+          stop: () => _stopFetch || _disposed,
+          onProgress: (i, total) {
+            garminStatus = 'Fetching dive ${i + 1} of $total…';
+            // A fetch of thousands goes on for hours: the list fills in
+            // as it goes (spec §10.132).
+            if (i > 0 && i % garminListEvery == 0) {
+              unawaited(load());
+            }
+            notifyListeners();
+          },
+          onWaiting: (i, total, seconds) {
+            garminStatus =
+                'Garmin asks to wait: going on with dive ${i + 1} of '
+                '$total in $seconds s…';
+            notifyListeners();
+          },
+          pause: garminPauseForTests ?? garminPause,
+        );
+        garminStatus = done.summary;
+        AppLog.note('Dive Logs', 'Garmin: ${done.summary}');
+      }
+    } on SecretStoreException catch (e) {
+      garminStatus = e.message;
+    }
+    fetching = false;
+    if (done != null) {
+      if (done.kept.isNotEmpty) {
+        onChanged?.call();
+      }
+      // Also when nothing was fetched: the names may have changed.
+      await load();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// The fetch that goes on ended after the dive it is at.
+  void stopGarminFetch() {
+    _stopFetch = true;
+    garminStatus = 'Stopping…';
+    notifyListeners();
+  }
+
   /// What was dropped on the page: the files as they are, a folder's
   /// logs (not its subfolders'), then [import].
   Future<void> drop(List<String> paths) async {
-    if (busy) {
-      return;
-    }
     final files = <String>[];
     for (final path in paths) {
       if (FileSystemEntity.isDirectorySync(path)) {
@@ -122,6 +556,19 @@ class DiveLogsController extends ChangeNotifier {
     await load();
   }
 
+  /// Every kept log removed (spec §10.139): the settings stay.
+  Future<void> removeAll() async {
+    try {
+      final count = store.removeAll();
+      status = count == 1 ? 'Deleted 1 dive log.' : 'Deleted $count dive logs.';
+    } on FileSystemException catch (e) {
+      status = 'Not every dive log could be deleted: ${e.message}';
+    }
+    AppLog.note('Dive Logs', status);
+    onChanged?.call();
+    await load();
+  }
+
   @override
   void notifyListeners() {
     if (!_disposed) {
@@ -132,6 +579,8 @@ class DiveLogsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endLook();
+    _fetch?.cancel();
     super.dispose();
   }
 }
@@ -172,7 +621,81 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     store: widget.services.logStore,
     tanks: () => widget.services.config.tankConfig().tanks,
     onChanged: () => widget.services.keptLogsRevision.value++,
+    secrets: widget.services.secrets,
+    garmin: widget.services.garmin,
+    radio: widget.services.diveComputers,
   );
+
+  final _garminKey = TextEditingController();
+
+  /// The tank sensors' names (here since 2026-11-30, from the Settings
+  /// and Advanced pages: spec §10.139).
+  late final _tanks = TankNamesEditor(config: widget.services.config);
+
+  // The sensors of the dive logs the app keeps (spec §10.104).
+  Future<void> _tankNames() async {
+    _tanks.open();
+    unawaited(_tanks.readKept(widget.services.logStore.folder.path));
+    await showDialog<void>(
+      context: context,
+      builder: (context) => TankNamesDialog(
+        editor: _tanks,
+        units: u.normalizeUnits(widget.services.config.settings()['units']),
+        onSaved: widget.services.tankNamesSaved,
+      ),
+    );
+  }
+
+  Widget _tankSensors() => SectionCard(
+    title: 'Tank sensors',
+    children: [
+      const MutedText(
+        'Name your Garmin tank sensors and set their order: an '
+        "overlay's primary tank is the first one listed that the dive has.",
+        size: 13,
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(
+          onPressed: _tankNames,
+          child: const Text('Tank Sensor Names…'),
+        ),
+      ),
+    ],
+  );
+
+  // Every kept log deleted, once the user says so.
+  Future<void> _deleteAll() async {
+    final count = controller.store.files().length;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete all dive logs?'),
+        content: Text(
+          'Delete all $count dive log${count == 1 ? '' : 's'} kept in the '
+          'app? This cannot be undone. The Garmin key, the tank sensor '
+          'names and the order of computers are kept, and the logs can '
+          'be fetched or imported again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete all'),
+          ),
+        ],
+      ),
+    );
+    if (sure ?? false) {
+      await controller.removeAll();
+    }
+  }
 
   @override
   void initState() {
@@ -183,6 +706,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     }
     services.logsRevision.addListener(_opened);
     controller.load();
+    controller.loadGarminKey();
   }
 
   // Logs opened with UWMedia were kept: listed again, and what was kept
@@ -196,6 +720,8 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
   void dispose() {
     widget.services.logsRevision.removeListener(_opened);
     controller.dispose();
+    _garminKey.dispose();
+    _tanks.dispose();
     super.dispose();
   }
 
@@ -235,7 +761,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
         spacing: 8,
         children: [
           FilledButton(
-            onPressed: controller.busy ? null : () => _importFolder(folder),
+            onPressed: () => _importFolder(folder),
             child: const Text('Import its logs'),
           ),
           TextButton(
@@ -270,6 +796,246 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
           ),
         ],
       );
+
+  // A dive computer over Bluetooth: a look around, the computers found,
+  // a download from one.
+  Widget _diveComputers(DiveLogsController c) => SectionCard(
+    title: 'From the dive computer, over Bluetooth',
+    children: [
+      const Text(
+        'Shearwater, Heinrichs Weikamp, Suunto, Scubapro, Mares and other '
+        'computers with Bluetooth. Put the computer in its Bluetooth '
+        'mode, look for it here and download: the dives that are not '
+        'here yet are kept with your other logs. (A Garmin is fetched '
+        'from Garmin, below.)',
+        style: TextStyle(fontSize: 13),
+      ),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (c.downloading)
+            OutlinedButton(
+              key: const ValueKey('computer stop'),
+              onPressed: c.stopDownload,
+              child: const Text('Stop'),
+            )
+          else if (c.looking)
+            OutlinedButton(
+              key: const ValueKey('computer look stop'),
+              onPressed: c.stopLooking,
+              child: const Text('Stop looking'),
+            )
+          else
+            FilledButton(
+              key: const ValueKey('computer look'),
+              onPressed: c.lookForComputers,
+              child: const Text('Look for dive computers'),
+            ),
+        ],
+      ),
+      if (c.looking || c.downloading) const LinearProgressIndicator(),
+      for (final computer in c.nearby)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${computer.name} · ${computer.model.vendor}',
+                style: const TextStyle(fontSize: 13),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton(
+              key: ValueKey('computer all ${computer.id}'),
+              onPressed: c.downloading
+                  ? null
+                  : () => c.downloadFrom(computer, all: true),
+              child: const Text('All dives'),
+            ),
+            FilledButton.tonal(
+              key: ValueKey('computer download ${computer.id}'),
+              onPressed: c.downloading ? null : () => c.downloadFrom(computer),
+              child: const Text('Download'),
+            ),
+          ],
+        ),
+      if (c.computerStatus.isNotEmpty) MutedText(c.computerStatus, size: 13),
+    ],
+  );
+
+  // Garmin's key: its field until one is kept, then a way to forget it.
+  // The fetch itself is beside "Import logs…".
+  Widget _garmin(DiveLogsController c) => SectionCard(
+    title: 'Garmin, fetched by the app',
+    children: [
+      if (c.garminKeySet ?? false) ...[
+        const Text(
+          'A key for your Garmin account is kept: "Fetch from Garmin" at '
+          'the top fetches the dives that are not here yet, and the names '
+          'you gave them there. The app only reads from Garmin.',
+          style: TextStyle(fontSize: 13),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const ValueKey('garmin forget'),
+            onPressed: c.fetching ? null : c.forgetGarminKey,
+            child: const Text('Forget the key'),
+          ),
+        ),
+      ] else ...[
+        const Text(
+          'With a key of your own from Garmin Connect, the app fetches '
+          'your dives itself. Make one there (Settings, Personal API key) '
+          'and paste it here. The app only reads from Garmin.',
+          style: TextStyle(fontSize: 13),
+        ),
+        TextField(
+          key: const ValueKey('garmin key'),
+          controller: _garminKey,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: 'Garmin Personal API key',
+            isDense: true,
+          ),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              key: const ValueKey('garmin save'),
+              onPressed: c.fetching
+                  ? null
+                  : () async {
+                      await c.saveGarminKey(_garminKey.text);
+                      if (c.garminKeySet ?? false) {
+                        _garminKey.clear();
+                      }
+                    },
+              child: const Text('Use this key'),
+            ),
+            TextButton(
+              onPressed: () => _open(garminPersonalKeyPage),
+              child: const Text('Make a key at Garmin'),
+            ),
+          ],
+        ),
+        if (c.garminStatus.isNotEmpty) MutedText(c.garminStatus, size: 13),
+      ],
+    ],
+  );
+
+  // The order among the computers, where the logs are of more than one.
+  Widget _computers(DiveLogsController c) {
+    final order = c.computers;
+    final inForce = c.choice.prefer.isNotEmpty;
+    return SectionCard(
+      title: 'Two computers on one dive',
+      children: [
+        Text(
+          inForce
+              ? 'Where two computers logged the same dive, the one '
+                    'highest here counts. "Use this one" on a dive goes '
+                    'before this order.'
+              : 'No order yet: the log with more in it counts, and two '
+                    'makers\' logs stay two dives. Move a computer to set '
+                    'an order; "Use this one" on a dive goes before it.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        for (final (i, device) in order.indexed)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${i + 1}. $device',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              IconButton(
+                key: ValueKey('computer up $device'),
+                icon: const Icon(Icons.arrow_upward, size: 18),
+                tooltip: 'Higher',
+                onPressed: i == 0 ? null : () => c.moveComputer(device, -1),
+              ),
+              IconButton(
+                key: ValueKey('computer down $device'),
+                icon: const Icon(Icons.arrow_downward, size: 18),
+                tooltip: 'Lower',
+                onPressed: i == order.length - 1
+                    ? null
+                    : () => c.moveComputer(device, 1),
+              ),
+            ],
+          ),
+        if (inForce)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('computer order clear'),
+              onPressed: c.clearComputerOrder,
+              child: const Text('No order'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // One dive of a log: what it is, and where it is one of several logs
+  // of the same dive, whether it counts and a way to make it count.
+  Widget _dive(DiveLogsController c, int index, u.UnitSystem units) {
+    final dive = c.dives[index];
+    final when = pyStrftime(dive.start, '%Y-%m-%d %H:%M');
+    final shared =
+        c.choices.others.length > index && c.choices.others[index].isNotEmpty;
+    final lostTo = c.choices.lost[index];
+    final copyOf = dive.copyOf;
+    final counts = c.counts(index);
+    final Widget line;
+    if (lostTo != null) {
+      line = MutedText(
+        '$when · not used: the dive is taken from '
+        '${logTitle(c.dives[lostTo].file, c.garminNames)}'
+        '${c.dives[lostTo].device.isEmpty ? '' : ' (${c.dives[lostTo].device})'}',
+        size: 13,
+      );
+    } else if (copyOf != null && !counts) {
+      line = MutedText('$when · the same dive as in $copyOf', size: 13);
+    } else {
+      line = Text(
+        '$when · ${(dive.seconds / 60).round()} min · '
+        '${u.depth(dive.maxDepth, units).toStringAsFixed(1)} '
+        '${u.depthLabel(units)}'
+        '${dive.device.isEmpty ? '' : ' · ${dive.device}'}',
+        style: const TextStyle(fontSize: 13),
+      );
+    }
+    if (!shared) {
+      return line;
+    }
+    // Where two logs of the dive both count (two makers' logs, with
+    // nothing chosen), either can be chosen.
+    final alone = !c.choices.others[index].any(c.counts);
+    return Row(
+      children: [
+        Expanded(child: line),
+        if (c.usedByHand(index))
+          TextButton(
+            key: ValueKey('unuse ${dive.file}'),
+            onPressed: () => c.unuseDive(index),
+            child: const Text('Chosen · undo'),
+          )
+        else if (!counts || !alone)
+          TextButton(
+            key: ValueKey('use ${dive.file}'),
+            onPressed: () => c.useDive(index),
+            child: const Text('Use this one'),
+          ),
+      ],
+    );
+  }
 
   // "3 dives" or, when the files are not one dive each, "5 dives in 2
   // logs". The same dive in a second log is counted once.
@@ -312,11 +1078,45 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
             runSpacing: 8,
             children: [
               FilledButton(
-                onPressed: c.busy
-                    ? null
-                    : () async => c.import(await widget.dialogs.pickLogs()),
+                // Also while logs are read: a first read of thousands
+                // goes on for minutes (spec §10.132).
+                onPressed: () async =>
+                    c.import(await widget.dialogs.pickLogs()),
                 child: const Text('Import logs…'),
               ),
+              if (c.garminKeySet ?? false)
+                c.fetching
+                    ? OutlinedButton(
+                        key: const ValueKey('garmin stop'),
+                        onPressed: c.stopGarminFetch,
+                        child: const Text('Stop'),
+                      )
+                    : OutlinedButton(
+                        key: const ValueKey('garmin fetch'),
+                        onPressed: c.fetchGarmin,
+                        child: const Text('Fetch from Garmin'),
+                      ),
+              // How far back: a diver's thousands of logs are a lot to
+              // keep (owner, 2026-11-30).
+              if (c.garminKeySet ?? false)
+                DropdownButton<GarminPeriod>(
+                  key: const ValueKey('garmin period'),
+                  value: c.garminPeriod,
+                  onChanged: c.fetching
+                      ? null
+                      : (period) {
+                          if (period != null) {
+                            c.garminPeriod = period;
+                          }
+                        },
+                  items: [
+                    for (final period in GarminPeriod.values)
+                      DropdownMenuItem(
+                        value: period,
+                        child: Text(period.label),
+                      ),
+                  ],
+                ),
             ],
           ),
           MutedText(
@@ -328,7 +1128,16 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
             size: 13,
           ),
           if (desktop) ?_offer(),
-          if (c.busy) const LinearProgressIndicator(),
+          if (c.busy || c.fetching)
+            LinearProgressIndicator(value: c.fetching ? null : c.readFraction),
+          if (c.readingText case final reading?)
+            MutedText(
+              '$reading. Logs can be imported and fetched meanwhile, and '
+              'closing the app keeps what is read.',
+              size: 13,
+            ),
+          if ((c.garminKeySet ?? false) && c.garminStatus.isNotEmpty)
+            MutedText(c.garminStatus, size: 13),
           if (c.status.isNotEmpty) MutedText(c.status, size: 13),
           if (c.dives.isEmpty && !c.busy)
             const MutedText('No dive logs yet.', size: 13),
@@ -347,48 +1156,62 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              file,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                              overflow: TextOverflow.ellipsis,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  logTitle(
+                                    file,
+                                    c.garminNames,
+                                    dives.first.number,
+                                  ),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (c.garminNames.containsKey(file))
+                                  MutedText(file, size: 12),
+                              ],
                             ),
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete_outline),
                             tooltip: 'Remove this log',
-                            onPressed: c.busy ? null : () => c.remove(file),
+                            onPressed: c.fetching ? null : () => c.remove(file),
                           ),
                         ],
                       ),
                       for (final dive in dives)
-                        if (dive.copyOf case final other?)
-                          MutedText(
-                            '${pyStrftime(dive.start, '%Y-%m-%d %H:%M')} · '
-                            'the same dive as in $other',
-                            size: 13,
-                          )
-                        else
-                          Text(
-                            '${pyStrftime(dive.start, '%Y-%m-%d %H:%M')} · '
-                            '${(dive.seconds / 60).round()} min · '
-                            '${u.depth(dive.maxDepth, units).toStringAsFixed(1)} '
-                            '${u.depthLabel(units)}'
-                            '${dive.device.isEmpty ? '' : ' · ${dive.device}'}',
-                            style: const TextStyle(fontSize: 13),
-                          ),
+                        _dive(c, c.dives.indexOf(dive), units),
                     ],
                   ),
               ],
             ),
           for (final warning in c.warnings) MutedText(warning, size: 12),
+          if (c.computers.length > 1) _computers(c),
+          _tankSensors(),
+          if (c.dives.isNotEmpty || c.warnings.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('delete all logs'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                icon: const Icon(Icons.delete_sweep_outlined),
+                label: const Text('Delete all dive logs'),
+                onPressed: c.busy || c.fetching ? null : _deleteAll,
+              ),
+            ),
           const Text(
             'How to get your logs',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
+          if (c.radio != null) _diveComputers(c),
+          _garmin(c),
           _recipe(
-            'Garmin',
+            'Garmin, by hand',
             [
               desktop
                   ? 'Open connect.garmin.com in the browser and sign in.'

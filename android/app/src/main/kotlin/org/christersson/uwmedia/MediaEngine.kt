@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -21,12 +22,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.ColorLut
 import androidx.media3.effect.GlShaderProgram
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Crop
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
@@ -496,6 +499,53 @@ class MediaEngine(private val context: Context) {
     // last [fadeUs] before a LUT's time the one before turns into it (a
     // mix of the two, in 64 steps, as the iPhone's engine), so that the
     // colour moves from one to the other instead of jumping.
+    // A crop window that moves (spec §10.122; owner, 2026-11-30, roadmap
+    // D4): its top-left corner [xs], [ys] (pixels of the upright picture)
+    // at [timesUs] from the video's (or the part's) start, in a straight
+    // line between two, the first's before it and the last's after it, as
+    // the Apple engine and ffmpeg move it. The size stays [width] x
+    // [height]. As Media3's own Crop, a matrix in the effect's
+    // coordinates (-1 to 1, y upwards), now one for each frame's time.
+    private class MovingCrop(
+        private val timesUs: LongArray,
+        private val xs: FloatArray,
+        private val ys: FloatArray,
+        private val width: Float,
+        private val height: Float,
+        private val frameWidth: Float,
+        private val frameHeight: Float,
+    ) : MatrixTransformation {
+        override fun configure(inputWidth: Int, inputHeight: Int): Size =
+            Size(width.toInt(), height.toInt())
+
+        override fun getMatrix(presentationTimeUs: Long): Matrix {
+            val (x, y) = corner(presentationTimeUs)
+            val left = 2f * x / frameWidth - 1f
+            val right = 2f * (x + width) / frameWidth - 1f
+            val bottom = 1f - 2f * (y + height) / frameHeight
+            val top = 1f - 2f * y / frameHeight
+            return Matrix().apply {
+                postTranslate(-(left + right) / 2f, -(bottom + top) / 2f)
+                postScale(2f / (right - left), 2f / (top - bottom))
+            }
+        }
+
+        private fun corner(timeUs: Long): Pair<Float, Float> {
+            val last = timesUs.size - 1
+            if (timeUs <= timesUs[0]) return Pair(xs[0], ys[0])
+            if (timeUs >= timesUs[last]) return Pair(xs[last], ys[last])
+            var low = 0
+            var high = last
+            while (high - low > 1) {
+                val middle = (low + high) / 2
+                if (timesUs[middle] <= timeUs) low = middle else high = middle
+            }
+            val span = (timesUs[high] - timesUs[low]).toFloat()
+            val k = if (span <= 0f) 1f else (timeUs - timesUs[low]) / span
+            return Pair(xs[low] + (xs[high] - xs[low]) * k, ys[low] + (ys[high] - ys[low]) * k)
+        }
+    }
+
     private class TimedColorLut(
         private val startsUs: LongArray,
         private val bitmaps: List<Bitmap>,
@@ -707,13 +757,28 @@ class MediaEngine(private val context: Context) {
             val y = (crop["y"] as Number).toFloat()
             val w = (crop["width"] as Number).toFloat()
             val h = (crop["height"] as Number).toFloat()
+            val moves = call.argument<List<Map<String, Any>>>("cropMoves").orEmpty()
             effects.add(
-                Crop(
-                    2f * x / frameWidth - 1f,
-                    2f * (x + w) / frameWidth - 1f,
-                    1f - 2f * (y + h) / frameHeight,
-                    1f - 2f * y / frameHeight,
-                ),
+                if (moves.isEmpty()) {
+                    Crop(
+                        2f * x / frameWidth - 1f,
+                        2f * (x + w) / frameWidth - 1f,
+                        1f - 2f * (y + h) / frameHeight,
+                        1f - 2f * y / frameHeight,
+                    )
+                } else {
+                    // A window that moves through the video (spec
+                    // §10.122): its corner at each time, the size kept.
+                    MovingCrop(
+                        LongArray(moves.size) { ((moves[it]["seconds"] as Number).toDouble() * 1e6).toLong() },
+                        FloatArray(moves.size) { (moves[it]["x"] as Number).toFloat() },
+                        FloatArray(moves.size) { (moves[it]["y"] as Number).toFloat() },
+                        w,
+                        h,
+                        frameWidth.toFloat(),
+                        frameHeight.toFloat(),
+                    )
+                },
             )
             layerWidth = w.toInt()
             layerHeight = h.toInt()

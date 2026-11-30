@@ -16,9 +16,12 @@ import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
+import 'package:uwmedia_app/engine/divecomputer/ble_link.dart';
+import 'package:uwmedia_app/engine/garmin_client.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/native_tools.dart';
+import 'package:uwmedia_app/engine/secret_store.dart';
 import 'package:uwmedia_app/engine/template_import.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 
@@ -50,9 +53,15 @@ class Capabilities {
     this.photos = false,
     this.resultFolders = false,
     this.nativeVideo = false,
+    bool? nativeFrames,
+    this.nativeVideoDefault = false,
+    this.movingCrop = true,
+    this.subjectTracker = false,
+    this.framePlayer = false,
     this.updateCheck = true,
     bool? externalTools,
-  }) : externalTools = externalTools ?? desktop;
+  }) : externalTools = externalTools ?? desktop,
+       nativeFrames = nativeFrames ?? nativeVideo;
 
   /// The capabilities of the system the app runs on.
   factory Capabilities.ofPlatform() => Capabilities(
@@ -60,11 +69,21 @@ class Capabilities {
     mobileEngine: Platform.isAndroid || Platform.isIOS,
     photos: Platform.isMacOS,
     resultFolders: Platform.isIOS || Platform.isAndroid,
-    nativeVideo: Platform.isMacOS,
+    nativeVideo: Platform.isMacOS || Platform.isWindows,
+    nativeFrames: Platform.isMacOS,
+    nativeVideoDefault: Platform.isWindows,
+    // Every engine moves it since 2026-11-30 (roadmap D4: Android and
+    // Windows' own).
+    movingCrop: true,
+    subjectTracker: Platform.isMacOS || Platform.isIOS,
+    framePlayer: Platform.isIOS,
     externalTools:
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
         !(storeBuild && Platform.isMacOS),
-    updateCheck: !Platform.isIOS && !(storeBuild && Platform.isMacOS),
+    updateCheck:
+        !Platform.isIOS &&
+        !Platform.isAndroid &&
+        !(storeBuild && Platform.isMacOS),
   );
 
   /// The full app: external ffmpeg and exiftool, source and output
@@ -90,15 +109,48 @@ class Capabilities {
   /// can be written by it ([videoEngineKey], `docs/design/macos-remove-ffmpeg.md`).
   final bool nativeVideo;
 
+  /// Whether that engine also writes a video of pictures the app draws
+  /// (the Overlay Generator's ProRes and HEVC, a photo's wipe video) and
+  /// every video it is given. The Mac's does; Windows' own engine has no
+  /// ProRes and no decoder for some cameras' files, so there ffmpeg
+  /// writes the drawn videos and takes a video the engine cannot
+  /// (`docs/design/windows-remove-ffmpeg.md`).
+  final bool nativeFrames;
+
+  /// Whether that engine writes the videos when the user has chosen no
+  /// engine (spec §10.127): on Windows, where it corrects a 4K video
+  /// several times as fast as ffmpeg and ffmpeg takes what it cannot
+  /// read or write. On a Mac ffmpeg stays the one in force until one is
+  /// chosen.
+  final bool nativeVideoDefault;
+
+  /// Whether the runner's media engine moves a crop window through a
+  /// video (spec §10.122). The Apple engine does; Windows' own engine
+  /// and Android's do not yet. On Windows ffmpeg then writes such a
+  /// video; on Android the window stands still and the run says so.
+  final bool movingCrop;
+
+  /// Whether the runner's media engine follows a subject through a video
+  /// (spec §10.123): Apple's Vision on the Mac and the iPhone, with
+  /// either video engine chosen. Elsewhere the window is moved by hand.
+  final bool subjectTracker;
+
+  /// Whether a phone's media engine hands out a video's frames one
+  /// after the other fast enough to play it (spec §10.120): the Apple
+  /// engine does; Android's gives a frame at a time, so a video plays
+  /// with fewer frames there. (The desktops play by ffmpeg.)
+  final bool framePlayer;
+
   /// ffmpeg and exiftool as programs the app starts: every desktop
   /// build but the Mac App Store's ([storeBuild]), which has only the
   /// runner's media engine and the app's own readers (spec §10.74).
   final bool externalTools;
 
   /// "Check for updates" on the About page (it asks GitHub for the
-  /// latest release): not where the app comes from Apple's stores, the
-  /// iPhone and the Mac App Store build, whose updates are the store's
-  /// and whose sandbox on the Mac has no network (spec §10.110).
+  /// latest release): not where the app comes from a store, the iPhone,
+  /// Android (Google Play; there is no other Android download) and the
+  /// Mac App Store build, whose updates are the store's and whose
+  /// sandbox on the Mac has no network (spec §10.110).
   final bool updateCheck;
 }
 
@@ -107,16 +159,39 @@ class Capabilities {
 const storeBuild = bool.fromEnvironment('UWMEDIA_STORE');
 
 /// The setting that says which engine writes the videos on a desktop
-/// that has both ([Capabilities.nativeVideo]): [videoEngineFfmpeg] (also
-/// when nothing is set) or [videoEngineNative].
+/// that has both ([Capabilities.nativeVideo]): [videoEngineFfmpeg] or
+/// [videoEngineNative]. When nothing is set it is the system's own
+/// ([videoEngineIn]).
 const videoEngineKey = 'video_engine';
 const videoEngineFfmpeg = 'ffmpeg';
 const videoEngineNative = 'native';
 
-/// What the Settings page calls the two.
+/// The engine in force with [settings] on a system with [capabilities]:
+/// the one set, else the runner's engine where it is the default
+/// ([Capabilities.nativeVideoDefault]: Windows, owner, 2026-11-29, spec
+/// §10.127), else ffmpeg.
+String videoEngineIn(
+  Map<String, Object?> settings,
+  Capabilities capabilities,
+) => switch (settings[videoEngineKey]) {
+  videoEngineNative => videoEngineNative,
+  videoEngineFfmpeg => videoEngineFfmpeg,
+  _ =>
+    capabilities.nativeVideo && capabilities.nativeVideoDefault
+        ? videoEngineNative
+        : videoEngineFfmpeg,
+};
+
+/// What the Settings page calls the two, on a Mac.
 const videoEngineLabels = {
   videoEngineFfmpeg: 'FFmpeg',
   videoEngineNative: 'macOS (AVFoundation)',
+};
+
+/// The same on Windows.
+const windowsVideoEngineLabels = {
+  videoEngineFfmpeg: 'FFmpeg',
+  videoEngineNative: 'Windows (Media Foundation)',
 };
 
 /// Only one of Color, Overlay Generator and Convertion runs at a time:
@@ -164,13 +239,27 @@ class AppServices {
     Directory Function(String prefix)? tempDir,
     Directory Function()? dataDir,
     MobileMediaEngine Function()? nativeEngine,
-  }) : _toolFinder = toolFinder ?? ToolFinder.forThisMachine,
+    SecretStore? secrets,
+    GarminClient? garmin,
+    this.diveComputers = const SystemDiveComputerRadio(),
+  }) : secrets = secrets ?? const SystemSecretStore(),
+       garmin = garmin ?? GarminClient(),
+       _toolFinder = toolFinder ?? ToolFinder.forThisMachine,
        _nativeEngine = nativeEngine ?? PlatformMediaEngine.new,
        tempDir = tempDir ?? appTempDir,
        dataDir = dataDir ?? userDataDir;
 
   final Capabilities capabilities;
   final ConfigStore config;
+
+  /// Where the app keeps a secret (the user's Garmin key).
+  final SecretStore secrets;
+
+  /// Garmin's Personal API (spec §10.128).
+  final GarminClient garmin;
+
+  /// The radio to the dive computers near (Bluetooth LE, spec §10.130).
+  final DiveComputerRadio diveComputers;
 
   /// The user's home folder: where the file dialogs start the first time,
   /// and what the path fields write as `~`.
@@ -180,13 +269,20 @@ class AppServices {
   final BatchGate batches = BatchGate();
 
   /// The runner's media engine when this desktop has one and the user
-  /// chose it for the videos ([videoEngineKey]); `null` for ffmpeg.
+  /// chose it for the videos, or it is the system's default and nothing
+  /// was chosen ([videoEngineIn]); `null` for ffmpeg.
   MobileMediaEngine? get nativeVideoEngine =>
       capabilities.nativeVideo &&
           (!capabilities.externalTools ||
-              config.settings()[videoEngineKey] == videoEngineNative)
+              videoEngineIn(config.settings(), capabilities) ==
+                  videoEngineNative)
       ? _nativeEngine()
       : null;
+
+  /// [nativeVideoEngine] for a video of pictures the app draws; `null`
+  /// where the engine writes none ([Capabilities.nativeFrames]).
+  MobileMediaEngine? get nativeFramesEngine =>
+      capabilities.nativeFrames ? nativeVideoEngine : null;
 
   /// Counts the unit system's changes (Advanced): the open pages that show
   /// numbers listen and show them again (Python's `unitsChanged`).

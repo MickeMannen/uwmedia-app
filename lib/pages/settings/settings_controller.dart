@@ -13,7 +13,6 @@ import 'package:uwmedia_app/core/naming/filename_formats.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart'
     show colorProfileField, filenameFormatField, hwAccelSwitchField;
-import 'package:uwmedia_app/pages/shared/tank_names.dart';
 
 class SettingsController extends ChangeNotifier {
   SettingsController({
@@ -21,9 +20,7 @@ class SettingsController extends ChangeNotifier {
     required this.home,
     required this.bundledColorYaml,
     required this.onUnitsChanged,
-  }) {
-    tanks.addListener(notifyListeners);
-  }
+  });
 
   final ConfigStore config;
   final String home;
@@ -33,8 +30,6 @@ class SettingsController extends ChangeNotifier {
 
   /// Told when the unit system changes, for the open pages to follow.
   final VoidCallback onUnitsChanged;
-
-  late final TankNamesEditor tanks = TankNamesEditor(config: config);
 
   String statusText = '';
   bool _disposed = false;
@@ -123,7 +118,6 @@ class SettingsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    tanks.dispose();
     super.dispose();
   }
 }

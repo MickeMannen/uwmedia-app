@@ -21,7 +21,8 @@ These rules apply to any coding agent working in this repo.
 ## Git
 - Never commit unless the owner asks for that specific commit. Exception
   (owner, 2026-11-12): on `v0.1`, a commit per round of work after
-  the default suite passes, pushed to `gitea`.
+  the default suite passes, pushed to `gitea`; the same on `v0.2`
+  (owner, 2026-11-27).
 - Never add dive-log files (FIT, UDDF, SSRF, XML or CSV exports) to git.
   They contain device serial numbers and personal IDs.
 - Never add photos or videos to git without the owner's review of each
@@ -32,14 +33,23 @@ These rules apply to any coding agent working in this repo.
 - `v0.1` is where the work and its whole history live. (It took the
   place of `development`, a name too general: owner, 2026-11-22.) It is on
   Gitea only and never goes to GitHub (owner, 2026-11-21), nor does any
-  other development branch.
+  other development branch. `v0.2` (branched from it on 2026-11-27) is
+  where the work of `docs/roadmap_v0.2.0.md` is done, on Gitea only as
+  well; `v0.1` stays for fixes to the 0.1 releases.
 - `main` holds releases only, with a history of its own, the same on
   both remotes: it starts as one commit of the tree of the first release,
   and each release after it is one more commit whose tree is
-  `v0.1`'s at that release (`git read-tree -u --reset
-  v0.1` on `main`, then the commit; the `/release` skill does
-  this). `main` and `v0.1` share no history, so nothing is ever
-  merged between them.
+  `v0.1`'s at that release without the documents of `docs/` and
+  without `spike/` (`git read-tree -u --reset v0.1` on `main`, `git rm
+  -r -- docs ':!docs/images'`, `git rm -r -- spike`, then the commit;
+  the `/release` skill does this). The spec, the roadmaps and the design
+  notes are not released (owner, 2026-11-27, when they were taken out of
+  `main` and its history on GitHub); `docs/images` is, as the README
+  shows its pictures. The try-outs of `spike/` are not released either
+  (owner, 2026-11-28; those of the releases up to 0.1.6 stay in `main`'s
+  history). Nothing the app, its tests or its builds need may live in
+  `docs/` or `spike/`. `main` and `v0.1` share no history, so nothing is
+  ever merged between them.
 - The temporary branch `move_github` (branched from `main`, on GitHub)
   is where the GitHub workflows (builds, signing) are made to work
   without a string of fix-up releases on `main`. When they work, its
@@ -72,7 +82,8 @@ Follow `CONTRIBUTING.md`:
   never reused, and a new item takes the next free number of its section.
 - `docs/roadmap_v0.2.0.md` holds what comes after the release and is not
   worked from until the owner says so; `docs/roadmap_v0.3.0.md` what
-  comes after that, the same.
+  comes after that, the same. `docs/roadmap_future.md` holds what has
+  no release yet (not decided when), the same.
 
 ## Changelog
 User-facing changes get a bullet under `## [Unreleased]` in `CHANGELOG.md`.

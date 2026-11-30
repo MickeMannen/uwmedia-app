@@ -9,7 +9,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
@@ -54,7 +53,17 @@ String phoneStatusText(String status) {
 
 /// A phone's sample: a photo from the library (spec §9.3).
 Future<String?> pickFromLibrary(String initialDirectory) async =>
-    (await ImagePicker().pickImage(source: ImageSource.gallery))?.path;
+    (await const PlatformMediaLibrary().pick(
+      videos: false,
+      multiple: false,
+    )).firstOrNull;
+
+// One photo or video from the library through the app's own picker, as
+// the Color page picks: on an iPhone the file under its name in Photos
+// ("IMG_1234.HEIC"), where `image_picker` hands over a copy named
+// "image_picker_BDB87965-…" (owner, 2026-11-30).
+Future<String?> _pickOneMedia() async =>
+    (await const PlatformMediaLibrary().pick(multiple: false)).firstOrNull;
 
 /// A phone's sample with the phone's media engine (spec §9.3): a photo
 /// from the library, or a video's middle frame, saved as a PNG in a
@@ -65,9 +74,7 @@ PickImage pickSampleFromLibrary(
   MobileMediaEngine engine = const PlatformMediaEngine(),
   Future<String?> Function()? pickMedia,
 }) => (initialDirectory) async {
-  final path =
-      await (pickMedia ?? () async => (await ImagePicker().pickMedia())?.path)
-          .call();
+  final path = await (pickMedia ?? _pickOneMedia).call();
   if (path == null || !isVideoPath(path)) {
     return path;
   }
@@ -510,7 +517,11 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
           sliver: SliverToBoxAdapter(
             child: SectionCard(
               title: 'Adjust',
-              children: [for (final slider in liteSliders) _liteSlider(slider)],
+              children: [
+                for (final slider in liteSliders) _liteSlider(slider),
+                if (liteSliders.any((s) => s.photosOnly))
+                  const MutedText('* photos only', size: 11),
+              ],
             ),
           ),
         ),
@@ -536,19 +547,35 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
     ),
   );
 
+  // One line per slider: its name, the slider and its value (owner,
+  // 2026-11-30: more of them under the picture; roadmap F2).
   Widget _liteSlider(LiteSlider slider) {
     final c = controller!;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final value = c.liteValueOf(slider);
+    return Row(
       children: [
-        Text(
-          slider.photosOnly ? '${slider.label} (photos only)' : slider.label,
+        SizedBox(
+          width: 92,
+          child: Text(
+            slider.photosOnly ? '${slider.label}*' : slider.label,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-        Slider(
-          min: slider.min,
-          max: slider.max,
-          value: c.liteValueOf(slider),
-          onChanged: (v) => c.setLite(slider, v),
+        Expanded(
+          child: Slider(
+            min: slider.min,
+            max: slider.max,
+            value: value,
+            onChanged: (v) => c.setLite(slider, v),
+          ),
+        ),
+        SizedBox(
+          width: 40,
+          child: Text(
+            liteValueText(slider, value),
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontSize: 12),
+          ),
         ),
       ],
     );

@@ -18,14 +18,15 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
+import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/file_times.dart';
 import 'package:uwmedia_app/engine/media_file_dates.dart';
 import 'package:uwmedia_app/engine/media_library.dart';
@@ -66,8 +67,12 @@ class MobileColorBatch {
     this.tanks,
     this.units = UnitSystem.metric,
     this.saveTo,
+    this.movingCrop = true,
     DateTime Function()? now,
   }) : _now = now ?? naiveNow;
+
+  /// Whether [engine] moves a crop window through a video (spec §10.122).
+  final bool movingCrop;
 
   final MobileMediaEngine engine;
   final MediaLibrary library;
@@ -105,13 +110,13 @@ class MobileColorBatch {
     if (!FileSystemEntity.isDirectorySync(source)) {
       throw const FormatException('Pick photos or videos first.');
     }
-    final manager = DiveManager();
+    // The logs kept in the app.
+    var manager = DiveLibrary.none();
     final logs = settings.logsDir;
     if (logs != null && FileSystemEntity.isDirectorySync(logs)) {
-      final tankConfig = tanks ?? TankConfig();
-      final loaded = await loadDiveLogsOffThread(logs, tankConfig);
+      final loaded = await loadDiveLibrary(tanks ?? TankConfig(), kept: logs);
       loaded.messages.forEach(listener.message);
-      manager.addDives(loaded.dives);
+      manager = loaded.dives;
     }
     final layers = [
       for (final overlay in settings.overlays) overlayLayerSource(overlay),
@@ -173,7 +178,7 @@ class MobileColorBatch {
     String source, {
     required String outputDir,
     required ColorBatchSettings settings,
-    required DiveManager manager,
+    required DiveLibrary manager,
     required List<HudLayerSource> layers,
     required UniquePaths unique,
     required ColorBatchListener listener,
@@ -228,16 +233,18 @@ class MobileColorBatch {
     final matchDate = creationDate.add(
       Duration(microseconds: (settings.mediaShiftSeconds * 1e6).round()),
     );
-    final dive = manager.dives.isEmpty
-        ? null
-        : manager.findDiveForTimestamp(matchDate);
-    if (manager.dives.isNotEmpty && dive == null) {
+    final dive = await manager.diveAt(matchDate);
+    if (manager.isNotEmpty && dive == null) {
       listener.message('Warning: No matching dive log found for $name.');
     }
     final profile = settings.colorProfile;
     final color = profile == null ? null : ColorEngine(profile);
     final control = _control = RunControl();
     final drawn = layersToDraw(layers, matched: dive != null);
+    final auto = settings.autoColor && color != null;
+    if (auto && video) {
+      listener.message(autoVideoMessage(name));
+    }
     try {
       void progress(double percent) => listener.progress(name, percent);
       if (video) {
@@ -255,6 +262,7 @@ class MobileColorBatch {
                 renderer: renderer,
                 painter: painter,
                 units: units,
+                movingCrop: movingCrop,
               ).process(
                 input: source,
                 output: target,
@@ -280,6 +288,10 @@ class MobileColorBatch {
               painter: painter,
               engine: color,
               units: units,
+              autoColor: auto,
+              // To the log only, as on the desktop.
+              onAutoColor: (choice) =>
+                  AppLog.note('Color', autoPhotoMessage(name, choice)),
             ).process(
               File(source).readAsBytesSync(),
               format: format,

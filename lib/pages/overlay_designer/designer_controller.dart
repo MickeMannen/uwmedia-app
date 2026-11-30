@@ -37,7 +37,7 @@ import 'package:uwmedia_app/core/hud/template_store.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/rules/hud_notices.dart';
 import 'package:uwmedia_app/core/rules/hud_rules_engine.dart';
@@ -48,8 +48,7 @@ import 'package:uwmedia_app/core/util/py_parse.dart';
 import 'package:uwmedia_app/core/util/py_round.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
-import 'package:uwmedia_app/engine/dive_cache.dart';
-import 'package:uwmedia_app/engine/log_files.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/template_files.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
@@ -185,21 +184,6 @@ abstract interface class DesignerMedia {
     // Any parser failure is this file's own; a folder goes on to the next.
     return (dives: null, error: '$e');
   }
-}
-
-// Every log of a folder and how many files were logs, through the app's
-// cache: a log is parsed (off the UI isolate) only when it was not read
-// before (spec §10.106).
-Future<({List<Dive> dives, int files})> _readLogFolder(
-  String folder,
-  TankConfig tanks,
-) async {
-  final paths = await compute(logFilesIn, folder);
-  final read = await diveCache.files(paths, tanks);
-  return (
-    dives: [for (final file in read) ...?file.dives],
-    files: read.where((file) => file.dives != null).length,
-  );
 }
 
 /// A choice of where a page is saved: an existing computer, or (computer
@@ -2984,13 +2968,16 @@ class DesignerController extends ChangeNotifier {
   double _fps = 30;
   DateTime? _creationDate;
   bool _previewFromLog = false;
-  DiveManager _dives = DiveManager();
-  Map<String, Dive> _logChoices = {};
+  // Every dive's times; a dive is read in full when it is matched or
+  // chosen (spec §10.132).
+  DiveLibrary _dives = DiveLibrary.none();
+  Map<String, DiveEntry> _logChoices = {};
   String? selectedLogLabel;
   int tzValue = 0;
   String logText = '';
   int _backgroundTicket = 0;
   int _logTicket = 0;
+  int _matchTicket = 0;
   int? _frameWanted;
   bool _framing = false;
 
@@ -3288,7 +3275,7 @@ class DesignerController extends ChangeNotifier {
       _setStatus('No dives found in $name');
       return;
     }
-    _dives = DiveManager()..addDives(dives);
+    _dives = DiveLibrary.ofDives(dives, tanks);
     status = 'Loaded ${dives.length} dive(s) from $name';
     _refreshLogChoices();
     if (_creationDate != null) {
@@ -3312,9 +3299,12 @@ class DesignerController extends ChangeNotifier {
       return;
     }
     final tanks = config.tankConfig().tanks;
-    final ({List<Dive> dives, int files}) read;
+    final LoadedLibrary read;
     try {
-      read = await _readLogFolder(folder, tanks);
+      // From the logs' index: no log is read in full for the list.
+      read = kept
+          ? await loadDiveLibrary(tanks, kept: folder)
+          : await loadDiveLibrary(tanks, folder: folder);
     } on Object catch (e) {
       if (ticket == _logTicket && !_disposed) {
         _setStatus('Could not read ${p.basename(folder)}: $e');
@@ -3324,9 +3314,9 @@ class DesignerController extends ChangeNotifier {
     if (ticket != _logTicket || _disposed) {
       return;
     }
-    _dives = DiveManager()..addDives(read.dives);
+    _dives = read.dives;
     status =
-        'Loaded ${read.files} log files from '
+        'Loaded ${read.logs} log files from '
         '${kept ? 'the imported logs' : p.basename(folder)}';
     _refreshLogChoices();
     await _matchDiveToMedia();
@@ -3334,14 +3324,12 @@ class DesignerController extends ChangeNotifier {
   }
 
   void _refreshLogChoices() {
-    final choices = <String, Dive>{};
+    final choices = <String, DiveEntry>{};
     final seen = <String, int>{};
     String two(int v) => '$v'.padLeft(2, '0');
-    for (final dive in _dives.dives.values) {
-      final name = (dive.logFilename ?? '').isEmpty
-          ? 'Unknown log'
-          : dive.logFilename!;
-      final t = dive.startTime;
+    for (final dive in _dives.index.dives.values) {
+      final name = dive.logFilename.isEmpty ? 'Unknown log' : dive.logFilename;
+      final t = dive.start;
       final when =
           '${t.year}-${two(t.month)}-${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
       final device = (dive.device ?? '').isNotEmpty
@@ -3358,11 +3346,15 @@ class DesignerController extends ChangeNotifier {
   /// A loaded dive previewed on its own: the slider runs over its dive
   /// time, on the made-up backdrop.
   Future<void> selectLogFile(String label) async {
-    final dive = _logChoices[label];
-    if (dive == null || dive.waypoints.isEmpty) {
+    final entry = _logChoices[label];
+    if (entry == null || entry.samples == 0) {
       return;
     }
-    ++_backgroundTicket;
+    final ticket = ++_backgroundTicket;
+    final dive = await _dives.load(entry);
+    if (dive == null || ticket != _backgroundTicket || _disposed) {
+      return;
+    }
     selectedLogLabel = label;
     _frameWanted = null;
     _videoPath = null;
@@ -3423,9 +3415,13 @@ class DesignerController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    currentDive = _dives.findDiveForTimestamp(
-      created.add(Duration(hours: tzValue)),
-    );
+    final ticket = ++_matchTicket;
+    final dive = await _dives.diveAt(created.add(Duration(hours: tzValue)));
+    // A later match (another file, another offset) has the newer answer.
+    if (ticket != _matchTicket || _disposed) {
+      return;
+    }
+    currentDive = dive;
     if (currentDive != null) {
       telemetrySource = sourceLog;
       _syncDataToFrame(_videoPath != null ? _currentSeconds : 0);

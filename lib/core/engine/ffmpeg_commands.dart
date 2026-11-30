@@ -8,6 +8,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
@@ -271,6 +272,37 @@ List<String> frameGrabArgs(
   '1',
   '-vf',
   'scale=in_color_matrix=bt601,format=rgb24,scale=$width:$height:flags=area',
+  '-f',
+  'rawvideo',
+  '-pix_fmt',
+  'rgb24',
+  '-',
+];
+
+/// The frames from [seconds] on, [fps] a second, each as RGB scaled to
+/// [width] by [height], one after the other on standard output: what the
+/// Color page plays in its subject stage (spec §10.120).
+List<String> framePlayArgs(
+  String input,
+  double seconds, {
+  required double fps,
+  required int width,
+  required int height,
+  EngineOs? hwAccel,
+}) => [
+  '-nostdin',
+  '-loglevel',
+  'error',
+  ..._hwDecodeArgs(hwAccel),
+  '-ss',
+  pyFormatFixed(seconds, 6),
+  '-i',
+  input,
+  '-an',
+  '-vf',
+  'fps=${pyFormatFixed(fps, 3)},'
+      'scale=$width:$height:flags=fast_bilinear:in_color_matrix=bt601,'
+      'format=rgb24',
   '-f',
   'rawvideo',
   '-pix_fmt',
@@ -605,12 +637,19 @@ String shareFilter(ShareFrame frame, int sourceW, int sourceH) =>
     [?cropFilter(frame), fitFilter(frame, sourceW, sourceH)].join(',');
 
 /// The crop of [frame] as a filter; `null` when it keeps the whole
-/// picture.
-String? cropFilter(ShareFrame frame) {
+/// picture. With [motion] the window moves (spec §10.122): its corner is
+/// worked out from each frame's time, which counts from the start of what
+/// is read (a part's start). ffmpeg holds the corner to the chroma's
+/// grid (two pixels in a 4:2:0 picture).
+String? cropFilter(ShareFrame frame, [CropMotion? motion]) {
   final crop = frame.crop;
-  return crop == null
-      ? null
-      : 'crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}';
+  if (crop == null) {
+    return null;
+  }
+  return motion == null
+      ? 'crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}'
+      : "crop=${crop.width}:${crop.height}:x='${motion.ffmpegX}'"
+            ":y='${motion.ffmpegY}'";
 }
 
 /// The scale to [frame]'s size of what is left of a [sourceW] by

@@ -34,6 +34,8 @@
 	<string>NSApplication</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>UWMedia saves the results you ask for into an album in Photos.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>UWMedia downloads your dives from your dive computer over Bluetooth.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>UWMedia saves the results you ask for into an album in Photos.</string>
 </dict>

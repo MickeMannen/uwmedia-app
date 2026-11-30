@@ -148,9 +148,15 @@ class MobileVideoRun {
     this.renderer,
     this.painter,
     this.units = UnitSystem.metric,
+    this.movingCrop = true,
   });
 
   final MobileMediaEngine engine;
+
+  /// Whether [engine] moves a crop window through a video (spec §10.122).
+  /// One that does not writes the window standing still, and the run says
+  /// so.
+  final bool movingCrop;
 
   /// Makes a fresh working folder (`appTempDir` in the app).
   final Directory Function(String prefix) tempDir;
@@ -249,6 +255,15 @@ class MobileVideoRun {
     );
     final frameW = frame?.crop?.width ?? clip.width;
     final frameH = frame?.crop?.height ?? clip.height;
+    // The window's way (spec §10.122), its times from the part's start.
+    final motion = size?.motionFor(
+      clip.width,
+      clip.height,
+      partStart: kept?.start ?? 0,
+    );
+    final moves = motion == null || !movingCrop
+        ? const <(double, double, double)>[]
+        : motion.samples(totalFrames / (fps > 0 ? fps : 30));
 
     var luts = <TimedLut>[];
     if (color != null) {
@@ -352,6 +367,7 @@ class MobileVideoRun {
           frameHeight: clip.height,
           fit: frame == null ? null : (frame.width, frame.height),
           crop: frame?.crop,
+          cropMoves: moves,
           h264: frame != null && size!.h264,
           bitrate: frame?.bitrate ?? clip.bitrate,
           luts: luts,
@@ -370,7 +386,12 @@ class MobileVideoRun {
           onRestart?.call();
         },
       );
-      return copyVideoDates(input, output);
+      return [
+        ...copyVideoDates(input, output),
+        if (motion != null && !movingCrop)
+          'the crop window stands still: moving it is not built for this '
+              'system yet',
+      ];
     } finally {
       try {
         workDir.deleteSync(recursive: true);

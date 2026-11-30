@@ -6,6 +6,7 @@ import Accelerate
 import AVFoundation
 import CoreImage
 import VideoToolbox
+import Vision
 
 #if canImport(Flutter)
   import Flutter
@@ -177,6 +178,66 @@ final class MediaEngine {
       let value = running ? percent : nil
       lock.unlock()
       result(value)
+    case "track":
+      guard let path = args["path"] as? String, let box = args["box"] as? [String: Any],
+        let x = (box["x"] as? NSNumber)?.doubleValue,
+        let y = (box["y"] as? NSNumber)?.doubleValue,
+        let width = (box["width"] as? NSNumber)?.doubleValue,
+        let height = (box["height"] as? NSNumber)?.doubleValue
+      else {
+        result(FlutterError(code: "engine", message: "No path or box", details: nil))
+        return
+      }
+      lock.lock()
+      trackStopped = false
+      trackFraction = 0
+      lock.unlock()
+      let backward = (args["backward"] as? Bool) ?? false
+      Task.detached {
+        do {
+          let box = CGRect(x: x, y: y, width: width, height: height)
+          let from = (args["start"] as? NSNumber)?.doubleValue ?? 0
+          let to = (args["end"] as? NSNumber)?.doubleValue
+          reply(
+            backward
+              ? try await self.trackBackward(path, from: from, to: to ?? 0, box: box)
+              : try await self.track(path, from: from, to: to, box: box))
+        } catch { fail(error) }
+      }
+    case "trackProgress":
+      lock.lock()
+      let value = trackFraction
+      lock.unlock()
+      result(value)
+    case "trackStop":
+      lock.lock()
+      trackStopped = true
+      lock.unlock()
+      result(nil)
+    case "playOpen":
+      guard let path = args["path"] as? String, let width = args["width"] as? Int,
+        let height = args["height"] as? Int
+      else {
+        result(FlutterError(code: "engine", message: "No path or size", details: nil))
+        return
+      }
+      Task.detached {
+        do {
+          try await self.playOpen(
+            path,
+            from: (args["start"] as? NSNumber)?.doubleValue ?? 0,
+            fps: (args["fps"] as? NSNumber)?.doubleValue ?? 25,
+            width: width, height: height)
+          reply(nil)
+        } catch { fail(error) }
+      }
+    case "playNext":
+      playQueue.async { reply(self.playNext()) }
+    case "playClose":
+      playQueue.async {
+        self.playClose()
+        reply(nil)
+      }
     case "cancel":
       lock.lock()
       // Only the flag: the pumps stop at their next sample, and the encode
@@ -283,6 +344,349 @@ final class MediaEngine {
   // ffmpeg read: YUV turned into RGB by the BT.601 matrix whatever the
   // clip is tagged with, without colour management (spec §10.30). An HDR
   // clip's frame is turned to sRGB by AVFoundation.
+  private var trackStopped = false
+  // How far a follow is, 0 to 1 (spec §10.137).
+  private var trackFraction = 0.0
+
+  // A video played (spec §10.120): one reader that goes through the
+  // file, its frames handed out one at a time as they are asked for, so
+  // that a frame costs its decoding and no search for it.
+  private let playQueue = DispatchQueue(label: "uwmedia.engine.play")
+  private var playReader: AVAssetReader?
+  private var playOutput: AVAssetReaderTrackOutput?
+  private var playOrientation = CGImagePropertyOrientation.up
+  private var playStep = 0.04
+  private var playDue = 0.0
+  private var playSize = (width: 0, height: 0)
+
+  private func playOpen(_ path: String, from: Double, fps: Double, width: Int, height: Int)
+    async throws
+  {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+      throw EngineError(description: "No video in the file")
+    }
+    let transform = try await track.load(.preferredTransform)
+    let orientation: CGImagePropertyOrientation
+    switch (transform.a, transform.b, transform.c, transform.d) {
+    case (0, 1, -1, 0): orientation = .right
+    case (-1, 0, 0, -1): orientation = .down
+    case (0, -1, 1, 0): orientation = .left
+    default: orientation = .up
+    }
+    // The frames come as they are stored: a video shot upright is asked
+    // for lying down and turned afterwards.
+    let turned = orientation == .right || orientation == .left
+    let reader = try AVAssetReader(asset: asset)
+    reader.timeRange = CMTimeRange(
+      start: CMTime(seconds: max(0, from), preferredTimescale: 600000),
+      duration: .positiveInfinity)
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: turned ? height : width,
+        kCVPixelBufferHeightKey as String: turned ? width : height,
+      ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else {
+      throw EngineError(description: "The video cannot be read")
+    }
+    reader.add(output)
+    guard reader.startReading() else {
+      throw reader.error ?? EngineError(description: "The video cannot be read")
+    }
+    playQueue.sync {
+      playReader?.cancelReading()
+      playReader = reader
+      playOutput = output
+      playOrientation = orientation
+      playStep = fps > 0 ? 1 / fps : 0.04
+      playDue = from
+      playSize = (width, height)
+    }
+  }
+
+  // The next frame to show, as RGB with its time; `nil` at the video's
+  // end. Frames between two that are due are passed over.
+  private func playNext() -> [String: Any]? {
+    guard let output = playOutput else { return nil }
+    while let sample = output.copyNextSampleBuffer() {
+      let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+      if seconds + 0.0005 < playDue { continue }
+      guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
+      while playDue <= seconds + 0.0005 { playDue += playStep }
+      var image = CIImage(cvPixelBuffer: pixels)
+      if playOrientation != .up { image = image.oriented(playOrientation) }
+      image = image.transformed(
+        by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+      let width = playSize.width
+      let height = playSize.height
+      var rgba = [UInt8](repeating: 0, count: width * height * 4)
+      rawContext.render(
+        image, toBitmap: &rgba, rowBytes: width * 4,
+        bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8,
+        colorSpace: nil)
+      var rgb = [UInt8](repeating: 0, count: width * height * 3)
+      rgba.withUnsafeBufferPointer { from in
+        rgb.withUnsafeMutableBufferPointer { to in
+          var o = 0
+          var i = 0
+          let end = width * height * 4
+          while i < end {
+            to[o] = from[i]
+            to[o + 1] = from[i + 1]
+            to[o + 2] = from[i + 2]
+            o += 3
+            i += 4
+          }
+        }
+      }
+      return [
+        "seconds": seconds, "width": width, "height": height,
+        "rgb": FlutterStandardTypedData(bytes: Data(rgb)),
+      ]
+    }
+    return nil
+  }
+
+  private func playClose() {
+    playReader?.cancelReading()
+    playReader = nil
+    playOutput = nil
+  }
+
+  // A subject followed through a video (spec §10.123): Vision's object
+  // tracker, started on [box] (fractions of the upright picture, from
+  // its top left) at [from] seconds and run to [to] or the video's end.
+  // Gives the box at each frame, in the same terms, with the tracker's
+  // confidence; "lost" is the time the tracker gave up at, if it did,
+  // and "stopped" says that it was told to stop.
+  private func track(_ path: String, from: Double, to: Double?, box: CGRect) async throws
+    -> [String: Any]
+  {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+      throw EngineError(description: "No video track")
+    }
+    let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
+    let duration = CMTimeGetSeconds(try await asset.load(.duration))
+    let until = min(to ?? duration, duration)
+    // Decoded small, the longer side 960: the tracker needs no more.
+    let scale = min(1, 960 / max(natural.width, natural.height))
+    let reader = try AVAssetReader(asset: asset)
+    reader.timeRange = CMTimeRange(
+      start: CMTime(seconds: max(0, from), preferredTimescale: 600000),
+      duration: .positiveInfinity)
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: max(2, Int(natural.width * scale)),
+        kCVPixelBufferHeightKey as String: max(2, Int(natural.height * scale)),
+      ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw EngineError(description: "The video cannot be read") }
+    reader.add(output)
+    guard reader.startReading() else {
+      throw reader.error ?? EngineError(description: "The video cannot be read")
+    }
+    // The frames come as they are stored; Vision is told how to turn
+    // them, and then counts from the upright picture's bottom left.
+    let orientation: CGImagePropertyOrientation
+    switch (transform.a, transform.b, transform.c, transform.d) {
+    case (0, 1, -1, 0): orientation = .right
+    case (-1, 0, 0, -1): orientation = .down
+    case (0, -1, 1, 0): orientation = .left
+    default: orientation = .up
+    }
+    let handler = VNSequenceRequestHandler()
+    var last = VNDetectedObjectObservation(
+      boundingBox: CGRect(
+        x: box.minX, y: 1 - box.minY - box.height, width: box.width, height: box.height))
+    var boxes: [[String: Any]] = []
+    var lost: Double?
+    var stopped = false
+    while let sample = output.copyNextSampleBuffer() {
+      lock.lock()
+      let stop = trackStopped
+      lock.unlock()
+      if stop {
+        stopped = true
+        break
+      }
+      guard let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
+      let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+      if let to, seconds > to { break }
+      let request = VNTrackObjectRequest(detectedObjectObservation: last)
+      request.trackingLevel = .accurate
+      do {
+        try handler.perform([request], on: pixels, orientation: orientation)
+      } catch {
+        lost = seconds
+        break
+      }
+      guard let found = request.results?.first as? VNDetectedObjectObservation else {
+        lost = seconds
+        break
+      }
+      last = found
+      let b = found.boundingBox
+      boxes.append([
+        "seconds": seconds, "x": Double(b.minX), "y": Double(1 - b.maxY),
+        "width": Double(b.width), "height": Double(b.height),
+        "confidence": Double(found.confidence),
+      ])
+      if until > from {
+        lock.lock()
+        trackFraction = min(1, max(0, (seconds - from) / (until - from)))
+        lock.unlock()
+      }
+    }
+    reader.cancelReading()
+    var reply: [String: Any] = ["boxes": boxes, "stopped": stopped]
+    if let lost { reply["lost"] = lost }
+    return reply
+  }
+
+  // The subject followed back from [from] seconds to [to] (spec §10.137):
+  // the frames read forward a piece of [piece] seconds at a time, each
+  // piece's frames given to the tracker from its last to its first, the
+  // pieces from the latest to the earliest. The boxes come in order of
+  // time, as [track]'s; "lost" is the time the tracker gave up at, going
+  // back.
+  private func trackBackward(_ path: String, from: Double, to: Double, box: CGRect)
+    async throws -> [String: Any]
+  {
+    let piece = 2.0
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+      throw EngineError(description: "No video track")
+    }
+    let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
+    let scale = min(1, 960 / max(natural.width, natural.height))
+    let orientation: CGImagePropertyOrientation
+    switch (transform.a, transform.b, transform.c, transform.d) {
+    case (0, 1, -1, 0): orientation = .right
+    case (-1, 0, 0, -1): orientation = .down
+    case (0, -1, 1, 0): orientation = .left
+    default: orientation = .up
+    }
+    let earliest = max(0, min(to, from))
+    let handler = VNSequenceRequestHandler()
+    var last = VNDetectedObjectObservation(
+      boundingBox: CGRect(
+        x: box.minX, y: 1 - box.minY - box.height, width: box.width, height: box.height))
+    var boxes: [[String: Any]] = []
+    var lost: Double?
+    var stopped = false
+    // The latest time a box was found for: the next piece ends before it.
+    var before = from + 0.0005
+    var pieceEnd = from
+    outer: while pieceEnd > earliest {
+      let pieceStart = max(earliest, pieceEnd - piece)
+      let reader = try AVAssetReader(asset: asset)
+      reader.timeRange = CMTimeRange(
+        start: CMTime(seconds: pieceStart, preferredTimescale: 600000),
+        end: CMTime(seconds: pieceEnd + 0.05, preferredTimescale: 600000))
+      let output = AVAssetReaderTrackOutput(
+        track: track,
+        outputSettings: [
+          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+          kCVPixelBufferWidthKey as String: max(2, Int(natural.width * scale)),
+          kCVPixelBufferHeightKey as String: max(2, Int(natural.height * scale)),
+        ])
+      // The piece's frames are held while the tracker goes through them
+      // backward: copies of their own, not the decoder's buffers, which
+      // it fills again.
+      output.alwaysCopiesSampleData = true
+      guard reader.canAdd(output) else { throw EngineError(description: "The video cannot be read") }
+      reader.add(output)
+      guard reader.startReading() else {
+        throw reader.error ?? EngineError(description: "The video cannot be read")
+      }
+      var frames: [(Double, CVPixelBuffer)] = []
+      while let sample = output.copyNextSampleBuffer() {
+        let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+        if seconds < before && seconds >= earliest - 0.0005,
+          let pixels = CMSampleBufferGetImageBuffer(sample),
+          let copy = copyPixels(pixels)
+        {
+          frames.append((seconds, copy))
+        }
+      }
+      reader.cancelReading()
+      for (seconds, pixels) in frames.reversed() {
+        lock.lock()
+        let stop = trackStopped
+        lock.unlock()
+        if stop {
+          stopped = true
+          break outer
+        }
+        let request = VNTrackObjectRequest(detectedObjectObservation: last)
+        request.trackingLevel = .accurate
+        do {
+          try handler.perform([request], on: pixels, orientation: orientation)
+        } catch {
+          lost = seconds
+          break outer
+        }
+        guard let found = request.results?.first as? VNDetectedObjectObservation else {
+          lost = seconds
+          break outer
+        }
+        last = found
+        before = seconds
+        let b = found.boundingBox
+        boxes.append([
+          "seconds": seconds, "x": Double(b.minX), "y": Double(1 - b.maxY),
+          "width": Double(b.width), "height": Double(b.height),
+          "confidence": Double(found.confidence),
+        ])
+        if from > earliest {
+          lock.lock()
+          trackFraction = min(1, max(0, (from - seconds) / (from - earliest)))
+          lock.unlock()
+        }
+      }
+      if frames.isEmpty && pieceStart <= earliest { break }
+      pieceEnd = pieceStart
+    }
+    var reply: [String: Any] = ["boxes": Array(boxes.reversed()), "stopped": stopped]
+    if let lost { reply["lost"] = lost }
+    return reply
+  }
+
+  // A BGRA picture copied into a buffer of its own.
+  private func copyPixels(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+    let width = CVPixelBufferGetWidth(source)
+    let height = CVPixelBufferGetHeight(source)
+    var copy: CVPixelBuffer?
+    guard
+      CVPixelBufferCreate(
+        nil, width, height, CVPixelBufferGetPixelFormatType(source),
+        [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &copy)
+        == kCVReturnSuccess,
+      let copy
+    else { return nil }
+    CVPixelBufferLockBaseAddress(source, .readOnly)
+    CVPixelBufferLockBaseAddress(copy, [])
+    defer {
+      CVPixelBufferUnlockBaseAddress(copy, [])
+      CVPixelBufferUnlockBaseAddress(source, .readOnly)
+    }
+    guard let from = CVPixelBufferGetBaseAddress(source),
+      let to = CVPixelBufferGetBaseAddress(copy)
+    else { return nil }
+    let fromRow = CVPixelBufferGetBytesPerRow(source)
+    let toRow = CVPixelBufferGetBytesPerRow(copy)
+    for row in 0..<height {
+      memcpy(to + row * toRow, from + row * fromRow, min(fromRow, toRow))
+    }
+    return copy
+  }
+
   private func frameAt(
     _ path: String, seconds: Double, maxWidth: Int, maxHeight: Int, exact: Bool
   ) async throws -> [String: Any]? {
@@ -488,6 +892,10 @@ final class MediaEngine {
     let layers: [(x: Double, y: Double, pictures: [(seconds: Double, path: String)])]
     let fit: CGSize?
     let crop: CGRect?
+    // Where the crop's top-left corner is through the video (a moving
+    // window, spec §10.122): times from the start of what is written,
+    // in order; empty for a crop that stands still.
+    let cropMoves: [(seconds: Double, x: Double, y: Double)]
     // The colour space whose values the LUT and the layers' pictures
     // meet: an SDR video's own (its frames' as AVFoundation hands them
     // over), so that they are the values ffmpeg gives them on the
@@ -541,6 +949,13 @@ final class MediaEngine {
         crop = CGRect(x: x, y: y, width: width, height: height)
       } else {
         crop = nil
+      }
+      cropMoves = (args["cropMoves"] as? [[String: Any]] ?? []).compactMap {
+        guard let seconds = ($0["seconds"] as? NSNumber)?.doubleValue,
+          let x = ($0["x"] as? NSNumber)?.doubleValue,
+          let y = ($0["y"] as? NSNumber)?.doubleValue
+        else { return nil }
+        return (seconds: seconds, x: x, y: y)
       }
       pictureShown = [Int](repeating: -1, count: layers.count)
       pictures = [CIImage?](repeating: nil, count: layers.count)
@@ -613,6 +1028,25 @@ final class MediaEngine {
       return filter
     }
 
+    // The moving crop's corner at a time: the first's before it, the
+    // last's after it, in a straight line between two.
+    func cropCorner(at seconds: Double) -> (x: Double, y: Double)? {
+      guard let first = cropMoves.first, let last = cropMoves.last else { return nil }
+      if seconds <= first.seconds { return (first.x, first.y) }
+      if seconds >= last.seconds { return (last.x, last.y) }
+      var low = 0
+      var high = cropMoves.count - 1
+      while high - low > 1 {
+        let middle = (low + high) / 2
+        if cropMoves[middle].seconds <= seconds { low = middle } else { high = middle }
+      }
+      let a = cropMoves[low]
+      let b = cropMoves[high]
+      let span = b.seconds - a.seconds
+      let k = span <= 0 ? 1 : (seconds - a.seconds) / span
+      return (a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k)
+    }
+
     func apply(to source: CIImage, at seconds: Double, renderSize: CGSize) -> CIImage {
       lock.lock()
       defer { lock.unlock() }
@@ -625,9 +1059,14 @@ final class MediaEngine {
         // A part of the picture (a portrait copy for sharing); the rows
         // are counted from the top, Core Image's from the bottom.
         let whole = source.extent
+        // On whole pixels, so that the picture is not blurred by a
+        // corner between two.
+        let corner = cropCorner(at: seconds)
+        let left = (corner?.x ?? Double(crop.minX)).rounded()
+        let top = (corner?.y ?? Double(crop.minY)).rounded()
         image = source.cropped(
           to: CGRect(
-            x: whole.minX + crop.minX, y: whole.maxY - crop.maxY,
+            x: whole.minX + left, y: whole.maxY - top - crop.height,
             width: crop.width, height: crop.height))
       }
       // The frame the LUT and the layers work on: the picture, or what

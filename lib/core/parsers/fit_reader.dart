@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:fit_sdk/fit_sdk.dart' show Decode, DecodeMode, FieldBase, Mesg;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/parsers/fit_hr.dart';
 import 'package:uwmedia_app/core/parsers/fit_profile_names.dart';
 import 'package:uwmedia_app/core/parsers/garmin.dart';
 
@@ -92,12 +93,17 @@ Iterable<Uint8List> _fitFiles(Uint8List bytes) sync* {
 /// The messages of the FIT file in [bytes] that the Garmin parser reads. A
 /// file that breaks off or is damaged gives the messages up to that point,
 /// and a wrong checksum does not stop the reading: as in Python, which
-/// reports the decoder's errors and goes on with what it has.
+/// reports the decoder's errors and goes on with what it has. The stored
+/// beats of a heart-rate strap (`hr` messages) are merged into the records'
+/// `heart_rate` and listed as `hr_mesgs` (`fit_hr.dart`).
 FitMessages readFitMessages(Uint8List bytes) {
   final messages = <String, List<FitMesg>>{};
   for (final file in _fitFiles(bytes)) {
     _readOne(file, messages);
   }
+  // A heart-rate strap's stored beats go onto the records, as the Python
+  // SDK's reading does by default (spec §10.18).
+  mergeFitHeartRates(bytes, messages);
   return messages;
 }
 

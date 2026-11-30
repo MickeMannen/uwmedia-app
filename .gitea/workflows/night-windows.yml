@@ -1,0 +1,43 @@
+# The Windows media engine tried in the app itself on the owner's
+# Windows PC (roadmap v0.2.0 C1, docs/design/windows-remove-ffmpeg.md):
+# every push to the scratch branch `night-windows` builds the Windows
+# app there and runs integration_test/windows_engine_test.dart, Color and
+# Resize by ffmpeg and by the engine side by side. The PC has the
+# graphics card the engine works on; the Windows VM of tests.yml has
+# none. A run started while the PC is off waits in Gitea until it is on.
+
+name: Night Windows
+
+on:
+  push:
+    branches: [night-windows]
+
+concurrency:
+  group: windows-pc
+  cancel-in-progress: false
+
+jobs:
+  engine:
+    name: Windows engine
+    runs-on: windows-pc
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: The machine
+        run: |
+          (Get-CimInstance Win32_Processor).Name
+          (Get-CimInstance Win32_VideoController).Name
+          flutter --version
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      # With the ffmpeg, ffprobe and exiftool the app ships with first on
+      # the PATH (tool/own_tools.sh), as the tests and the speed check.
+      - name: The engine beside ffmpeg
+        run: |
+          $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
+          & $bash -c ". tool/own_tools.sh && flutter test integration_test/windows_engine_test.dart -d windows"
+          exit $LASTEXITCODE

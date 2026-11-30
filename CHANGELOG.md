@@ -4,6 +4,134 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- Dive Logs: the app can fetch your dives from Garmin itself. Make a key
+  in Garmin Connect, paste it under "How to get your logs", and "Fetch
+  from Garmin" takes the dives that are not here yet: those of the last
+  3 months, or the last month, year, 2 or 5 years, or all of them. The
+  newest come first, the list fills in as the fetch goes, and the dives
+  are listed under the names they have at Garmin. The key is kept in
+  the system's store for secrets, and the app only reads from Garmin.
+  When Garmin asks the app to slow down, the fetch waits and goes on by
+  itself.
+- Color, Overlay Generator: when photos or videos match no kept log but
+  Garmin has a dive at their time, "Fetch 2 dives from Garmin" fetches
+  just those logs and matches again.
+- Dive Logs: dives can be downloaded straight from a dive computer over
+  Bluetooth (Shearwater and many others; not Garmin, which is fetched
+  from Garmin). "Look for dive computers" under "How to get your logs"
+  lists the ones near, and "Download" takes the dives that are not here
+  yet. Not yet tried with a real dive computer.
+- Dive Logs: when two dive computers logged the same dive, you decide
+  which one counts. Put your computers in order under "Two computers on
+  one dive" (the one at the top is used where it has the dive), and use
+  "Use this one" on a dive to choose another for that dive.
+- Dive Logs: "Delete all dive logs" below the list, after a question.
+  The Garmin key, the tank sensor names and the order of computers are
+  kept, and the logs can be fetched from Garmin or downloaded again.
+- Color: with one video selected, "Follow a subject…" opens the video
+  large over the page and takes you through four steps: choose the
+  shape of the video, drag a box around the subject, check the places
+  where the window may have gone wrong, and play the result as it will
+  be written, colour-corrected. The video the run writes then has the
+  crop window moving with the subject. On a Mac and an iPhone the app
+  follows the subject by itself, back to the start and on to the end,
+  and says how far it is in per cent; the places where it may have gone
+  on to something else are listed with the reason, for you to check. It
+  holds a large, distinct subject such as a diver; a small fish among
+  similar ones is easily lost. The window can also be placed by hand at
+  chosen times (keyframes): a tap puts its middle there, a drag moves it
+  from wherever the finger starts, its frame too, so the subject stays
+  in sight. A player goes a frame at a time, at half and double speed.
+  On Windows, Linux and Android the window is placed by hand. Play has
+  no sound.
+- Color: a Play button under the live preview plays the video with the
+  colour correction and the crop as they are set, so you see what a run
+  will make of it before starting one. The overlays are hidden while it
+  plays and come back when it stops; there is no sound. On Android it
+  plays with fewer frames.
+- Color: "Auto" in the profile list chooses the correction for each
+  photo from the picture, set from the owner's own choices among
+  versions of 192 photos. A deep photo with little red left gets
+  `punchy` as it is. A photo that still has red (shallower, or lit by a
+  lamp) keeps more of that red, so reefs and fish come out less grey,
+  without the green tint that leaves in the parts short of red; a
+  bright frame is not washed out. What was chosen for each photo is
+  written to the app's log. Videos are corrected with `punchy` under
+  Auto.
+- Windows: the app's own video engine, "Windows (Media Foundation)",
+  writes the videos of the Color and Resize pages on the graphics card,
+  several times faster than FFmpeg (a 10-second 4K clip in 4 seconds
+  where FFmpeg took 35, on a PC with an RTX 2060). It is used unless you
+  choose FFmpeg under Video engine on the Settings page (a choice of
+  FFmpeg made before stays). A video it cannot read or write is written
+  by FFmpeg in the same run, and the run says so.
+- Garmin logs: the heart rate of a chest strap that stores its beats
+  during the dive and hands them to the watch afterwards is now read, so
+  the Log Viewer's heart rate column and the overlays' heart rate field
+  show it. Heart rate that the watch logs itself was already read.
+- About: a problem can be reported by mail. "Mail the report" copies the
+  report and opens a mail to contact@uwmedia.app to paste it into; the
+  address is shown on phones and computers alike.
+- Color: a run warns first when the app uses an FFmpeg older than 9,
+  whose videos come out with shifted colours; About says it too. The
+  downloads ship FFmpeg 9.
+- Intel Mac, Linux on ARM: the Settings page says that FFmpeg and
+  ExifTool are not included in these downloads, and how to install them.
+
+### Changed
+
+- Dive logs: many logs no longer slow the pages down. The app remembers
+  each dive's times once and reads only the log of the dive a photo or
+  video belongs to, where it read every log before. With a thousand
+  long dives, opening the Color page or starting a run took the better
+  part of a minute; it now takes about a second. The first read of new
+  logs uses several processor cores, and the Dive Logs page shows how
+  far it is ("Reading new dive logs: 1240 of 5000, about 3 min left");
+  the Color page says the same under its preview. Logs can be imported
+  and fetched while it reads. The Overlay Designer, the Log Viewer and
+  the tank names' list work the same way: the Log Viewer lists a folder
+  of thousands of logs at once and reads a dive when you select it.
+- Phones: the app keeps at most about 300 MB of dives in memory (it was
+  up to some 600 MB), as it now holds only the dives your photos and
+  videos belong to.
+- Dive Logs: the tank sensors are named here, below the logs, instead of
+  on the Settings page (phones) and the Advanced page (computers).
+- Color: a video has one timeline under the preview in place of two
+  sliders: a ruler of times with a marker where the video stands, and
+  the part to keep as a yellow band whose ends you drag, with its start
+  and end times written on it. The same timeline is in "Follow a
+  subject…".
+- Color: the `vivid` profile is new: `punchy` with more vibrance and a
+  red fill that eases off where the picture still has red. The old
+  `vivid` differed little from `default` and was seldom the better
+  picture. A profile of your own is not touched.
+- Color Tuning on a phone: Exposure, which changed nothing, and Darkness
+  are one Brightness slider: right brighter, left darker, never black.
+  Each slider is one line with its value beside it, so all of them fit
+  under the picture.
+- Color Tuning: Red restore and Blue reduce on a phone now visibly add
+  red and take blue away, along their whole length; before, Blue reduce
+  did nothing and Red restore little. On a computer they are the new Red
+  Push and Blue Push sliders. A profile you made before looks as it did.
+- Privacy policy: says what the app sends now: the fetch from Garmin
+  with your own key (to Garmin only, on your press), Bluetooth to a dive
+  computer, and the report you mail yourself.
+- Android: the About page has no "Updates" card. The app comes from
+  Google Play, which updates it.
+
+### Fixed
+
+- iPhone, iPad and the Mac's own video engine: the colour of a clip that
+  does not say how many frames it has is analysed on its real last frame,
+  not the frame before it.
+- Color Tuning, iPhone: the photo picked is named as in Photos
+  ("IMG_1234.HEIC") rather than by a long temporary name, and is the
+  original, not a copy made again as a JPEG.
+
 ## [0.1.6] - 2026-11-27
 
 ### Added

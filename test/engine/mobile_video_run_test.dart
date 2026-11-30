@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
+import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
@@ -270,6 +271,16 @@ void main() {
     const noRate = ClipInfo(width: 10, height: 10, durationSeconds: 2);
     expect(noRate.frameRate, 30);
     expect(noRate.totalFrames, 60);
+    // A length in whole milliseconds: 61 frames at 30 a second (H7).
+    const ms = ClipInfo(width: 10, height: 10, durationSeconds: 2.033, fps: 30);
+    expect(ms.totalFrames, 61);
+    const longer = ClipInfo(
+      width: 10,
+      height: 10,
+      durationSeconds: 2.05,
+      fps: 30,
+    );
+    expect(longer.totalFrames, 61);
   });
 
   test('colour: the frames looked at, the LUTs, the bit rate kept', () async {
@@ -617,6 +628,100 @@ void main() {
     expect(refused.messages, isNot(contains('Saved into the folder "Dives".')));
     expect(library.saved, isEmpty);
     expect(Directory(p.join(tmp.path, 'out2')).listSync(), isEmpty);
+  });
+
+  test('a window that moves: its corner through the video', () async {
+    final tmp = _tmp();
+    final engine = FakeEngine(
+      const ClipInfo(
+        width: 3840,
+        height: 2160,
+        durationSeconds: 10,
+        frames: 250,
+        fps: 25,
+        bitrate: 42000000,
+      ),
+    );
+    // A square as high as the picture: 2160 wide, 1680 to move in. At the
+    // left end until two seconds in, at the right end from six.
+    final size = OutputSize.original(
+      const PictureCut(shape: ShareShape.squareCropped),
+      track: CropTrack(const [
+        CropKeyframe(2, 0, 0.5),
+        CropKeyframe(6, 1, 0.5),
+      ]),
+    );
+    final run = MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp));
+    final lines = await run.process(
+      input: _video,
+      output: p.join(tmp.path, 'moving.mp4'),
+      size: size,
+    );
+    expect(lines.where((l) => l.contains('crop window')), isEmpty);
+    final job = engine.jobs.single;
+    // The window's size as before; where it stands still it would be in
+    // the middle.
+    expect(job.crop, (x: 840, y: 0, width: 2160, height: 2160));
+    final moves = job.cropMoves;
+    expect(moves.first, (0.0, 0.0, 0.0));
+    expect(moves.last, (10.0, 1680.0, 0.0));
+    // Every tenth of a second, and the keyframes.
+    expect(moves.length, greaterThan(100));
+    final at4 = moves.firstWhere((m) => (m.$1 - 4).abs() < 1e-6);
+    expect(at4.$2, closeTo(840, 1e-6));
+    expect(moves.any((m) => m.$1 == 2 && m.$2 == 0), isTrue);
+    expect(moves.any((m) => m.$1 == 6 && m.$2 == 1680), isTrue);
+    final map = job.toMap()['cropMoves']! as List;
+    expect(map.first, {'seconds': 0.0, 'x': 0.0, 'y': 0.0});
+    expect(map, hasLength(moves.length));
+
+    // A part from the fourth second: the times count from its start, so
+    // it begins half way and is at the right end two seconds in.
+    await run.process(
+      input: _video,
+      output: p.join(tmp.path, 'part.mp4'),
+      size: size,
+      part: (start: 4, end: 9),
+    );
+    final part = engine.jobs.last.cropMoves;
+    expect(part.first.$1, 0);
+    expect(part.first.$2, closeTo(840, 1e-6));
+    expect(part.last.$1, closeTo(5, 1e-9));
+    expect(part.firstWhere((m) => (m.$1 - 2).abs() < 1e-6).$2, 1680);
+
+    // A track with one place only, or none: a crop that stands still.
+    await run.process(
+      input: _video,
+      output: p.join(tmp.path, 'still.mp4'),
+      size: OutputSize.original(
+        const PictureCut(shape: ShareShape.squareCropped),
+        track: CropTrack(const [CropKeyframe(2, 0.3, 0.5)]),
+      ),
+    );
+    expect(engine.jobs.last.cropMoves, isEmpty);
+    expect(engine.jobs.last.toMap().containsKey('cropMoves'), isFalse);
+
+    // An engine that cannot move the window: it stands still, and the
+    // run says so.
+    final cannot = MobileVideoRun(
+      engine: engine,
+      tempDir: _tempDirIn(tmp),
+      movingCrop: false,
+    );
+    final said = await cannot.process(
+      input: _video,
+      output: p.join(tmp.path, 'cannot.mp4'),
+      size: size,
+    );
+    expect(engine.jobs.last.cropMoves, isEmpty);
+    expect(engine.jobs.last.crop, (x: 840, y: 0, width: 2160, height: 2160));
+    expect(
+      said,
+      contains(
+        'the crop window stands still: moving it is not built for this '
+        'system yet',
+      ),
+    );
   });
 
   test('copies for sharing: the crop, the size, H.264', () async {

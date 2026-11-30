@@ -16,7 +16,9 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
+import 'package:uwmedia_app/engine/dive_cache.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
+import 'package:uwmedia_app/engine/log_index.dart';
 import 'package:uwmedia_app/pages/log_viewer/dive_charts.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_controller.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_page.dart';
@@ -67,6 +69,61 @@ void main() {
   });
 
   tearDown(() => tmp.deleteSync(recursive: true));
+
+  test('the list from the logs\' index; a dive read when selected '
+      '(spec §10.132)', () async {
+    logIndexCache = Directory(p.join(tmp.path, 'cache'));
+    addTearDown(() => logIndexCache = null);
+    diveCache.clear();
+    // The same files as a test's reader gives them, for comparison.
+    final full = LogViewerController(
+      config: config,
+      home: tmp.path,
+      reader: here,
+    );
+    await full.addFolder(logs.path, remember: false);
+    final c = LogViewerController(config: config, home: tmp.path);
+    await c.addFolder(logs.path, remember: false);
+    expect(c.diveCount, full.diveCount);
+    expect(
+      [
+        for (final r in c.rows)
+          (r.date, r.time, r.maxDepth, r.duration, r.file),
+      ],
+      [
+        for (final r in full.rows)
+          (r.date, r.time, r.maxDepth, r.duration, r.file),
+      ],
+    );
+    expect(c.files, full.files);
+    expect(c.warnings, full.warnings);
+    // The list read no log in full: only the first dive, selected when
+    // the list came, is read.
+    for (var i = 0; i < 500 && c.loadingDive; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(diveCache.heldFiles, 1);
+    // Being read, then shown as the full reader shows it.
+    for (var row = 0; row < c.diveCount; row++) {
+      c.select(row);
+      full.select(row);
+      // Parsed on another isolate.
+      for (var i = 0; i < 500 && c.loadingDive; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(c.loadingDive, isFalse);
+      expect(c.selected?.title, full.selected?.title);
+      expect(c.tableRows, full.tableRows);
+      expect(c.canAdjustTime, full.canAdjustTime);
+      expect(c.mergeCandidateLabels, full.mergeCandidateLabels);
+    }
+    expect(diveCache.heldFiles, c.files.length);
+    // The folder's index is in the app's cache, not the user's folder.
+    expect(File(p.join(logs.path, logIndexFile)).existsSync(), isFalse);
+    expect(logIndexCache!.listSync(), hasLength(1));
+    c.dispose();
+    full.dispose();
+  });
 
   test('the log files of a folder, and reading them', () async {
     expect(

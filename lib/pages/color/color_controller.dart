@@ -18,8 +18,11 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/color/color_shader.dart';
+import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/crop/crop_track.dart';
+import 'package:uwmedia_app/core/crop/subject_follow.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/engine/space_estimate.dart';
@@ -30,12 +33,12 @@ import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/hud/true_size.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
 import 'package:uwmedia_app/core/naming/clock_offset.dart';
 import 'package:uwmedia_app/core/naming/filename_formats.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
+import 'package:uwmedia_app/core/pages/log_reading.dart';
 import 'package:uwmedia_app/core/pages/run_estimate.dart';
 import 'package:uwmedia_app/core/pages/run_timing.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
@@ -45,15 +48,24 @@ import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
+import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
+import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color_tuning/color_tuning_controller.dart'
     show correctedSample, previewShader, sampleFilter;
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/source_dates.dart';
 import 'package:uwmedia_app/pages/shared/template_picker.dart';
+
+/// A photo as Auto corrects it and what Auto chose, as a job for another
+/// isolate.
+(RgbImage, AutoColor) autoCorrectedJob((ColorProfile, RgbImage) job) {
+  final choice = autoColorFor(job.$2, job.$1);
+  return (choice.correct(job.$2), choice);
+}
 
 /// The page's name at the [BatchGate].
 const colorPage = 'Color';
@@ -278,6 +290,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     this.watermarkStore,
     this.keptLogsDir,
     this.compareOffered = false,
+    this.subjectTracker,
     this.freeSpace,
     double Function()? clock,
     DateTime Function()? now,
@@ -380,8 +393,27 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   int get offsetHours => _offsetHours;
   double get offsetSeconds => _offsetSeconds;
 
-  List<String> get colorProfileList =>
-      profiles.keys.isEmpty ? ['default'] : profiles.keys.toList();
+  /// The profiles' names, and after them "Auto" (a profile worked out for
+  /// each picture, `lib/core/color/auto_color.dart`) unless a profile of
+  /// the user's has that name.
+  List<String> get colorProfileList => [
+    if (profiles.keys.isEmpty) 'default' else ...profiles.keys,
+    if (!profiles.containsKey(autoProfileName)) autoProfileName,
+  ];
+
+  /// Whether the choice is "Auto".
+  bool get autoColor =>
+      _profile == autoProfileName && !profiles.containsKey(autoProfileName);
+
+  /// What Auto chose for the frame shown, in a few words; `null` without
+  /// one.
+  String? get autoColorSummary => autoColor && _color ? _autoSummary : null;
+  String? _autoSummary;
+
+  // The chosen profile's values; for "Auto" the ones it starts from.
+  Map<String, Object?>? get _profileValues => autoColor
+      ? profiles[autoBaseProfileName] ?? profiles['default']
+      : profiles[_profile];
 
   List<String> get filenameFormatList => [
     for (final (label, _) in filenameFormatPresets) label,
@@ -701,7 +733,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   // -- dives and the preview ------------------------------------------------
 
-  DiveManager _dives = DiveManager();
+  DiveLibrary _dives = DiveLibrary.none();
   ui.Image? _frame;
   ui.Image? _preview;
   double _viewW = previewWorkingWidth.toDouble();
@@ -718,6 +750,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   int _previewTicket = 0;
   int _composeTicket = 0;
   int _divesTicket = 0;
+  int _matchTicket = 0;
   bool _divesLoading = false;
   int? _scrubWanted;
   bool _scrubbing = false;
@@ -770,6 +803,12 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// (a phone's kept logs take seconds, spec §10.89).
   bool get divesLoading => _divesLoading;
 
+  /// What the preview's caption says while the logs are read: with how
+  /// many of how many when new logs are read for the first time.
+  String get divesLoadingText => logReadingCaption(_readDone, _readTotal);
+  int _readDone = 0;
+  int _readTotal = 0;
+
   /// Reads the logs folder's dives and matches the preview again.
   Future<void> loadDives() async {
     final ticket = ++_divesTicket;
@@ -791,23 +830,34 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   Future<void> _loadDives(int ticket) async {
     final folder = _logs.trim();
-    final manager = DiveManager();
+    // Every dive's times, without its samples: the log of the dive that
+    // is matched is the only one read in full (spec §10.132).
+    var dives = DiveLibrary.none();
+    _readDone = 0;
+    _readTotal = 0;
     try {
-      final loaded = await loadDiveSources(
+      dives = (await loadDiveLibrary(
         config.tankConfig().tanks,
         kept: keptLogsDir,
         folder: FileSystemEntity.isDirectorySync(folder) ? folder : null,
-      );
-      manager.addDives(loaded.dives);
+        onProgress: (done, total) {
+          if (_disposed || ticket != _divesTicket) {
+            return;
+          }
+          _readDone = done;
+          _readTotal = total;
+          notifyListeners();
+        },
+      )).dives;
     } on Object {
       // The run says which logs could not be read.
     }
     if (_disposed || ticket != _divesTicket) {
       return;
     }
-    _dives = manager;
+    _dives = dives;
     unawaited(_readSourceDates());
-    _match();
+    await _match();
     await _compose();
   }
 
@@ -833,11 +883,11 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// files' dates are being read, and with no file or no log at all.
   DiveMatches? get diveMatches {
     final dates = _sourceDates.dates;
-    if (dates == null || _dives.dives.isEmpty) {
+    if (dates == null || _dives.isEmpty) {
       return null;
     }
     final shift = Duration(microseconds: (_mediaShiftSeconds * 1e6).round());
-    return _matches ??= matchDives(_dives, {
+    return _matches ??= matchDives(_dives.index, {
       for (final MapEntry(key: file, value: date) in dates.entries)
         file: date?.add(shift),
     });
@@ -845,11 +895,11 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   /// Whether the files' dates are being read for [diveMatches].
   bool get diveMatchesPending =>
-      _divesLoading || _sourceDates.reading && _dives.dives.isNotEmpty;
+      _divesLoading || _sourceDates.reading && _dives.isNotEmpty;
 
   Future<void> _readSourceDates() async {
     _matches = null;
-    if (_dives.dives.isEmpty) {
+    if (_dives.isEmpty) {
       return;
     }
     await _sourceDates.load(_sourceList() ?? const []);
@@ -865,6 +915,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// The first source file's frame (a video's tenth, or the photo) at the
   /// working width, its date, and the dive matched to it.
   Future<void> refreshPreview() async {
+    // Another source: a preview that plays stops.
+    _stopPlaying();
     final ticket = ++_previewTicket;
     unawaited(_readSourceDates());
     unawaited(_refreshSpace());
@@ -1065,7 +1117,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (dives) {
       await loadDives();
     } else {
-      _match();
+      await _match();
       await _compose();
     }
   }
@@ -1140,6 +1192,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// asked for next. With several photos as the source the slider goes
   /// through them instead, and [index] is the photo's.
   Future<void> scrubTo(int index) async {
+    // The slider moved: a preview that plays stops.
+    _stopPlaying();
     if (_videoPath == null) {
       if (_walk.isNotEmpty) {
         await _walkTo(index);
@@ -1196,6 +1250,148 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
   }
 
+  // -- playing the preview (spec §10.125) -----------------------------------
+
+  /// Whether what the preview shows is a video's frame.
+  bool get showsVideo => _videoPath != null;
+
+  /// Where the shown video stands, in seconds.
+  double get scrubSeconds => _elapsed;
+
+  /// The video shown at [seconds], within the part the run keeps.
+  Future<void> scrubToSeconds(double seconds) => scrubTo(
+    (seconds * _fps).round().clamp(scrubFrom, math.max(scrubFrom, scrubUntil)),
+  );
+
+  /// Whether the preview can be played: a video is shown and no run goes.
+  bool get canPlay => _videoPath != null && _scrubEnabled && !_running;
+
+  /// Whether the preview is playing.
+  bool get playing => _playing;
+  bool _playing = false;
+  int _playTicket = 0;
+
+  void _stopPlaying() {
+    if (_playing) {
+      _playTicket++;
+      _playing = false;
+    }
+  }
+
+  /// Plays from where the slider stands, or stops there.
+  Future<void> togglePlay() => _playing ? pausePlay() : play();
+
+  /// Stops at the frame shown: the still frame comes back, with the
+  /// overlays.
+  Future<void> pausePlay() async {
+    if (!_playing) {
+      return;
+    }
+    await scrubTo(_scrubValue);
+  }
+
+  /// Plays the video in the preview from where the slider stands (from
+  /// the part's start when it stands at its end), to the end of the part
+  /// the run writes: the picture as the window cuts it, with the colour
+  /// correction as it is set, the slider and the time going along. The
+  /// overlays are not drawn while it plays; they come back with the
+  /// still frame when it stops. Without sound.
+  Future<void> play() async {
+    final path = _videoPath;
+    if (path == null || _playing || !canPlay) {
+      return;
+    }
+    final ticket = ++_playTicket;
+    _playing = true;
+    notifyListeners();
+    final until = part.end;
+    var from = _elapsed;
+    if (from >= until - 2 / _fps || from < part.start) {
+      from = part.start;
+    }
+    var last = _scrubValue;
+    try {
+      final tools = await engine();
+      // The whole picture at the stage's play width; the window is cut
+      // out of each frame as out of the still one.
+      final source = _grabbed;
+      final sourceW = source?.width ?? _viewW.toInt();
+      final sourceH = source?.height ?? _viewH.toInt();
+      final w = math.max(2, math.min(subjectPlayWidth, sourceW) ~/ 2 * 2);
+      final h = math.max(2, (w * sourceH / sourceW / 2).round() * 2);
+      final rate = _fps > 30 ? _fps / 2 : math.max(1.0, _fps);
+      final frames = tools is FramePlayer && (tools as FramePlayer).plays
+          ? (tools as FramePlayer).playFrames(path, from, rate, w, h)
+          : grabbedFrames(
+              (seconds, width, height) =>
+                  tools.frameAt(path, seconds, width, height),
+              from: from,
+              until: until,
+              fps: rate,
+              width: w,
+              height: h,
+              live: () => ticket == _playTicket && !_disposed,
+            );
+      final watch = Stopwatch()..start();
+      SubjectLook? look;
+      var lookAt = double.negativeInfinity;
+      var looking = false;
+      var first = true;
+      await for (final (at, frame) in frames) {
+        if (ticket != _playTicket || _disposed || at > until) {
+          break;
+        }
+        final shaped = _shaped(frame);
+        if (first) {
+          look = await _subjectLook(shaped);
+          lookAt = at;
+          first = false;
+          watch.reset();
+        } else if (at - lookAt >= subjectLookSeconds && !looking) {
+          // A later frame is analysed beside the playing.
+          looking = true;
+          lookAt = at;
+          unawaited(
+            _subjectLook(shaped)
+                .then((fresh) {
+                  if (ticket == _playTicket) {
+                    look = fresh;
+                  }
+                })
+                .whenComplete(() => looking = false),
+          );
+        }
+        final due = ((at - from) * 1e6).round() - watch.elapsedMicroseconds;
+        if (due > 0) {
+          await Future<void>.delayed(Duration(microseconds: due));
+        }
+        if (ticket != _playTicket || _disposed) {
+          break;
+        }
+        final image = await _subjectImage(shaped, look);
+        if (ticket != _playTicket || _disposed) {
+          image.dispose();
+          break;
+        }
+        _preview?.dispose();
+        _preview = image;
+        last = (at * _fps).round().clamp(0, _scrubMax);
+        _scrubValue = last;
+        _scrubTimeText = clockText(last ~/ _fps);
+        notifyListeners();
+      }
+    } on Exception {
+      // What could not be played stops where it was.
+    } finally {
+      if (ticket == _playTicket && !_disposed) {
+        // The end: the still frame of where it stopped, overlays and all.
+        await scrubTo(last);
+      } else if (!_disposed) {
+        notifyListeners();
+      }
+    }
+  }
+
   double get _mediaShiftSeconds => _offsetHours * 3600.0 + _offsetSeconds;
 
   DateTime _matchTime() => _creationDate!.add(
@@ -1204,14 +1400,20 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   double get _elapsed => _videoPath == null ? 0 : _scrubValue / _fps;
 
-  void _match() {
+  // The dive of the previewed file's time, its log read in full (from
+  // the app's cache when it was read before).
+  Future<void> _match() async {
     _matches = null;
     if (_creationDate == null) {
       return;
     }
-    _dive = _dives.dives.isEmpty
-        ? null
-        : _dives.findDiveForTimestamp(_matchTime());
+    final ticket = ++_matchTicket;
+    final dive = await _dives.diveAt(_matchTime());
+    // A later match (another file, another offset) has the newer answer.
+    if (_disposed || ticket != _matchTicket) {
+      return;
+    }
+    _dive = dive;
     if (_dive != null) {
       _syncWaypoint(_elapsed);
     } else {
@@ -1410,7 +1612,14 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// the finger).
   void settlePartView() {
     final kept = _part;
-    final next = kept == null
+    // Shown wide only when it would be lost on the whole video's line: a
+    // part that is, with its margin, under a third of the video. A larger
+    // part stays on the line of the whole video, which then does not
+    // change under the hand (owner, 2026-11-29).
+    final wide =
+        kept != null &&
+        (kept.end - kept.start) + 2 * partMargin < videoSeconds / 3;
+    final next = !wide
         ? null
         : (
             start: math.max(0.0, kept.start - partMargin),
@@ -1456,6 +1665,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   /// Whether the page has the comparison at all: on a computer.
   final bool compareOffered;
+
+  /// What follows a subject through a video on the subject stage (spec
+  /// §10.123); `null` where the system has nothing that does.
+  final SubjectTracker? subjectTracker;
 
   String _compare = compareOffLabel;
 
@@ -1593,6 +1806,150 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// The window's shape, width over height; `null` for the picture's own.
   double? get cropAspect => pictureShape.aspect;
 
+  // -- the subject stage (spec §10.120) ---------------------------------------
+
+  /// Whether a subject can be chosen to follow: the run is one video.
+  bool get canFollowSubject =>
+      _sourceCount == 1 && _videoPath != null && !_running;
+
+  /// The box drawn around the subject (fractions of the picture) and the
+  /// time in the video it was drawn at; none until one is drawn, and none
+  /// for another video.
+  ui.Rect? get subjectBox => _subjectBox;
+  ui.Rect? _subjectBox;
+  double? get subjectAt => _subjectAt;
+  double? _subjectAt;
+  String? _subjectOf;
+
+  /// Where the window is through the video, as set on the stage; empty
+  /// while it stands still. For the video shown and this run of the app
+  /// only; the run does not move the window by it yet.
+  CropTrack get subjectTrack => _subjectTrack;
+  CropTrack _subjectTrack = CropTrack();
+  double _subjectSmoothness = subjectSmoothness;
+  Followed _subjectFollowed = const Followed();
+
+  /// The stage for the video shown, standing where the preview stands;
+  /// `null` when there is no video or it cannot be read. The caller hands
+  /// it back with [closeSubjectStage].
+  Future<SubjectStage?> openSubjectStage() async {
+    final path = _videoPath;
+    if (path == null || !canFollowSubject) {
+      return null;
+    }
+    try {
+      final tools = await engine();
+      final (w, h) = await tools.dimensions(path);
+      if (w <= 0 || h <= 0 || _disposed) {
+        return null;
+      }
+      final same = _subjectOf == path;
+      return SubjectStage(
+        path: path,
+        fps: _fps,
+        seconds: videoSeconds,
+        width: w,
+        height: h,
+        stillWidth: previewWorkingWidth,
+        frameAt: (seconds, width, height) =>
+            tools.frameAt(path, seconds, width, height),
+        player: tools is FramePlayer ? tools as FramePlayer : null,
+        lookOf: _subjectLook,
+        imageOf: _subjectImage,
+        at: _elapsed,
+        box: same ? _subjectBox : null,
+        boxAt: same ? _subjectAt : null,
+        shapes: [
+          // The bars keep the whole picture: no window to move.
+          for (final shape in shapeChoices)
+            if (shape != ShareShape.portraitBars) shape,
+        ],
+        shape: _shape == ShareShape.portraitBars ? ShareShape.asShot : _shape,
+        cropAt: _cropAt,
+        cropAtY: _cropAtY,
+        cropSize: _cropSize,
+        partStart: part.start,
+        partEnd: part.end,
+        track: same ? _subjectTrack : null,
+        smoothness: same ? _subjectSmoothness : subjectSmoothness,
+        tracker: subjectTracker,
+        followed: same ? _subjectFollowed : const Followed(),
+      );
+    } on Exception catch (e) {
+      _status = _reason(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Takes the subject chosen on [stage] and ends the stage; with [keep]
+  /// false nothing is taken (the stage's "Cancel").
+  void closeSubjectStage(SubjectStage stage, {bool keep = true}) {
+    if (!keep) {
+      stage
+        ..stopFollowing()
+        ..dispose();
+      return;
+    }
+    _subjectBox = stage.box;
+    _subjectAt = stage.boxAt;
+    _subjectTrack = stage.track;
+    _subjectSmoothness = stage.smoothness;
+    _subjectFollowed = stage.followed;
+    // A follow still going ends with the stage.
+    stage.stopFollowing();
+    _subjectOf = stage.box == null && stage.track.isEmpty ? null : stage.path;
+    // The window is the page's own: its shape, size and resting place.
+    final shape = stage.shape;
+    final (at, atY, size) = (stage.restAt, stage.restAtY, stage.windowSize);
+    stage.dispose();
+    if (!_disposed && !_running && canShape) {
+      if (_shape != ShareShape.portraitBars || shape != ShareShape.asShot) {
+        pictureShape = shape;
+      }
+      if (canCrop) {
+        setCrop(at: at, atY: atY, size: size);
+      }
+    }
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  // The page's correction for [frame], its own analysis; none with the
+  // correction off.
+  Future<SubjectLook?> _subjectLook(RgbImage frame) async {
+    if (!_color) {
+      return null;
+    }
+    // Under Auto a video takes the profile Auto starts from, which is
+    // what the values are then (spec §10.119 (b)).
+    final job = (
+      ColorProfile.fromMap(
+        (_profileValues ?? const {}).cast<String, dynamic>(),
+      ),
+      frame,
+    );
+    return (job.$1, await compute(sampleFilter, job));
+  }
+
+  // [frame] as a picture, corrected with [look].
+  Future<ui.Image> _subjectImage(RgbImage frame, SubjectLook? look) async {
+    if (look == null) {
+      return _imageOf(frame);
+    }
+    final shader = await _shader();
+    if (shader == null) {
+      return _imageOf(ColorEngine(look.$1).applyFilter(frame, look.$2));
+    }
+    final base = await _imageOf(frame);
+    try {
+      return shader.apply(base, look.$1, look.$2);
+    } finally {
+      base.dispose();
+    }
+  }
+
   /// Whether a window can be placed on the picture (the bars keep all of
   /// it).
   bool get canCrop => canShape && _shape != ShareShape.portraitBars;
@@ -1690,13 +2047,32 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   );
 
   /// The run's output size; `null` for the videos as they are.
-  OutputSize? get outputSizeChoice => switch (_outputSize) {
-    originalSizeLabel => _cut.whole ? null : OutputSize.original(_cut),
-    whatsAppSizeLabel => OutputSize.share(_copy(shareWhatsApp)),
-    weChatSizeLabel => OutputSize.share(_copy(shareWeChat)),
-    instagramSizeLabel => OutputSize.share(_copy(shareInstagram)),
-    final name => OutputSize.resolution(name, cut: _cut),
-  };
+  OutputSize? get outputSizeChoice {
+    // The window's way through the one video it was set for (spec
+    // §10.122).
+    final way =
+        canFollowSubject && _subjectOf == _videoPath && _subjectTrack.moves
+        ? _subjectTrack
+        : null;
+    final smooth = _subjectSmoothness;
+    OutputSize share(ShareSize size) =>
+        OutputSize.share(_copy(size), track: way, smoothness: smooth);
+    return switch (_outputSize) {
+      originalSizeLabel =>
+        _cut.whole
+            ? null
+            : OutputSize.original(_cut, track: way, smoothness: smooth),
+      whatsAppSizeLabel => share(shareWhatsApp),
+      weChatSizeLabel => share(shareWeChat),
+      instagramSizeLabel => share(shareInstagram),
+      final name => OutputSize.resolution(
+        name,
+        cut: _cut,
+        track: way,
+        smoothness: smooth,
+      ),
+    };
+  }
 
   // The grabbed frame as the run leaves it: the part inside the window
   // when one is cut out, so that the overlays are placed on what the run
@@ -1927,7 +2303,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (!_color) {
       return base.clone();
     }
-    final values = profiles[_profile];
+    final values = _profileValues;
     if (_corrected != null &&
         identical(_correctedOf, frame) &&
         _correctedProfile == _profile &&
@@ -1951,10 +2327,27 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       ColorProfile.fromMap((values ?? const {}).cast<String, dynamic>()),
       RgbImage(base.width, base.height, rgb),
     );
+    ui.Image? chosen;
+    if (autoColor) {
+      if (_videoPath != null) {
+        // A video takes the profile Auto starts from as it is (spec
+        // §10.119 (b)): shown as the run writes it.
+        _autoSummary = 'a video is corrected with $autoBaseProfileName';
+      } else {
+        // A photo is shown as the run writes it: Auto's choice for it,
+        // corrected by the engine (twice where the green is taken out),
+        // beside the app's own work.
+        final (picture, choice) = await compute(autoCorrectedJob, job);
+        _autoSummary = choice.summary;
+        chosen = await _imageOf(picture);
+      }
+    }
     final shader = await _shader();
-    final image = shader == null
-        ? await _imageOf(await _correct(job))
-        : shader.apply(base, job.$1, await compute(sampleFilter, job));
+    final image =
+        chosen ??
+        (shader == null
+            ? await _imageOf(await _correct(job))
+            : shader.apply(base, job.$1, await compute(sampleFilter, job)));
     if (_disposed) {
       return image;
     }
@@ -2269,7 +2662,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   }
 
   /// A previewed file with a date and at least one dive loaded.
-  bool get canSync => _creationDate != null && _dives.dives.isNotEmpty;
+  bool get canSync => _creationDate != null && _dives.isNotEmpty;
 
   Future<void> setOffsetHours(int value) async {
     if (value == _offsetHours) {
@@ -2292,7 +2685,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   }
 
   Future<void> _offsetChanged() async {
-    _match();
+    await _match();
     await _compose();
   }
 
@@ -2313,22 +2706,14 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       );
       return false;
     }
-    var dive = _dive;
-    if (dive == null && _dives.dives.isNotEmpty) {
-      final media = _matchTime();
-      dive = _dives.dives.values.reduce(
-        (a, b) =>
-            a.startTime.difference(media).abs() <=
-                b.startTime.difference(media).abs()
-            ? a
-            : b,
-      );
-    }
-    if (dive == null) {
+    // The matched dive; with none at this time, the one that starts
+    // nearest.
+    final start = _dive?.startTime ?? _dives.index.nearest(_matchTime())?.start;
+    if (start == null) {
       _setStatus('Select a dive logs folder first');
       return false;
     }
-    final onComputer = dive.startTime.add(
+    final onComputer = start.add(
       Duration(microseconds: (seconds * 1e6).round()),
     );
     final onCamera = created.add(
@@ -2433,6 +2818,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (!gate.enter(colorPage)) {
       return;
     }
+    _stopPlaying();
     _running = true;
     _stopRequested = false;
     _total = 0;
@@ -2462,7 +2848,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         .where((preset) => preset.$1 == _filenameFormat)
         .firstOrNull
         ?.$2;
-    final profile = profiles[_profile];
+    final profile = _profileValues;
     var ok = false;
     try {
       final tools = await engine();
@@ -2490,6 +2876,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
                   (profile ?? const {}).cast<String, dynamic>(),
                 )
               : null,
+          autoColor: _color && autoColor,
           overlays: [for (final o in overlays) o.instance],
           watermarks: _watermarkLayers(),
           outputSize: outputSizeChoice,

@@ -15,6 +15,7 @@ import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart'
     show colorProfileField, filenameFormatField, hwAccelSwitchField;
+import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 import 'package:uwmedia_app/pages/settings/settings_controller.dart';
 import 'package:uwmedia_app/pages/settings/settings_page.dart';
 
@@ -162,6 +163,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(config.settings()['units'], 'imperial');
     expect(revision, 1);
+    // The tank names: on the Dive Logs page since 2026-11-30 (§10.139).
+    expect(find.text('Tank Sensor Names…'), findsNothing);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(body: DiveLogsPage(services: services)),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('Tank Sensor Names…'));
     await tester.runAsync(() async {
@@ -196,14 +209,15 @@ void main() {
     final kept = services.logStore.folder..createSync(recursive: true);
     File(p.join(kept.path, 'air.fit'))
         .writeAsBytesSync(base64.decode(_sources['air'] as String));
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: appTheme(),
-        home: Scaffold(
-          body: SettingsPage(services: services, bundledColorYaml: bundled),
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(body: DiveLogsPage(services: services)),
         ),
-      ),
-    );
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Tank Sensor Names…'));
     await tester.runAsync(() async {

@@ -5,6 +5,7 @@
 // Garmin logs of the FIT edit fixture scanned, saved into config.yaml with
 // whatever else it holds, an unreadable file noticed).
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,8 @@ import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/native_tools.dart';
 import 'package:uwmedia_app/pages/advanced/advanced_controller.dart';
 import 'package:uwmedia_app/pages/advanced/advanced_page.dart';
+import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
+import 'package:uwmedia_app/pages/shared/tank_names.dart';
 import 'package:uwmedia_app/pages/tag_editor_lite/tag_editor_lite_page.dart';
 
 void main() {
@@ -85,7 +88,10 @@ void main() {
     // Shown short while they are in the app's own folders (spec §10.113).
     expect(c.shown(c.layoutsDirText), "UWMedia's own folder › layouts");
     expect(c.shown(c.colorDirText), "UWMedia's own folder");
-    expect(c.shown(c.tankNamesPathText), "UWMedia's own folder › config.yaml");
+    expect(
+      c.shown(config.configYamlPath),
+      "UWMedia's own folder › config.yaml",
+    );
     expect(c.shown('/my/templates'), '/my/templates');
     c
       ..setFolder('templates', '/my/templates')
@@ -126,7 +132,7 @@ void main() {
     );
 
     final c = controller();
-    final tanks = c.tanks..open();
+    final tanks = TankNamesEditor(config: config)..open();
     expect(
       [for (final row in tanks.rows) (row.serial, row.name)],
       [('111', 'Left'), ('222', 'Right')],
@@ -196,7 +202,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(services.unitsRevision.value, 1);
 
-    await tester.tap(find.text('Edit Tank Sensor Names…'));
+    // The tank names: on the Dive Logs page since 2026-11-30 (§10.139).
+    expect(find.text('Edit Tank Sensor Names…'), findsNothing);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(body: DiveLogsPage(services: services)),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Tank Sensor Names…'));
+    await tester.tap(find.text('Tank Sensor Names…'));
     await tester.pumpAndSettle();
     expect(find.text('Tank Sensor Names'), findsOneWidget);
     expect(find.text('Sensor 111'), findsOneWidget);
@@ -270,6 +289,129 @@ void main() {
     await tester.pumpAndSettle();
     expect(config.settings()[videoEngineKey], videoEngineNative);
     expect(services.nativeVideoEngine, isNotNull);
+    // The choice shows at once (owner, 2026-11-30, on Windows: FFmpeg
+    // could not be chosen; the setting was saved, the list kept showing
+    // the other).
+    Text shownEngine() => tester.widget<Text>(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('video engine')),
+            matching: find.byType(Text),
+          )
+          .first,
+    );
+    expect(shownEngine().data, videoEngineLabels[videoEngineNative]);
+  });
+
+  testWidgets('Windows: FFmpeg can be chosen, and shows', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AppServices(
+      capabilities: const Capabilities(
+        desktop: true,
+        nativeVideo: true,
+        nativeFrames: false,
+        nativeVideoDefault: true,
+      ),
+      config: config,
+      home: '/Users/x',
+      dataDir: () => Directory(p.join(tmp.path, 'data')),
+      nativeEngine: () => const PlatformMediaEngine(),
+    );
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: AdvancedPage(services: services, finder: machine),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    Text shownEngine() => tester.widget<Text>(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('video engine')),
+            matching: find.byType(Text),
+          )
+          .first,
+    );
+    expect(shownEngine().data, windowsVideoEngineLabels[videoEngineNative]);
+    await tester.tap(find.byKey(const ValueKey('video engine')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('FFmpeg').last);
+    await tester.pumpAndSettle();
+    expect(config.settings()[videoEngineKey], videoEngineFfmpeg);
+    expect(shownEngine().data, 'FFmpeg');
+    expect(services.nativeVideoEngine, isNull);
+  });
+
+  test('Windows: its own engine unless FFmpeg is chosen (spec §10.127)', () {
+    const windows = Capabilities(
+      desktop: true,
+      nativeVideo: true,
+      nativeFrames: false,
+      nativeVideoDefault: true,
+    );
+    const mac = Capabilities(desktop: true, nativeVideo: true);
+    const linux = Capabilities(desktop: true);
+    // Nothing chosen: the system's own engine on Windows, ffmpeg on a Mac
+    // and where there is no other.
+    expect(videoEngineIn(const {}, windows), videoEngineNative);
+    expect(videoEngineIn(const {}, mac), videoEngineFfmpeg);
+    expect(videoEngineIn(const {}, linux), videoEngineFfmpeg);
+    // What is chosen holds on every system, and a value that is neither
+    // counts as nothing chosen.
+    for (final caps in [windows, mac]) {
+      expect(
+        videoEngineIn(const {videoEngineKey: videoEngineFfmpeg}, caps),
+        videoEngineFfmpeg,
+      );
+      expect(
+        videoEngineIn(const {videoEngineKey: videoEngineNative}, caps),
+        videoEngineNative,
+      );
+    }
+    expect(
+      videoEngineIn(const {videoEngineKey: 'x'}, windows),
+      videoEngineNative,
+    );
+    expect(videoEngineIn(const {videoEngineKey: 'x'}, mac), videoEngineFfmpeg);
+
+    // The app's services and the Settings page's controller follow it.
+    final services = AppServices(
+      capabilities: windows,
+      config: config,
+      home: '/Users/x',
+      dataDir: () => Directory(p.join(tmp.path, 'data')),
+      nativeEngine: () => const PlatformMediaEngine(),
+    );
+    expect(config.settings()[videoEngineKey], isNull);
+    expect(services.nativeVideoEngine, isNotNull);
+    // Videos of pictures the app draws stay ffmpeg's on Windows.
+    expect(services.nativeFramesEngine, isNull);
+    final c = AdvancedController(
+      config: config,
+      home: '/Users/x',
+      dataDir: () => Directory(p.join(tmp.path, 'data')),
+      finder: machine,
+      onUnitsChanged: () {},
+      capabilities: windows,
+    );
+    expect(c.videoEngine, videoEngineNative);
+    // FFmpeg chosen: written down, and in force.
+    c.videoEngine = videoEngineFfmpeg;
+    expect(config.settings()[videoEngineKey], videoEngineFfmpeg);
+    expect(c.videoEngine, videoEngineFfmpeg);
+    expect(services.nativeVideoEngine, isNull);
+    // And back.
+    c.videoEngine = videoEngineNative;
+    expect(config.settings()[videoEngineKey], videoEngineNative);
+    expect(services.nativeVideoEngine, isNotNull);
+    config.updateSettings({videoEngineKey: null});
   });
 
   testWidgets('a build without ffmpeg and exiftool (spec §10.74): no tools '
@@ -321,5 +463,19 @@ void main() {
     final editor = pagesFor(services.capabilities)
         .firstWhere((page) => page.title == 'Tag Editor');
     expect(editor.build(services), isA<TagEditorLitePage>());
+  });
+
+  test('the note of a download without tools (roadmap v0.2.0 E6, E7)', () {
+    expect(
+      externalToolsNote,
+      startsWith('This download does not include FFmpeg and ExifTool'),
+    );
+    expect(externalToolsNote, contains('brew install ffmpeg exiftool'));
+    expect(externalToolsNote, contains('FFmpeg 9 or later'));
+    // Shown only on an Intel Mac and Linux on ARM.
+    expect(
+      noBundledTools,
+      Abi.current() == Abi.macosX64 || Abi.current() == Abi.linuxArm64,
+    );
   });
 }

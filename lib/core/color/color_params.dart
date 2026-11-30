@@ -285,9 +285,30 @@ const List<(String, List<ColorParam>)> colorParamGroups = [
         defaultValue: 0.0,
         isInt: false,
       ),
+      // After the balance (spec §10.134): a share of more or less red and
+      // blue.
+      (
+        key: 'red_push',
+        label: 'Red Push',
+        min: -redBluePush,
+        max: redBluePush,
+        defaultValue: 0.0,
+        isInt: false,
+      ),
+      (
+        key: 'blue_push',
+        label: 'Blue Push',
+        min: -redBluePush,
+        max: redBluePush,
+        defaultValue: 0.0,
+        isInt: false,
+      ),
     ],
   ),
 ];
+
+/// How far Red Push and Blue Push go either way: 40 % more or less.
+const redBluePush = 0.4;
 
 /// Every parameter by its key.
 final Map<String, ColorParam> colorParamsByKey = {
@@ -331,22 +352,55 @@ double _value(Map<String, Object?> values, String key) {
 
 double _clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
 
-// A restore "strength" from 0 (little) to 1 (most) as a threshold and a
-// scale (the factor is ((G - C) / G - threshold) / scale, so a lower pair
-// restores more); 0.5 lands on the bundled defaults. Proposed 2026-11-13,
-// for the owner to confirm (roadmap section D).
-LiteSlider _strength(String key, String label, String channel, double span) => (
+// Red restore and Blue reduce, from 0 to 1 with the picture as the
+// profile has it in the middle: a push on the channel after the balance
+// (spec §10.134; owner, 2026-11-30, as the threshold and scale they set
+// before changed little or nothing). [sign] 1 is more of the channel to
+// the right (red), -1 less (blue).
+LiteSlider _push(String key, String label, String param, double sign) => (
   key: key,
   label: label,
   min: 0.0,
   max: 1.0,
   photosOnly: false,
-  read: (values) => _clamp01(1 - _value(values, '${channel}_threshold') / 0.6),
+  read: (values) =>
+      _clamp01(0.5 + sign * _value(values, param) / (2 * redBluePush)),
   write: (s) => {
-    '${channel}_threshold': onSliderGrid(0.6 * (1 - s), false),
-    '${channel}_scale': onSliderGrid(0.01 + (1 - s) * span, false),
+    param: onSliderGrid(sign * (s - 0.5) * 2 * redBluePush, false),
   },
 );
+
+/// How dark Brightness at its left end makes the picture (the profile's
+/// darkness; 1 is black): a quarter of its light. At its right end the
+/// picture has 1.75 times its light.
+const brightnessDarkest = 0.75;
+
+// Brightness, from 0 to 1 with the picture as the profile has it in the
+// middle: right brighter, left darker, short of black (owner,
+// 2026-11-30, in place of Exposure, which did nothing, and Darkness;
+// spec §10.135). It sets the profile's darkness, the multiplier of the
+// exposure (1 - darkness).
+LiteSlider _brightness() => (
+  key: 'brightness',
+  label: 'Brightness',
+  min: 0.0,
+  max: 1.0,
+  photosOnly: false,
+  read: (values) =>
+      _clamp01(0.5 - _value(values, 'darkness') / (2 * brightnessDarkest)),
+  write: (s) => {
+    'darkness': onSliderGrid((0.5 - s) * 2 * brightnessDarkest, false),
+  },
+);
+
+/// What a phone's slider shows beside it: the push as a percentage, a
+/// one-to-one value as on the computer's page.
+String liteValueText(LiteSlider slider, double value) => switch (slider.key) {
+  'red_restore' ||
+  'blue_reduce' ||
+  'brightness' => '${value >= 0.5 ? '+' : ''}${((value - 0.5) * 200).round()}',
+  _ => colorValueText(value, colorParamsByKey[slider.key]?.isInt ?? false),
+};
 
 LiteSlider _direct(String key, String label, {bool photosOnly = false}) {
   final param = colorParamsByKey[key]!;
@@ -365,11 +419,10 @@ LiteSlider _direct(String key, String label, {bool photosOnly = false}) {
 /// the grey-world and hue-scan parameters keep the profile's values.
 final List<LiteSlider> liteSliders = [
   _direct('cifval', 'Blend'),
-  _strength('red_restore', 'Red restore', 'red', 0.39),
-  _strength('blue_reduce', 'Blue reduce', 'blue', 1.19),
+  _push('red_restore', 'Red restore', 'red_push', 1),
+  _push('blue_reduce', 'Blue reduce', 'blue_push', -1),
   _direct('dehaze_min', 'De-haze'),
-  _direct('exposure_max', 'Exposure'),
-  _direct('darkness', 'Darkness'),
+  _brightness(),
   _direct('vibrance', 'Vibrance'),
   _direct('contrast', 'Contrast'),
   _direct('sharpness', 'Sharpness', photosOnly: true),

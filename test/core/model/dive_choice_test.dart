@@ -1,0 +1,112 @@
+// Which log counts when two computers logged the same dive
+// (lib/core/model/dive_choice.dart, spec §10.129): the order of
+// preference, a dive chosen by hand, and what is left alone.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uwmedia_app/core/model/dive_choice.dart';
+
+DateTime at(int hour, int minute, [int second = 0]) =>
+    DateTime.utc(2026, 11, 9, hour, minute, second);
+
+DiveSpan span(String file, DateTime start, int minutes, String device) =>
+    (file: file, start: start, seconds: minutes * 60, device: device);
+
+void main() {
+  // One dive at 10:00 on three computers, another at 13:00 on one.
+  final dives = [
+    span('mk3i.fit', at(10, 0), 50, 'Descent Mk3i'),
+    span('x50i.fit', at(10, 0, 40), 49, 'descent_x50i'),
+    span('petrel.xml', at(10, 2), 47, 'Petrel 3'),
+    span('alone.fit', at(13, 0), 40, 'Descent Mk3i'),
+  ];
+
+  test('a computer\'s name, however a log writes it', () {
+    expect(deviceKey('Descent X50i'), deviceKey('descent_x50i'));
+    expect(deviceKey(null), '');
+    const choice = DiveChoice(prefer: ['Descent X50i', 'Petrel 3']);
+    expect(choice.rank('descent_x50i'), 0);
+    expect(choice.rank('Petrel 3'), 1);
+    expect(choice.rank('Descent Mk3i'), isNull);
+    expect(choice.rank(''), isNull);
+  });
+
+  test('one dive on two computers: most of the shorter one shared', () {
+    final a = span('a.fit', at(10, 0), 50, 'x');
+    // Two minutes later, another maker's: the same dive.
+    expect(isOneDiveOnTwo(a, span('b.xml', at(10, 2), 47, 'y')), isTrue);
+    // The next dive of the day, and one that begins as this one ends.
+    expect(isOneDiveOnTwo(a, span('b.fit', at(12, 0), 50, 'y')), isFalse);
+    expect(isOneDiveOnTwo(a, span('b.fit', at(10, 45), 50, 'y')), isFalse);
+    // A short dive inside a long one is the same dive.
+    expect(isOneDiveOnTwo(a, span('b.fit', at(10, 20), 10, 'y')), isTrue);
+    // Two dives of one file are never one dive, nor a dive of no length.
+    expect(isOneDiveOnTwo(a, span('a.fit', at(10, 1), 50, 'x')), isFalse);
+    expect(isOneDiveOnTwo(a, span('b.fit', at(10, 1), 0, 'y')), isFalse);
+  });
+
+  test('no order and nothing chosen: the groups are told, all count', () {
+    final said = chooseDives(dives, const DiveChoice());
+    expect(said.lost, isEmpty);
+    expect(said.others[0], [1, 2]);
+    expect(said.others[1], [0, 2]);
+    expect(said.others[3], isEmpty);
+  });
+
+  test('the order: the computer highest in it counts', () {
+    var said = chooseDives(
+      dives,
+      const DiveChoice(prefer: ['Descent X50i', 'Descent Mk3i']),
+    );
+    // The X50i's log counts; the Mk3i's and the Petrel's (not in the
+    // order) do not. The dive logged once is not touched.
+    expect(said.lost, {0: 1, 2: 1});
+    // The Mk3i first.
+    said = chooseDives(
+      dives,
+      const DiveChoice(prefer: ['Descent Mk3i', 'Descent X50i']),
+    );
+    expect(said.lost, {1: 0, 2: 0});
+    // An order that names none of the group's computers says nothing.
+    said = chooseDives(dives, const DiveChoice(prefer: ['Perdix']));
+    expect(said.lost, isEmpty);
+    // Two logs of the wanted computer both stay (the richer copy is the
+    // dive manager's to pick).
+    final twice = [
+      ...dives,
+      span('x50i.uddf', at(10, 0, 40), 49, 'Descent X50i'),
+    ];
+    said = chooseDives(twice, const DiveChoice(prefer: ['Descent X50i']));
+    expect(said.lost.keys, unorderedEquals([0, 2]));
+  });
+
+  test('a dive chosen by hand goes before the order', () {
+    final choice = DiveChoice(
+      prefer: const ['Descent X50i'],
+      use: {diveChoiceKey('petrel.xml', at(10, 2))},
+    );
+    final said = chooseDives(dives, choice);
+    expect(said.lost, {0: 2, 1: 2});
+    // Kept and read again.
+    final again = DiveChoice.fromJson(choice.toJson());
+    expect(again.prefer, ['Descent X50i']);
+    expect(again.use, choice.use);
+    expect(DiveChoice.fromJson('x').isEmpty, isTrue);
+    expect(
+      DiveChoice.fromJson({
+        'prefer': 3,
+        'use': [1, 'a'],
+      }).use,
+      {'a'},
+    );
+  });
+
+  test('a chain of logs is one group', () {
+    // A long log that two short ones each share most of themselves with.
+    final chain = [
+      span('long.fit', at(10, 0), 60, 'A'),
+      span('first.fit', at(10, 0), 20, 'B'),
+      span('second.fit', at(10, 35), 20, 'C'),
+    ];
+    final said = chooseDives(chain, const DiveChoice(prefer: ['A']));
+    expect(said.lost, {1: 0, 2: 0});
+  });
+}

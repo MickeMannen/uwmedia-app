@@ -25,6 +25,7 @@ import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/rules/hud_rules_engine.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/core/watermark/watermark.dart';
+import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/color_run.dart';
 import 'package:uwmedia_app/engine/desktop/convert_run.dart';
@@ -253,6 +254,49 @@ void main() {
         );
         expect(single.single.status, FileStatus.done);
         expect(File(p.join(out.path, 'graded.mp4')).existsSync(), isTrue);
+
+        // --- Auto: a profile per photo, named in a message ----------------
+        expect(heard.messages.where((m) => m.contains('Auto')), isEmpty);
+        final autoOut = dir('auto');
+        final autoHeard = Heard();
+        final autoLog = AppLog.instance = AppLog(
+          File(p.join(autoOut.path, 'app.log')),
+        );
+        addTearDown(() => AppLog.instance = null);
+        final autoRun = await batch.run(
+          ColorBatchSettings(
+            source: media.path,
+            output: autoOut.path,
+            colorProfileName: 'Auto',
+            colorProfile: ColorProfile.fromMap(
+              profiles['punchy']!.cast<String, dynamic>(),
+            ),
+            autoColor: true,
+            hwAccel: false,
+          ),
+          autoHeard,
+        );
+        expect(
+          autoRun.map((r) => r.status),
+          everyElement(FileStatus.done),
+          reason: '$autoRun ${autoHeard.messages}',
+        );
+        // What Auto chose for a photo is in the log, not on the page.
+        expect(autoHeard.messages.where((m) => m.contains('Auto')), [
+          'Reef.MP4: Auto chooses for photos; a video is corrected with '
+              'punchy.',
+        ]);
+        expect(autoLog.tail().where((line) => line.contains('Auto chose')), [
+          matches(
+            RegExp(
+              r'Fish\.jpg: Auto chose red left \d\.\d\d, red fill '
+              r'\d\.\d\d, vibrance \d\.\d, contrast \d\.\d\d, '
+              r'darkness -?\d\.\d\d(, the green taken out)?$',
+            ),
+          ),
+        ]);
+        AppLog.instance = null;
+        expect(File(p.join(autoOut.path, 'Fish.jpg')).existsSync(), isTrue);
 
         // --- nothing asked: a copy under the date's name ------------------
         final copies = dir('copies');

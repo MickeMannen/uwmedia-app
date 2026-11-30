@@ -15,8 +15,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/diagnostics/report.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
+import 'package:uwmedia_app/core/engine/ffmpeg_version.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
+import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
+import 'package:uwmedia_app/engine/divecomputer/uwdc.dart';
 import 'package:uwmedia_app/engine/file_picks.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
@@ -25,6 +28,7 @@ const githubRepo = 'MickeMannen/uwmedia-app';
 const githubUrl = 'https://github.com/$githubRepo';
 const youtubeUrl = 'https://www.youtube.com/@MickeMannen8';
 const copyReportLabel = 'Copy report';
+const mailReportLabel = 'Mail the report';
 
 /// The fonts the overlays are drawn with, and their licence files.
 const fontLicenses = {
@@ -52,6 +56,41 @@ void registerFontLicenses() {
 }
 
 bool _registered = false;
+
+/// libdivecomputer's licence (LGPL 2.1), bundled with the app.
+const diveComputerLicense = 'LIBDIVECOMPUTER_LICENSE.txt';
+
+/// What the About page says of libdivecomputer: it is a library of its
+/// own beside the app, under its own licence, and where its source is.
+String diveComputerLibraryLine() {
+  String version;
+  try {
+    version = ' ${diveComputerLibraryVersion()}';
+  } on Object {
+    // Not built into this copy of the app.
+    version = '';
+  }
+  return 'libdivecomputer$version (LGPL 2.1 or later) reads the dive '
+      'computers. It is a separate library beside the app, built from '
+      'its unchanged source, which is in UWMedia\'s source under '
+      'third_party/libdivecomputer; the app\'s own MIT licence is not '
+      'affected.';
+}
+
+/// libdivecomputer's licence in Flutter's licence list, once.
+void registerDiveComputerLicense() {
+  if (_diveComputerRegistered) {
+    return;
+  }
+  _diveComputerRegistered = true;
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'libdivecomputer',
+    ], await rootBundle.loadString('assets/licenses/$diveComputerLicense'));
+  });
+}
+
+bool _diveComputerRegistered = false;
 
 /// The app's own licence, `LICENSE` at the repo's root, bundled as an
 /// asset (pubspec.yaml).
@@ -206,6 +245,7 @@ class AboutPage extends StatefulWidget {
     this.latestTag = latestReleaseTag,
     this.finder,
     this.log,
+    this.open,
   });
 
   /// The build's number, for a test; with [version] given and this left
@@ -214,6 +254,9 @@ class AboutPage extends StatefulWidget {
 
   /// The log a report is made of; by default the running app's.
   final AppLog? log;
+
+  /// Opens a link or a mail; by default with the system's own program.
+  final Future<void> Function(Uri uri)? open;
 
   final AppServices services;
 
@@ -243,6 +286,7 @@ class _AboutPageState extends State<AboutPage> {
     super.initState();
     registerAppLicense();
     registerFontLicenses();
+    registerDiveComputerLicense();
     if (widget.version != null) {
       _version = widget.version!;
       _build = widget.build ?? '';
@@ -309,6 +353,22 @@ class _AboutPageState extends State<AboutPage> {
         );
       }
     });
+    // The machine's own ffmpeg, when it is older than 9 (roadmap v0.2.0
+    // E6): said under its line.
+    final ffmpeg = found[toolFfmpeg];
+    if (ffmpeg != null && !(bundled != null && p.isWithin(bundled, ffmpeg))) {
+      final result = await runCapture(ffmpeg, const ['-version']);
+      final warning = result == null || result.exitCode != 0
+          ? null
+          : ffmpegAgeWarning(result.stdout.split('\n').first);
+      if (warning != null && mounted) {
+        setState(
+          () => _tools['FFmpeg'] =
+              '${_tools['FFmpeg']}\n'
+              '${warning.replaceFirst('Warning: this', 'This')}',
+        );
+      }
+    }
   }
 
   Future<void> _check() async {
@@ -352,8 +412,7 @@ class _AboutPageState extends State<AboutPage> {
         if (!caps.externalTools && caps.desktop) 'no external tools',
       ].join(', '),
       if (caps.desktop && caps.externalTools)
-        'Video engine':
-            '${services.config.settings()[videoEngineKey] ?? videoEngineFfmpeg}',
+        'Video engine': videoEngineIn(services.config.settings(), caps),
       for (final MapEntry(:key, :value) in _tools.entries) key: value,
     }, (widget.log ?? AppLog.instance)?.tail() ?? const []);
   }
@@ -385,11 +444,35 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  Future<void> _open(String url) async {
+  // The report on the clipboard, and a mail to the app's address to
+  // paste it into.
+  Future<void> _mailReport() async {
+    await Clipboard.setData(ClipboardData(text: _report()));
+    final opened = await _openUri(reportMailUri(_version));
+    if (mounted) {
+      setState(
+        () => _reportNote = opened
+            ? 'Copied. Paste it into the mail to $contactAddress, and '
+                  'read it first.'
+            : 'Copied. No mail program opened: send it to '
+                  '$contactAddress yourself.',
+      );
+    }
+  }
+
+  Future<void> _open(String url) => _openUri(Uri.parse(url));
+
+  Future<bool> _openUri(Uri uri) async {
     try {
-      await launchUrl(Uri.parse(url));
+      final open = widget.open;
+      if (open != null) {
+        await open(uri);
+        return true;
+      }
+      return await launchUrl(uri);
     } on Object {
       // Nothing to open it with.
+      return false;
     }
   }
 
@@ -452,6 +535,7 @@ class _AboutPageState extends State<AboutPage> {
             ),
             for (final line in _tools.values) Text(line),
           ],
+          Text(diveComputerLibraryLine()),
           Text('The overlay fonts: ${fontLicenses.keys.join(', ')}.'),
           Align(
             alignment: Alignment.centerLeft,
@@ -474,7 +558,9 @@ class _AboutPageState extends State<AboutPage> {
             'this device are and what the last runs said: the files\' '
             'names, sizes and frame rates, and the messages. No picture, '
             'no dive log. Nothing is sent by the app; read the report and '
-            'send it yourself, with what you did and what you expected.',
+            'send it yourself, with what you did and what you expected, '
+            'to $contactAddress or as an issue on GitHub '
+            '(github.com/$githubRepo/issues).',
           ),
           Wrap(
             spacing: 8,
@@ -489,6 +575,10 @@ class _AboutPageState extends State<AboutPage> {
                   onPressed: _saveReport,
                   child: const Text('Save report…'),
                 ),
+              OutlinedButton(
+                onPressed: _mailReport,
+                child: const Text(mailReportLabel),
+              ),
               OutlinedButton(
                 onPressed: () => _open('$githubUrl/issues'),
                 child: const Text('Issues on GitHub'),

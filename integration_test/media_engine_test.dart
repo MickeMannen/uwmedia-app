@@ -278,6 +278,127 @@ void main() {
     expect(agree, greaterThanOrEqualTo(points.length - 1));
   });
 
+  testWidgets('following a subject forward and back (spec §10.137)', (
+    tester,
+  ) async {
+    // A yellow square going right, 180 pixels a second, on a 1280 by 720
+    // clip of 5 s: TRACK_CLIP, made by ffmpeg (a 120 square overlaid at
+    // x = 100 + 180 t, y 300, on a noisy blue). Only the Apple engine
+    // follows.
+    const clip = String.fromEnvironment('TRACK_CLIP');
+    if (clip.isEmpty || !(Platform.isMacOS || Platform.isIOS)) {
+      return;
+    }
+    double expectedX(double t) => (100 + 180 * t + 60) / 1280;
+    const from = 2.5;
+    final box = (
+      x: (100 + 180 * from) / 1280,
+      y: 300 / 720,
+      width: 120 / 1280,
+      height: 120 / 720,
+    );
+    final told = <double>[];
+    final back = await engine.track(
+      clip,
+      start: from,
+      box: box,
+      backward: true,
+      onProgress: told.add,
+    );
+    final ahead = await engine.track(clip, start: from, box: box);
+    debugPrint(
+      'back: ${back.boxes.length} boxes from ${back.boxes.first.seconds} '
+      'to ${back.boxes.last.seconds}, lost ${back.lost}; ahead '
+      '${ahead.boxes.length} to ${ahead.boxes.last.seconds}; told $told',
+    );
+    // In order of time, from near the start to the box's time.
+    for (var i = 1; i < back.boxes.length; i++) {
+      expect(back.boxes[i].seconds, greaterThan(back.boxes[i - 1].seconds));
+    }
+    expect(back.boxes.first.seconds, lessThan(0.2));
+    expect(back.boxes.last.seconds, closeTo(from, 0.05));
+    expect(ahead.boxes.first.seconds, closeTo(from, 0.05));
+    // On the square, both ways.
+    for (final b in [...back.boxes, ...ahead.boxes]) {
+      expect(
+        b.x + b.width / 2,
+        closeTo(expectedX(b.seconds), 0.03),
+        reason: '${b.seconds}',
+      );
+    }
+  });
+
+  testWidgets('a crop that moves: the left end first, the right at the end', (
+    tester,
+  ) async {
+    // Spec §10.122; Android's engine since 2026-11-30 (roadmap D4).
+    final clipFile = await _clipPath(tester);
+    final tmp = (await getTemporaryDirectory()).path;
+    final clip = await engine.probe(clipFile);
+    final h = clip.height;
+    final w = (h * 9 / 16).round() ~/ 2 * 2;
+    final right = (clip.width - w).toDouble();
+    final end = clip.durationSeconds;
+    final output = '$tmp/moving_crop.mp4';
+    await engine.encode(
+      EncodeJob(
+        input: clipFile,
+        output: output,
+        frameWidth: clip.width,
+        frameHeight: clip.height,
+        crop: (x: 0, y: 0, width: w, height: h),
+        cropMoves: [(0.0, 0.0, 0.0), (end, right, 0.0)],
+        fit: (w ~/ 2, h ~/ 2),
+        h264: true,
+        bitrate: 4000000,
+      ),
+    );
+    final made = await engine.probe(output);
+    expect((made.width, made.height), (w ~/ 2, h ~/ 2));
+    // At a time, the window's place along the way: the kept part is the
+    // source's there.
+    Future<int> agreeAt(double seconds) async {
+      final got = (await engine.frameAt(
+        output,
+        seconds,
+        maxWidth: w ~/ 2,
+        maxHeight: h ~/ 2,
+        exact: true,
+      ))!;
+      final source = (await engine.frameAt(
+        clipFile,
+        seconds,
+        maxWidth: clip.width ~/ 2,
+        maxHeight: clip.height ~/ 2,
+        exact: true,
+      ))!;
+      final x = (right * seconds / end).round() ~/ 2;
+      var agree = 0;
+      const points = [
+        (100, 200),
+        (200, 400),
+        (250, 100),
+        (50, 500),
+        (150, 300),
+      ];
+      for (final (px, py) in points) {
+        final a = _pixel(got, px, py);
+        final b = _pixel(source, x + px, py);
+        if ((a.$1 - b.$1).abs() < 40 &&
+            (a.$2 - b.$2).abs() < 40 &&
+            (a.$3 - b.$3).abs() < 40) {
+          agree++;
+        }
+      }
+      debugPrint('moving crop at $seconds s: $agree of 5 agree');
+      return agree;
+    }
+
+    expect(await agreeAt(0.5), greaterThanOrEqualTo(4));
+    expect(await agreeAt(end / 2), greaterThanOrEqualTo(4));
+    expect(await agreeAt(end - 0.5), greaterThanOrEqualTo(4));
+  });
+
   testWidgets('a comparison: the original left, the LUT right, a line', (
     tester,
   ) async {

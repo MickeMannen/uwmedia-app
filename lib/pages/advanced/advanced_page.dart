@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi' show Abi;
 
 import 'package:flutter/material.dart';
 import 'package:uwmedia_app/app/services.dart';
@@ -11,7 +12,6 @@ import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/pages/advanced/advanced_controller.dart';
-import 'package:uwmedia_app/pages/shared/tank_names.dart';
 import 'package:uwmedia_app/pages/shared/watermarks_section.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
@@ -58,6 +58,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
     dataDir: widget.services.dataDir,
     finder: widget.finder ?? ToolFinder.forThisMachine,
     onUnitsChanged: () => widget.services.unitsRevision.value++,
+    capabilities: widget.services.capabilities,
   );
 
   @override
@@ -125,20 +126,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
     ],
   );
 
-  // The sensors of the dive logs the app keeps (spec §10.104).
-  Future<void> _tankNames() async {
-    controller.tanks.open();
-    unawaited(controller.tanks.readKept(widget.services.logStore.folder.path));
-    await showDialog<void>(
-      context: context,
-      builder: (context) => TankNamesDialog(
-        editor: controller.tanks,
-        units: controller.units,
-        onSaved: widget.services.tankNamesSaved,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -194,26 +181,6 @@ class _AdvancedPageState extends State<AdvancedPage> {
             ],
           ),
           WatermarksSection(services: widget.services),
-          SectionCard(
-            title: 'Sensor names',
-            children: [
-              const MutedText('Config file', size: 11),
-              Tooltip(
-                message: c.tankNamesPathText,
-                child: Text(
-                  c.shown(c.tankNamesPathText),
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton(
-                  onPressed: _tankNames,
-                  child: const Text('Edit Tank Sensor Names…'),
-                ),
-              ),
-            ],
-          ),
           if (widget.services.capabilities.nativeVideo &&
               widget.services.capabilities.externalTools)
             SectionCard(
@@ -224,17 +191,34 @@ class _AdvancedPageState extends State<AdvancedPage> {
                   value: c.videoEngine,
                   items: [
                     for (final MapEntry(:key, :value)
-                        in videoEngineLabels.entries)
+                        in (widget.services.capabilities.nativeFrames
+                                ? videoEngineLabels
+                                : windowsVideoEngineLabels)
+                            .entries)
                       DropdownMenuItem(value: key, child: Text(value)),
                   ],
                   onChanged: (v) => c.videoEngine = v!,
                 ),
-                const MutedText(
-                  'What writes the videos of the Color and Resize pages and '
-                  "of the Overlay Generator. macOS's own engine is faster "
-                  'and leaves the Mac free for other work; it reads no MKV '
-                  'or AVI. The previews and the metadata use FFmpeg and '
-                  'ExifTool either way.',
+                MutedText(
+                  widget.services.capabilities.nativeFrames
+                      ? 'What writes the videos of the Color and Resize '
+                            'pages and of the Overlay Generator. macOS\'s '
+                            'own engine is faster and leaves the Mac free '
+                            'for other work; it reads no MKV or AVI. The '
+                            'previews and the metadata use FFmpeg and '
+                            'ExifTool either way.'
+                      : 'What writes the videos of the Color and Resize '
+                            'pages. Windows\' own engine works on the '
+                            'graphics card and is many times faster, and '
+                            'is used unless FFmpeg is chosen here. A '
+                            'video it cannot read or write (some '
+                            'cameras\' 10-bit H.264, HDR, a video shot on '
+                            'its side, HEVC without Windows\' HEVC Video '
+                            'Extensions, a crop window that moves) is '
+                            'written by FFmpeg in the same run, and the '
+                            'run says so; the Overlay Generator, the '
+                            'previews and the metadata use FFmpeg and '
+                            'ExifTool either way.',
                   size: 12,
                 ),
               ],
@@ -255,6 +239,8 @@ class _AdvancedPageState extends State<AdvancedPage> {
                   () => _changeTool(toolExiftool),
                   () => c.resetTool(toolExiftool),
                 ),
+                // Only where the download has no tools (owner, 2026-11-30).
+                if (noBundledTools) const MutedText(externalToolsNote),
               ],
             ),
           if (c.statusText.isNotEmpty) MutedText(c.statusText),
@@ -265,3 +251,19 @@ class _AdvancedPageState extends State<AdvancedPage> {
 }
 
 /// The Tank Sensor Names window: names, order, add, scan, save.
+
+/// Whether the download for this machine comes without FFmpeg and
+/// ExifTool (roadmap v0.2.0 E7): an Intel Mac and Linux on ARM, for which
+/// the tools' release has none.
+bool get noBundledTools =>
+    Abi.current() == Abi.macosX64 || Abi.current() == Abi.linuxArm64;
+
+/// What the External tools card says where the download has no tools
+/// (owner, 2026-11-30: shown only there), and that FFmpeg must be 9 or
+/// later (roadmap v0.2.0 E6).
+const externalToolsNote =
+    'This download does not include FFmpeg and ExifTool: install them '
+    'yourself and set their paths here if they are not found. On a Mac: '
+    'brew install ffmpeg exiftool; on Ubuntu or Debian: sudo apt install '
+    'ffmpeg libimage-exiftool-perl. Use FFmpeg 9 or later: an older one '
+    'writes videos with shifted colours.';

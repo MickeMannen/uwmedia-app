@@ -34,7 +34,13 @@ class ConvertRun {
     required this.exiftool,
     this.marker,
     this.native,
+    this.nativeFallback = false,
   });
+
+  /// Whether a video [native] cannot write (a format Windows has no
+  /// decoder for) is written by ffmpeg, with a line that says so. Only
+  /// where ffmpeg is there beside the engine.
+  final bool nativeFallback;
 
   /// The run through the runner's media engine, when the videos are to
   /// be written by it and not by ffmpeg (a Mac,
@@ -93,16 +99,17 @@ class ConvertRun {
         name: (w, h, bitrate),
     };
     final messages = <String>[];
-    final native = this.native;
-    final marking = watermarks.isEmpty || native != null
+    var native = this.native;
+    var marking = watermarks.isEmpty || native != null
         ? null
         : marker?.call(hwAccel);
     // The engine's encode of one size or copy: with a watermark the mark
     // drawn on the picture, then the size.
     Future<void> byEngine(String target, String name, ShareCopy? share) async {
       final preset = sizes[name];
-      final lines = watermarks.isNotEmpty && native!.renderer != null
-          ? await native.process(
+      final engine = native!;
+      final lines = watermarks.isNotEmpty && engine.renderer != null
+          ? await engine.process(
               input: source,
               output: target,
               layers: watermarks,
@@ -112,7 +119,7 @@ class ConvertRun {
               onProgress: onProgress,
               control: control,
             )
-          : await native!.convert(
+          : await engine.convert(
               input: source,
               output: target,
               size: preset == null ? null : (preset.$1, preset.$2),
@@ -123,6 +130,33 @@ class ConvertRun {
             );
       for (final line in lines) {
         messages.add('$name: $line');
+      }
+    }
+
+    // Whether the engine wrote it. When it could not and ffmpeg may take
+    // its place, this size and the ones after it are ffmpeg's.
+    Future<bool> wroteByEngine(
+      String target,
+      String name,
+      ShareCopy? share,
+    ) async {
+      if (native == null) {
+        return false;
+      }
+      try {
+        await byEngine(target, name, share);
+        return true;
+      } on EngineException catch (e) {
+        if (!nativeFallback) {
+          rethrow;
+        }
+        _remove(target);
+        messages.add(
+          '$name: written by FFmpeg (the engine could not: ${e.message})',
+        );
+        native = null;
+        marking = watermarks.isEmpty ? null : marker?.call(hwAccel);
+        return false;
       }
     }
 
@@ -162,8 +196,8 @@ class ConvertRun {
       );
       onStep?.call((done: done, total: total, target: p.basename(target)));
       try {
-        if (native != null) {
-          await byEngine(target, name, null);
+        if (await wroteByEngine(target, name, null)) {
+          // Done.
         } else if (marking != null) {
           await marked(target, OutputSize.resolution(name, always: true));
         } else {
@@ -202,9 +236,7 @@ class ConvertRun {
       ));
     }
     if (shares.isNotEmpty) {
-      final (sourceW, sourceH) = native != null
-          ? (0, 0)
-          : await ffmpeg.displayDimensions(source);
+      (int, int)? sourceSize;
       for (final copy in shares) {
         if (control?.stopped ?? false) {
           throw const RunStopped();
@@ -213,11 +245,13 @@ class ConvertRun {
         final target = unique.unique(p.join(outputDir, copy.filename(source)));
         onStep?.call((done: done, total: total, target: p.basename(target)));
         try {
-          if (native != null) {
-            await byEngine(target, name, copy);
+          if (await wroteByEngine(target, name, copy)) {
+            // Done.
           } else if (marking != null) {
             await marked(target, OutputSize.share(copy));
           } else {
+            final (sourceW, sourceH) = sourceSize ??= await ffmpeg
+                .displayDimensions(source);
             await ffmpeg.shareVideo(
               input: source,
               output: target,

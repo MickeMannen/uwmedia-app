@@ -95,34 +95,48 @@ void main() {
       c as Map<String, dynamic>,
   ];
 
-  test('assets/color.yaml has the Python app\'s default and vivid as the '
-      'fixture has them, and punchy (spec §10.101)', () {
+  test('assets/color.yaml has the Python app\'s default as the fixture has '
+      'it, and the app\'s own punchy and vivid (spec §10.101, §10.119)', () {
     final text = File('assets/color.yaml').readAsStringSync();
     // Python's third profile, subtle, is not bundled (owner, 2026-11-24).
     expect(text, isNot(contains('subtle:')));
-    // punchy: default with vivid's red restore and the look.
     final bundled = mergedColorProfiles(text, null);
     expect(bundled.keys, ['default', 'vivid', 'punchy']);
+    // punchy: default with a stronger red restore and the look.
     expect(bundled['punchy'], {
       ...bundled['default']!,
-      'red_threshold': bundled['vivid']!['red_threshold'],
-      'red_scale': bundled['vivid']!['red_scale'],
+      'red_threshold': 0.25,
+      'red_scale': 0.15,
       'vibrance': 0.7,
       'contrast': 0.3,
     });
-    for (final name in ['default', 'vivid']) {
-      // Neither has the look, so both correct as the Python app does.
-      expect(bundled[name]!.keys, isNot(contains('vibrance')));
-      expect(bundled[name]!.keys, isNot(contains('contrast')));
-      expect(text, contains('\n$name:\n'.substring(name == 'default' ? 1 : 0)));
-      final profile =
-          (_reference['profiles'] as Map<String, dynamic>)[name]
-              as Map<String, dynamic>;
-      // Every value of the profile stands in the file under its name.
-      final block = text.substring(text.indexOf('$name:\n'));
-      for (final e in profile.entries) {
-        expect(block, contains('  ${e.key}: ${e.value}\n'), reason: e.key);
-      }
+    // vivid (owner, 2026-11-29, from the choices on 192 photos): punchy
+    // with more vibrance and a red fill that falls as red is left. The
+    // Python app's vivid is not bundled any more; its fixtures carry
+    // their own profile.
+    expect(bundled['vivid'], {
+      ...bundled['punchy']!,
+      'red_threshold': 0.45,
+      'red_scale': 0.55,
+      'vibrance': 1.0,
+    });
+    final pythonVivid =
+        (_reference['profiles'] as Map<String, dynamic>)['vivid']
+            as Map<String, dynamic>;
+    expect(pythonVivid['red_threshold'], 0.25);
+    expect(pythonVivid['dehaze_min'], 0.75);
+    expect(bundled['vivid']!['dehaze_min'], isNot(pythonVivid['dehaze_min']));
+    // default has no look, so it corrects as the Python app does.
+    expect(bundled['default']!.keys, isNot(contains('vibrance')));
+    expect(bundled['default']!.keys, isNot(contains('contrast')));
+    expect(text, startsWith('default:\n'));
+    final profile =
+        (_reference['profiles'] as Map<String, dynamic>)['default']
+            as Map<String, dynamic>;
+    // Every value of the profile stands in the file under its name.
+    final block = text.substring(0, text.indexOf('vivid:\n'));
+    for (final e in profile.entries) {
+      expect(block, contains('  ${e.key}: ${e.value}\n'), reason: e.key);
     }
   });
 
@@ -411,5 +425,52 @@ void main() {
       [nudged[0], nudged[1], nudged[4], nudged[4], nudged[0]],
     );
     expect([for (final k in kept) k.$1], [0, 200, 400]);
+  });
+
+  test('the push on red and blue, after the balance (spec §10.134)', () {
+    // A frame with some of every colour.
+    final rgb = Uint8List(64 * 48 * 3);
+    for (var i = 0; i < rgb.length; i += 3) {
+      final p = i ~/ 3;
+      // Dim, as under water: nothing clips once balanced.
+      rgb[i] = 15 + p % 30;
+      rgb[i + 1] = 50 + p % 40;
+      rgb[i + 2] = 60 + (p * 7) % 45;
+    }
+    final frame = RgbImage(64, 48, rgb);
+    final plain = ColorEngine(const ColorProfile()).analyze(frame);
+    // No push: exactly as before.
+    final none = ColorEngine(
+      ColorProfile.fromMap(const {'red_push': 0, 'blue_push': 0}),
+    ).analyze(frame);
+    expect(none.filter, plain.filter);
+    final pushed = ColorEngine(
+      ColorProfile.fromMap(const {'red_push': 0.2, 'blue_push': -0.3}),
+    ).analyze(frame);
+    // The balance's red and blue times 1 + the push; green as it was.
+    expect(pushed.gw.$1, closeTo(plain.gw.$1 * 1.2, 1e-12));
+    expect(pushed.gw.$2, plain.gw.$2);
+    expect(pushed.gw.$3, closeTo(plain.gw.$3 * 0.7, 1e-12));
+    // And the picture follows: more red, less blue.
+    double mean(Uint8List out, int c) {
+      var s = 0;
+      for (var i = c; i < out.length; i += 3) {
+        s += out[i];
+      }
+      return s / (out.length / 3);
+    }
+
+    final engine = ColorEngine(const ColorProfile());
+    final before = engine.correct(rgb, plain.filter);
+    final after = engine.correct(rgb, pushed.filter);
+    expect(mean(after, 0), greaterThan(mean(before, 0) + 5));
+    expect(mean(after, 2), lessThan(mean(before, 2) - 5));
+    // Kept with the profile.
+    expect(
+      ColorProfile.fromMap(
+        const ColorProfile(redPush: 0.2, bluePush: -0.1).toMap(),
+      ).toMap(),
+      containsPair('red_push', 0.2),
+    );
   });
 }

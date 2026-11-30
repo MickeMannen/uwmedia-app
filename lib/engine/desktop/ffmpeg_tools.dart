@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -13,6 +14,7 @@ import 'package:uwmedia_app/core/app_paths.dart';
 
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
+import 'package:uwmedia_app/core/engine/ffmpeg_version.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
@@ -86,6 +88,20 @@ class FfmpegTools {
     }
     return result.stdout.split('\n').first.trimRight();
   }
+
+  // The age warning of each ffmpeg, asked once.
+  static final Map<String, Future<String?>> _ageWarnings = {};
+
+  /// What a run says first when this ffmpeg is older than 9 (its videos'
+  /// colours shift; roadmap v0.2.0 E6); `null` otherwise, or when its
+  /// version cannot be read.
+  Future<String?> ageWarning() => _ageWarnings.putIfAbsent(ffmpeg, () async {
+    try {
+      return ffmpegAgeWarning(await version());
+    } on Object {
+      return null;
+    }
+  });
 
   /// The hardware encoders of Windows that open on this machine (spec
   /// §10.1); none elsewhere, where there is nothing to choose between.
@@ -217,6 +233,76 @@ class FfmpegTools {
       bytes = await grab(null);
     }
     return whole(bytes) ? RgbImage(width, height, bytes!) : null;
+  }
+
+  /// The frames of [path] from [seconds] on, [fps] a second, as RGB at
+  /// [width] by [height], each with its time in the video. Read as fast
+  /// as the listener takes them and no faster (ffmpeg waits on the pipe);
+  /// a listener that stops listening ends ffmpeg. With [hwAccel] the
+  /// hardware decodes, and the software does when that gives no frame.
+  Stream<(double, RgbImage)> playFrames(
+    String path,
+    double seconds, {
+    required double fps,
+    required int width,
+    required int height,
+    bool hwAccel = false,
+  }) async* {
+    var given = 0;
+    for (final hw in [if (hwAccel) os, null]) {
+      if (given > 0) {
+        return;
+      }
+      await for (final frame in _frames(
+        framePlayArgs(
+          path,
+          seconds,
+          fps: fps,
+          width: width,
+          height: height,
+          hwAccel: hw,
+        ),
+        width,
+        height,
+      )) {
+        yield (seconds + given / fps, frame);
+        given++;
+      }
+    }
+  }
+
+  // The pictures ffmpeg writes on standard output with [args], cut into
+  // frames of [width] by [height].
+  Stream<RgbImage> _frames(List<String> args, int width, int height) async* {
+    final Process process;
+    try {
+      process = await Process.start(ffmpeg, args);
+    } on ProcessException {
+      return;
+    }
+    unawaited(process.stdin.close().catchError((Object _) {}));
+    unawaited(process.stderr.drain<void>().catchError((Object _) {}));
+    final size = width * height * 3;
+    try {
+      var frame = Uint8List(size);
+      var filled = 0;
+      await for (final chunk in process.stdout) {
+        var at = 0;
+        while (at < chunk.length) {
+          final take = math.min(size - filled, chunk.length - at);
+          frame.setRange(filled, filled + take, chunk, at);
+          filled += take;
+          at += take;
+          if (filled == size) {
+            yield RgbImage(width, height, frame);
+            frame = Uint8List(size);
+            filled = 0;
+          }
+        }
+      }
+    } finally {
+      await killTree(process);
+    }
   }
 
   /// Whether a hardware decoder can take the file.

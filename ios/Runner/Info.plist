@@ -8,6 +8,8 @@
 	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>UWMedia reads the photos and videos you pick and saves corrected copies into an album.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>UWMedia downloads your dives from your dive computer over Bluetooth.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>UWMedia saves corrected copies of your photos and videos into an album.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

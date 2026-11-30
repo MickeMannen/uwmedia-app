@@ -8,8 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
-import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/media_library.dart';
@@ -245,13 +244,14 @@ void main() {
   testWidgets('the match button: green, orange, red, and the list', (
     tester,
   ) async {
-    final dive = Dive(
-      startTime: naive(2026, 10, 29, 12),
-      endTime: naive(2026, 10, 29, 12, 40),
-      waypoints: const [],
-      logFilename: '521 Arild.fit',
+    final dive = DiveEntry(
+      path: '/logs/521 Arild.fit',
+      at: 0,
+      start: naive(2026, 10, 29, 12),
+      end: naive(2026, 10, 29, 12, 40),
+      samples: 0,
     );
-    final manager = DiveManager()..addDives([dive]);
+    final manager = DiveIndex()..add([dive]);
     final inDive = naive(2026, 10, 29, 12, 5, 9);
     var asked = 0;
     Future<void> show(Map<String, DateTime?>? times, {bool pending = false}) =>

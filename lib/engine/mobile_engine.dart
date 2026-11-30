@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/crop/subject_follow.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 
 /// What a video is, as the runs need it.
@@ -59,7 +60,10 @@ class ClipInfo {
   double get frameRate => fps != null && fps! > 0 ? fps! : 30;
 
   /// The number of frames: the file's count, else its length at its rate.
-  int get totalFrames => frames ?? (durationSeconds * frameRate).truncate();
+  /// The length comes in whole milliseconds, so 61 frames at 30 a second
+  /// are 2.033 s, 60.99 frames: a tenth of a frame is let up (spec
+  /// §10.138).
+  int get totalFrames => frames ?? (durationSeconds * frameRate + 0.1).floor();
 }
 
 /// One colour LUT of a run, applied from [seconds] on.
@@ -81,6 +85,7 @@ class EncodeJob {
     required this.frameHeight,
     this.fit,
     this.crop,
+    this.cropMoves = const [],
     this.h264 = false,
     this.bitrate,
     this.luts = const [],
@@ -116,6 +121,14 @@ class EncodeJob {
   /// sharing, cropped to portrait).
   final ({int x, int y, int width, int height})? crop;
 
+  /// Where [crop]'s top-left corner is through the video (spec §10.122):
+  /// a time counted from the start of what is written, and the corner in
+  /// pixels of the upright source. Between two the engine goes in a
+  /// straight line; before the first and after the last it holds theirs.
+  /// Empty for a crop that stands still. Only an engine that says it can
+  /// ([Capabilities.movingCrop]) is given any.
+  final List<(double seconds, double x, double y)> cropMoves;
+
   /// H.264 instead of HEVC (a copy for sharing).
   final bool h264;
 
@@ -145,6 +158,11 @@ class EncodeJob {
         'width': crop!.width,
         'height': crop!.height,
       },
+    if (cropMoves.isNotEmpty)
+      'cropMoves': [
+        for (final (seconds, x, y) in cropMoves)
+          {'seconds': seconds, 'x': x, 'y': y},
+      ],
     if (h264) 'codec': 'h264',
     'bitrate': bitrate,
     if (part != null) ...{'start': part!.start, 'end': part!.end},
@@ -252,8 +270,139 @@ abstract interface class MobileMediaEngine {
 const restartDrop = 10;
 
 /// The engine in the app's runner (`MediaEngine.kt`).
-class PlatformMediaEngine implements MobileMediaEngine {
+/// An engine that can follow a subject through a video (spec §10.123).
+abstract interface class SubjectTracker {
+  /// The subject in [box] (fractions of the upright picture, from its top
+  /// left) at [start] seconds, followed to [end] or the video's end, or
+  /// with [backward] back to [end] or the video's start (spec §10.137):
+  /// its box frame by frame in order of time, when the tracker gave up if
+  /// it did, and whether it was told to stop. [onProgress] is told how
+  /// far it is, 0 to 1. Throws an [EngineException] when the video cannot
+  /// be read.
+  Future<({List<TrackedBox> boxes, double? lost, bool stopped})> track(
+    String path, {
+    required double start,
+    required ({double x, double y, double width, double height}) box,
+    double? end,
+    bool backward = false,
+    void Function(double fraction)? onProgress,
+  });
+
+  /// Ends a [track] that is going: it gives what it has.
+  Future<void> stopTracking();
+}
+
+class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
   const PlatformMediaEngine();
+
+  @override
+  Future<({List<TrackedBox> boxes, double? lost, bool stopped})> track(
+    String path, {
+    required double start,
+    required ({double x, double y, double width, double height}) box,
+    double? end,
+    bool backward = false,
+    void Function(double fraction)? onProgress,
+  }) async {
+    // How far it is, asked a few times a second while it follows.
+    final ticker = onProgress == null
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 300), (_) async {
+            try {
+              final value = await _channel.invokeMethod<double>(
+                'trackProgress',
+              );
+              if (value != null) {
+                onProgress(value);
+              }
+            } on PlatformException {
+              // An engine without it: no progress said.
+            }
+          });
+    try {
+      final map = await _channel.invokeMapMethod<Object?, Object?>('track', {
+        'path': path,
+        'start': start,
+        'end': ?end,
+        if (backward) 'backward': true,
+        'box': {
+          'x': box.x,
+          'y': box.y,
+          'width': box.width,
+          'height': box.height,
+        },
+      });
+      double number(Object? value) => (value! as num).toDouble();
+      return (
+        boxes: [
+          for (final item in (map?['boxes'] as List?) ?? const <Object?>[])
+            if (item case final Map<Object?, Object?> b)
+              TrackedBox(
+                number(b['seconds']),
+                number(b['x']),
+                number(b['y']),
+                number(b['width']),
+                number(b['height']),
+                confidence: number(b['confidence']),
+              ),
+        ],
+        lost: (map?['lost'] as num?)?.toDouble(),
+        stopped: map?['stopped'] == true,
+      );
+    } on PlatformException catch (e) {
+      throw EngineException(e.message ?? 'The subject could not be followed');
+    } finally {
+      ticker?.cancel();
+    }
+  }
+
+  @override
+  Future<void> stopTracking() => _channel.invokeMethod<void>('trackStop');
+
+  /// The frames of [path] from [seconds] on, [fps] a second, as RGB at
+  /// [width] by [height], each with its time (spec §10.120): one reader
+  /// going through the file, a frame handed over when the listener is
+  /// ready for the next. Only the Apple engine has it
+  /// ([Capabilities.framePlayer]).
+  Stream<(double, RgbImage)> playFrames(
+    String path,
+    double seconds,
+    double fps,
+    int width,
+    int height,
+  ) async* {
+    try {
+      await _channel.invokeMethod<void>('playOpen', {
+        'path': path,
+        'start': seconds,
+        'fps': fps,
+        'width': width,
+        'height': height,
+      });
+      for (;;) {
+        final map = await _channel.invokeMapMethod<Object?, Object?>(
+          'playNext',
+        );
+        final rgb = map?['rgb'];
+        if (map == null || rgb is! Uint8List) {
+          return;
+        }
+        yield (
+          (map['seconds']! as num).toDouble(),
+          RgbImage(map['width']! as int, map['height']! as int, rgb),
+        );
+      }
+    } on PlatformException {
+      // No frames: the stage shows what it has.
+      return;
+    } finally {
+      try {
+        await _channel.invokeMethod<void>('playClose');
+      } on PlatformException {
+        // Nothing was open.
+      }
+    }
+  }
 
   static const _channel = MethodChannel('uwmedia/media_engine');
 

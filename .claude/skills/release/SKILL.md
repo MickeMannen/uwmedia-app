@@ -50,13 +50,20 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    owner before going on.
 3. **On `v0.1`**: commit those two files with the message
    `Release <version>` and push it: `git push gitea v0.1`.
-4. **On `main`**: one commit whose tree is `v0.1`'s, then the tag,
-   then the push to the target only. These are the commits the no-commit
-   rule allows for a release.
+4. **On `main`**: one commit whose tree is `v0.1`'s without the
+   documents of `docs/` (owner, 2026-11-27: the spec, the roadmaps and
+   the design notes stay on Gitea; only `docs/images`, which the README
+   shows, is released) and without `spike/` (owner, 2026-11-28: the
+   try-outs stay on Gitea), then the tag, then the push to the target
+   only. These are the commits the no-commit rule allows for a release.
+   Check before the commit that `git ls-files docs` lists `docs/images`
+   alone and that `git ls-files spike` lists nothing.
    - A later release:
      ```
      git checkout main
      git read-tree -u --reset v0.1
+     git rm -r -q -- docs ':!docs/images'
+     git rm -r -q --ignore-unmatch -- spike
      git commit -m "UWMedia <version>"
      git tag v<version>
      git push <target> main v<version>

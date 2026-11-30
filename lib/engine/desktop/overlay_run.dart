@@ -240,7 +240,17 @@ class OverlayRun {
           tenBit: clip.tenBit,
           inputArgs: shared.input,
           outputArgs: shared.output,
-          before: frame == null ? null : cropFilter(frame),
+          before: frame == null
+              ? null
+              : cropFilter(
+                  frame,
+                  // The window's way, its times from the part's start.
+                  size?.motionFor(
+                    shownW,
+                    shownH,
+                    partStart: color.part?.start ?? 0,
+                  ),
+                ),
           after: frame == null ? null : fitFilter(frame, shownW, shownH),
           pictures: pictures,
         ),

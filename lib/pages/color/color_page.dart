@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
@@ -38,7 +39,10 @@ import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
+import 'package:uwmedia_app/pages/color/subject_stage.dart';
+import 'package:uwmedia_app/pages/color/subject_stage_page.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
+import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 import 'package:uwmedia_app/pages/shared/loading_icon.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
@@ -47,6 +51,7 @@ import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
 import 'package:uwmedia_app/widgets/run_progress.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
+import 'package:uwmedia_app/widgets/video_timeline.dart';
 
 const _selection = Color(0xFF3B82F6);
 
@@ -58,7 +63,7 @@ const originalHold = Duration(milliseconds: 300);
 
 /// The engine on the desktop: ffmpeg, ffprobe and exiftool, and the
 /// app's overlay drawing.
-class DesktopColorPageEngine implements ColorPageEngine {
+class DesktopColorPageEngine implements ColorPageEngine, FramePlayer {
   DesktopColorPageEngine(this.tools, this.kit, this.services);
 
   final DesktopTools tools;
@@ -92,6 +97,30 @@ class DesktopColorPageEngine implements ColorPageEngine {
       tools.ffmpeg.displayDimensions(path);
 
   @override
+  bool get plays => true;
+
+  // Played by ffmpeg whichever engine writes the videos, as the preview's
+  // frames are; the hardware decodes where it can (a 4K HEVC clip is
+  // otherwise slower than it plays).
+  @override
+  Stream<(double, RgbImage)> playFrames(
+    String path,
+    double seconds,
+    double fps,
+    int width,
+    int height,
+  ) async* {
+    yield* tools.ffmpeg.playFrames(
+      path,
+      seconds,
+      fps: fps,
+      width: width,
+      height: height,
+      hwAccel: await tools.ffmpeg.isHwDecodable(path),
+    );
+  }
+
+  @override
   Future<ui.Image> overlaid(
     ui.Image base,
     List<HudLayerSource> layers,
@@ -116,6 +145,12 @@ class DesktopColorPageEngine implements ColorPageEngine {
       tanks: services.config.tankConfig().tanks,
       units: _units,
       native: services.nativeVideoEngine,
+      nativeFrames: services.capabilities.nativeFrames,
+      nativeMovingCrop: services.capabilities.movingCrop,
+      // Where ffmpeg is beside an engine that cannot take every video.
+      nativeFallback:
+          !services.capabilities.nativeFrames &&
+          services.capabilities.externalTools,
     );
     try {
       // On a Mac: not slowed behind other windows (spec §10.98).
@@ -132,7 +167,7 @@ class DesktopColorPageEngine implements ColorPageEngine {
 
 /// The engine on a phone: the phone's media engine for videos, the app's
 /// own readers for the dates, and the app's overlay drawing.
-class MobileColorPageEngine implements ColorPageEngine {
+class MobileColorPageEngine implements ColorPageEngine, FramePlayer {
   MobileColorPageEngine(
     this.engine,
     this.library,
@@ -154,6 +189,29 @@ class MobileColorPageEngine implements ColorPageEngine {
 
   @override
   Future<MediaTags?> metadata(String path) async => readDatesOrNull(path);
+
+  // Played by the phone's engine where it has a reader for it.
+  @override
+  bool get plays =>
+      services.capabilities.framePlayer && engine is PlatformMediaEngine;
+
+  @override
+  Stream<(double, RgbImage)> playFrames(
+    String path,
+    double seconds,
+    double fps,
+    int width,
+    int height,
+  ) => switch (engine) {
+    final PlatformMediaEngine platform => platform.playFrames(
+      path,
+      seconds,
+      fps,
+      width,
+      height,
+    ),
+    _ => const Stream.empty(),
+  };
 
   @override
   Future<({double fps, int frames})> videoFacts(String path) async {
@@ -209,6 +267,7 @@ class MobileColorPageEngine implements ColorPageEngine {
       saveTo: services.capabilities.resultFolders
           ? keptSavePlace(services.config, folders, library)
           : null,
+      movingCrop: services.capabilities.movingCrop,
     );
     try {
       return await withScreenOn(
@@ -286,6 +345,9 @@ Future<ColorController> phoneColorSetup(AppServices services) async {
     templateBytes: templateFileBytes,
     relistTemplates: list,
     watermarkStore: services.watermarks,
+    subjectTracker: services.capabilities.subjectTracker
+        ? const PlatformMediaEngine()
+        : null,
   )..setOutput(services.tempDir('uwmedia_color_out_').path);
   // Read while the page is shown: the kept logs' dives take seconds on a
   // phone (8.6 s for 119 logs on the iPhone, spec §10.89).
@@ -375,6 +437,9 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     templateBytes: templateFileBytes,
     relistTemplates: list,
     watermarkStore: services.watermarks,
+    subjectTracker: services.capabilities.subjectTracker
+        ? const PlatformMediaEngine()
+        : null,
     freeSpace: freeBytes,
   );
 }
@@ -728,6 +793,11 @@ class _ColorPageState extends State<ColorPage> {
         pending: c.diveMatchesPending,
         onDiveLogs: () => widget.services.openPage(diveLogsTitle),
       ),
+      GarminMissingOffer(
+        services: widget.services,
+        matches: matches,
+        enabled: !running,
+      ),
       // With logs kept, the way to the Dive Logs page is in the list.
       DiveLogsLink(
         services: widget.services,
@@ -945,8 +1015,39 @@ class _ColorPageState extends State<ColorPage> {
                     'one video selected.',
           size: 11,
         ),
+        // One video: the stage over the page, to play it and choose the
+        // subject on (owner, 2026-11-29).
+        if (c.canFollowSubject)
+          OutlinedButton.icon(
+            key: const ValueKey('follow subject'),
+            onPressed: _followSubject,
+            icon: Icon(
+              c.subjectBox == null ? Icons.center_focus_weak : Icons.check,
+              size: 18,
+            ),
+            label: const Text('Follow a subject…'),
+          ),
       ],
     );
+  }
+
+  Future<void> _followSubject() async {
+    final c = controller!;
+    final stage = await c.openSubjectStage();
+    if (stage == null) {
+      return;
+    }
+    if (!mounted) {
+      stage.dispose();
+      return;
+    }
+    final keep = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => Dialog.fullscreen(child: SubjectStagePage(stage: stage)),
+    );
+    // "Cancel" leaves the page as it was.
+    c.closeSubjectStage(stage, keep: keep ?? true);
   }
 
   // How far the picture is zoomed in, and the way back. On a computer
@@ -1130,84 +1231,108 @@ class _ColorPageState extends State<ColorPage> {
             if (c.canCrop) ..._zoomRow(),
             Row(
               children: [
-                // The part a second longer at its start (and at its end,
-                // after the slider).
-                if (c.trimmed)
+                if (c.canPlay || c.playing)
                   IconButton(
-                    key: const ValueKey('part earlier'),
-                    icon: const Icon(Icons.keyboard_double_arrow_left),
-                    tooltip: 'Start the part 1 s earlier',
+                    key: const ValueKey('preview play'),
+                    icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
+                    tooltip: c.playing
+                        ? 'Pause'
+                        : 'Play with the colour correction (the overlays '
+                              'show again when it stops)',
                     visualDensity: VisualDensity.compact,
-                    onPressed: c.isRunning || c.part.start <= 0
-                        ? null
-                        : () => c.extendPart(atStart: true),
+                    onPressed: c.togglePlay,
                   ),
                 Expanded(
-                  // Over the part alone when one is set (owner,
-                  // 2026-11-18): a short part of a long video has the
-                  // whole slider.
-                  child: Slider(
-                    key: const ValueKey('scrub'),
-                    min: c.scrubFrom.toDouble(),
-                    max: math.max(c.scrubUntil, c.scrubFrom + 1).toDouble(),
-                    value: c.scrubValue
-                        .clamp(
-                          c.scrubFrom,
-                          math.max(c.scrubUntil, c.scrubFrom + 1),
+                  child: c.showsVideo
+                      // A video: one line for where it stands and for the
+                      // part the run keeps (owner, 2026-11-29; spec
+                      // §10.126). It shows the whole video until a part
+                      // is set, then the part with a margin around it,
+                      // so that ten seconds of a long video can be set
+                      // finely.
+                      ? VideoTimeline(
+                          key: const ValueKey('video timeline'),
+                          seconds: c.videoSeconds,
+                          position: c.scrubSeconds,
+                          from: c.partFrom,
+                          until: c.partUntil,
+                          partStart: c.trimmed ? c.part.start : null,
+                          partEnd: c.trimmed ? c.part.end : null,
+                          enabled: c.scrubEnabled && !c.isRunning,
+                          onSeek: c.scrubToSeconds,
+                          onPart: c.canTrim ? c.setPart : null,
+                          // The line's stretch moves only when the finger
+                          // is off it.
+                          onPartEnd: c.settlePartView,
                         )
-                        .toDouble(),
-                    onChanged: c.scrubEnabled && !c.isRunning
-                        ? (v) => c.scrubTo(v.round())
-                        : null,
-                  ),
+                      // Several photos: the slider goes through them.
+                      : Slider(
+                          key: const ValueKey('scrub'),
+                          min: c.scrubFrom.toDouble(),
+                          max: math
+                              .max(c.scrubUntil, c.scrubFrom + 1)
+                              .toDouble(),
+                          value: c.scrubValue
+                              .clamp(
+                                c.scrubFrom,
+                                math.max(c.scrubUntil, c.scrubFrom + 1),
+                              )
+                              .toDouble(),
+                          onChanged: c.scrubEnabled && !c.isRunning
+                              ? (v) => c.scrubTo(v.round())
+                              : null,
+                        ),
                 ),
-                if (c.trimmed)
-                  IconButton(
-                    key: const ValueKey('part later'),
-                    icon: const Icon(Icons.keyboard_double_arrow_right),
-                    tooltip: 'End the part 1 s later',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: c.isRunning || c.part.end >= c.videoSeconds
-                        ? null
-                        : () => c.extendPart(atStart: false),
-                  ),
                 Text(c.scrubTimeText),
               ],
             ),
             // The part of the video to write (spec §10.71, §10.75): a
             // long video, ten seconds of it to share.
             if (c.canTrim) ...[
-              RangeSlider(
-                key: const ValueKey('video part'),
-                min: c.partFrom,
-                max: c.partUntil,
-                values: RangeValues(c.part.start, c.part.end),
-                onChanged: c.isRunning
-                    ? null
-                    : (v) => c.setPart(v.start, v.end),
-                // The slider's stretch moves only when the finger is off
-                // it.
-                onChangeEnd: (_) => c.settlePartView(),
-              ),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 4,
                 children: [
                   MutedText('Part to write: ${c.partText}', size: 12),
-                  if (c.trimmed)
-                    IconButton(
-                      key: const ValueKey('whole video'),
-                      icon: const Icon(Icons.settings_backup_restore, size: 18),
-                      tooltip: 'The whole video again',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: c.isRunning ? null : c.clearPart,
-                    ),
+                  // The part a second longer at its start, and at its
+                  // end, and the whole video again. Here, not beside the
+                  // line, and always there (off without a part): neither
+                  // the line's width nor the page's height changes when a
+                  // part is set (owner, 2026-11-29: the page jumped).
+                  IconButton(
+                    key: const ValueKey('part earlier'),
+                    icon: const Icon(Icons.keyboard_double_arrow_left),
+                    tooltip: 'Start the part 1 s earlier',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: !c.trimmed || c.isRunning || c.part.start <= 0
+                        ? null
+                        : () => c.extendPart(atStart: true),
+                  ),
+                  IconButton(
+                    key: const ValueKey('part later'),
+                    icon: const Icon(Icons.keyboard_double_arrow_right),
+                    tooltip: 'End the part 1 s later',
+                    visualDensity: VisualDensity.compact,
+                    onPressed:
+                        !c.trimmed ||
+                            c.isRunning ||
+                            c.part.end >= c.videoSeconds
+                        ? null
+                        : () => c.extendPart(atStart: false),
+                  ),
+                  IconButton(
+                    key: const ValueKey('whole video'),
+                    icon: const Icon(Icons.settings_backup_restore, size: 18),
+                    tooltip: 'The whole video again',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: !c.trimmed || c.isRunning ? null : c.clearPart,
+                  ),
                 ],
               ),
               const MutedText(
-                'Drag the two ends to the part. The slider then shows the '
-                'part with 5 s before and after it; drag an end into that '
-                'to make the part longer.',
+                'Drag the two ends of the yellow band to the part to keep. '
+                'A short part of a long video is then shown wide, with 5 s '
+                'before and after it.',
                 size: 11,
               ),
             ],
@@ -1218,7 +1343,7 @@ class _ColorPageState extends State<ColorPage> {
               ),
             MutedText(
               dive == null && c.divesLoading
-                  ? 'Reading the dive logs…'
+                  ? c.divesLoadingText
                   : dive == null
                   ? taken == null
                         ? 'No dive matched to this file'
@@ -1374,6 +1499,11 @@ class _ColorPageState extends State<ColorPage> {
           pending: c.diveMatchesPending,
           onDiveLogs: () => widget.services.openPage(diveLogsTitle),
         ),
+        GarminMissingOffer(
+          services: widget.services,
+          matches: matches,
+          enabled: !c.isRunning,
+        ),
         DiveLogsLink(
           services: widget.services,
           kept: logs,
@@ -1428,6 +1558,16 @@ class _ColorPageState extends State<ColorPage> {
                 ),
               ],
             ),
+            if (c.autoColor && c.colorChecked)
+              MutedText(
+                c.autoColorSummary == null
+                    ? 'Auto works out a profile for each photo from the '
+                          'picture; a video takes $autoBaseProfileName.'
+                    : 'Auto, for the frame shown: ${c.autoColorSummary}. '
+                          'Each photo gets its own; a video takes '
+                          '$autoBaseProfileName.',
+                size: 14,
+              ),
             if (!widget.phone)
               Row(
                 children: [

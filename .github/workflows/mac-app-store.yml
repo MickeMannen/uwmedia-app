@@ -5,7 +5,7 @@
 # workflow artifact.
 #
 # Written 2026-11-18 and NOT RUN YET: the secrets below have to be there
-# first (roadmap C9).
+# first (roadmap v0.2.0 I4).
 #
 # Secrets:
 #   MAS_CERTIFICATES_P12       base64 of one .p12 holding both certificates:

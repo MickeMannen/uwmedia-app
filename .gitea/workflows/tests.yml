@@ -28,6 +28,8 @@ name: Tests
 
 on:
   push:
+    # Not the scratch branch of the Windows PC's jobs (night-windows.yml).
+    branches-ignore: [night-windows]
   workflow_dispatch:
   schedule:
     # Nightly "Everything" run (release tests and goldens) at 03:30.
@@ -78,11 +80,13 @@ jobs:
       # (2026-11-19: a connection timeout to archive.ubuntu.com failed
       # the job). No ffmpeg from Ubuntu: the media tests run the app's
       # own, fetched below.
-      - name: exiftool's Perl and smbclient
+      # clang: the tests build the app's native library (libdivecomputer,
+      # hook/build.dart) with the system's C compiler.
+      - name: exiftool's Perl, smbclient and a C compiler
         run: |
           for try in 1 2 3; do
             if apt-get -o Acquire::Retries=3 update -qq &&
-              apt-get -o Acquire::Retries=3 install -y -qq libimage-exiftool-perl smbclient; then
+              apt-get -o Acquire::Retries=3 install -y -qq libimage-exiftool-perl smbclient clang; then
               break
             fi
             [ "$try" = 3 ] && exit 1

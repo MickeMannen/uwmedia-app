@@ -5,36 +5,32 @@
 /// and opens the list of them).
 library;
 
-import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 
 /// One file: the time it is matched at (its own with the clock offset;
 /// `null` when its date could not be read) and the dive found for it.
-typedef FileMatch = ({String file, DateTime? time, Dive? dive});
+typedef FileMatch = ({String file, DateTime? time, DiveEntry? dive});
 
 /// The files in their order ([rows]), the [dives] matched (each once, by
 /// start), how many [files] there are and how many match no dive.
 typedef DiveMatches = ({
   List<FileMatch> rows,
-  List<Dive> dives,
+  List<DiveEntry> dives,
   int files,
   int unmatched,
 });
 
 /// Each file of [times] (its own time with the clock offset, `null` when
-/// it has none) matched to the dives of [manager], as a run matches it.
-DiveMatches matchDives(DiveManager manager, Map<String, DateTime?> times) {
+/// it has none) matched to the dives of [index], as a run matches it. The
+/// dives are told without their samples: no log is read for it.
+DiveMatches matchDives(DiveIndex index, Map<String, DateTime?> times) {
   final rows = <FileMatch>[
     for (final MapEntry(key: file, value: time) in times.entries)
-      (
-        file: file,
-        time: time,
-        dive: time == null ? null : manager.findDiveForTimestamp(time),
-      ),
+      (file: file, time: time, dive: time == null ? null : index.find(time)),
   ];
   final dives = {for (final row in rows) ?row.dive}.toList()
-    ..sort((a, b) => a.startTime.compareTo(b.startTime));
+    ..sort((a, b) => a.start.compareTo(b.start));
   return (
     rows: rows,
     dives: dives,
@@ -44,9 +40,8 @@ DiveMatches matchDives(DiveManager manager, Map<String, DateTime?> times) {
 }
 
 /// "2026-10-29 11:20 (521 Arild.fit)": a dive by its start and its log.
-String diveLabel(Dive dive) =>
-    '${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')}'
-    '${dive.logFilename == null ? '' : ' (${dive.logFilename})'}';
+String diveLabel(DiveEntry dive) =>
+    '${pyStrftime(dive.start, '%Y-%m-%d %H:%M')} (${dive.logFilename})';
 
 /// What the page's button says: "Dive logs: all 12 matched", "Dive logs:
 /// 3 of 12 not matched", "Dive logs: none of 12 matched"; for one file

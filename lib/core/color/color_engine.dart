@@ -127,6 +127,8 @@ class ColorProfile {
     this.darkness = 0.0,
     this.vibrance = 0.0,
     this.contrast = 0.0,
+    this.redPush = 0.0,
+    this.bluePush = 0.0,
   });
 
   /// From a profile of `color.yaml` (keys as there).
@@ -168,6 +170,8 @@ class ColorProfile {
       darkness: number('darkness', d.darkness),
       vibrance: number('vibrance', d.vibrance),
       contrast: number('contrast', d.contrast),
+      redPush: number('red_push', d.redPush),
+      bluePush: number('blue_push', d.bluePush),
     );
   }
 
@@ -202,6 +206,8 @@ class ColorProfile {
     'darkness': darkness,
     'vibrance': vibrance,
     'contrast': contrast,
+    'red_push': redPush,
+    'blue_push': bluePush,
   };
 
   /// How much of the correction is mixed in (1 = all of it).
@@ -242,6 +248,14 @@ class ColorProfile {
   /// An S-curve on the OKLab lightness (0 = none, 1 = a full smoothstep).
   /// Not in the Python app (spec §10.101).
   final double contrast;
+
+  /// More red (above 0) or less (below), as a share of the balanced red:
+  /// the grey-world factor of red times 1 + this, after the balance is
+  /// worked out, so that it is not evened out again (owner, 2026-11-30:
+  /// the phones' Red restore did little or nothing; spec §10.134). The
+  /// same for blue. 0 is the picture as before. Not in the Python app.
+  final double redPush;
+  final double bluePush;
 }
 
 /// The six results of the analysis, before they are packed into the eleven
@@ -582,7 +596,16 @@ class ColorEngine {
       restored[3 * i + 2] = _f(b + _f(_f(cf.$2 * _f(1.0 - b)) * g));
     }
     final bp = _blackPoint(restored, n);
-    final gw = _greyWorld(restored, small.width, small.height, bp);
+    final balance = _greyWorld(restored, small.width, small.height, bp);
+    // The user's push on red and blue, after the balance (spec §10.134).
+    // No push: the balance exactly as it was (and as Python's).
+    final gw = (
+      profile.redPush == 0 ? balance.$1 : balance.$1 * (1.0 + profile.redPush),
+      balance.$2,
+      profile.bluePush == 0
+          ? balance.$3
+          : balance.$3 * (1.0 + profile.bluePush),
+    );
     // Black point off and balanced, clipped: the start of the last three.
     final balanced = Float64List(n * 3);
     final bps = [bp.$1, bp.$2, bp.$3];

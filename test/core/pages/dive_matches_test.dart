@@ -1,16 +1,17 @@
 // The dives a page's files are matched to, and what the page says of
 // them (owner, 2026-11-17).
 import 'package:flutter_test/flutter_test.dart';
-import 'package:uwmedia_app/core/model/dive.dart';
-import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 
-Dive _dive(DateTime start, String? log) => Dive(
-  startTime: start,
-  endTime: start.add(const Duration(minutes: 40)),
-  waypoints: const [],
-  logFilename: log,
+// A dive as the logs' index has it: no samples.
+DiveEntry _dive(DateTime start, String log) => DiveEntry(
+  path: '/logs/$log',
+  at: 0,
+  start: start,
+  end: start.add(const Duration(minutes: 40)),
+  samples: 0,
 );
 
 // Files named by their place in [times].
@@ -21,7 +22,7 @@ Map<String, DateTime?> _files(List<DateTime?> times) => {
 void main() {
   final morning = _dive(naive(2026, 10, 29, 9, 30), '520 Arild.fit');
   final noon = _dive(naive(2026, 10, 29, 12), '521 Arild.fit');
-  final manager = DiveManager()..addDives([noon, morning]);
+  final manager = DiveIndex()..add([noon, morning]);
 
   test('each file to its dive, a dive once, those with none counted', () {
     final matches = matchDives(
@@ -82,14 +83,13 @@ void main() {
       ),
       'Dive logs: all 2 matched',
     );
-    // A dive that is not from a file has no name; more than three dives
-    // are counted.
-    final many = DiveManager()
-      ..addDives([
+    // More than three dives are counted.
+    final many = DiveIndex()
+      ..add([
         for (var day = 1; day <= 5; day++)
-          _dive(naive(2026, 11, day, 10), null),
+          _dive(naive(2026, 11, day, 10), '$day.fit'),
       ]);
-    expect(diveLabel(many.dives.values.first), '2026-11-01 10:00');
+    expect(diveLabel(many.dives.values.first), '2026-11-01 10:00 (1.fit)');
     expect(
       diveMatchText(
         matchDives(
@@ -99,8 +99,8 @@ void main() {
           ]),
         ),
       ),
-      '5 dive logs: 2026-11-01 10:00, 2026-11-02 10:00, 2026-11-03 10:00 '
-      'and 2 more',
+      '5 dive logs: 2026-11-01 10:00 (1.fit), 2026-11-02 10:00 (2.fit), '
+      '2026-11-03 10:00 (3.fit) and 2 more',
     );
   });
 }

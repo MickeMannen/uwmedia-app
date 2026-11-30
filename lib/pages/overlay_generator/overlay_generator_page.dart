@@ -22,6 +22,7 @@ import 'package:uwmedia_app/engine/media_library.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_controller.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
+import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
@@ -44,7 +45,7 @@ class DesktopOverlayGeneratorEngine implements OverlayGeneratorEngine {
     painter: kit.painter,
     tanks: services.config.tankConfig().tanks,
     units: normalizeUnits(services.config.settings()['units']),
-    native: services.nativeVideoEngine,
+    native: services.nativeFramesEngine,
   );
 
   @override
@@ -507,6 +508,11 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
           matches: matches,
           pending: c.diveMatchesPending,
           onDiveLogs: () => widget.services.openPage(diveLogsTitle),
+        ),
+        GarminMissingOffer(
+          services: widget.services,
+          matches: matches,
+          enabled: !c.isRunning,
         ),
         DiveLogsLink(
           services: widget.services,
