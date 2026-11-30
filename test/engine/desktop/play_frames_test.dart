@@ -133,5 +133,7 @@ void main() {
           .toList();
       expect(frames, isEmpty);
     }, skip: skip);
-  });
+    // On the group too: its setUpAll needs ffmpeg, and runs for skipped
+    // tests (GitHub's runners have none).
+  }, skip: skip);
 }
