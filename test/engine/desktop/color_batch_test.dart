@@ -254,6 +254,8 @@ void main() {
         );
         expect(single.single.status, FileStatus.done);
         expect(File(p.join(out.path, 'graded.mp4')).existsSync(), isTrue);
+        // The result says where the file is (0.2 fixing FIX10).
+        expect(single.single.path, p.join(out.path, 'graded.mp4'));
 
         // --- Auto: a profile per photo, named in a message ----------------
         expect(heard.messages.where((m) => m.contains('Auto')), isEmpty);

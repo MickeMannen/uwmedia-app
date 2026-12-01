@@ -71,7 +71,16 @@ class ColorTuningController extends ChangeNotifier {
       final value = profile[param.key];
       _values[param.key] = value is num ? value.toDouble() : param.defaultValue;
     }
+    _keepShown();
   }
+
+  // The values a slider goes back to (0.2 fixing FIX4): the profile's as
+  // it was shown or saved last.
+  final _shown = <String, double>{};
+
+  void _keepShown() => _shown
+    ..clear()
+    ..addAll(_values);
 
   final ConfigStore config;
   final String home;
@@ -169,11 +178,33 @@ class ColorTuningController extends ChangeNotifier {
     unawaited(_update());
   }
 
-  /// A parameter back to the default profile's value.
-  void reset(String key) {
+  /// Whether a parameter is not where the profile shown has it.
+  bool isChanged(String key) => _values[key] != _shown[key];
+
+  /// A parameter back to where the profile shown has it: its value when
+  /// the profile was picked or saved last (owner, 2026-12-01: the value
+  /// before, not the default profile's).
+  void reset(String key) => setValue(key, _shown[key]!);
+
+  /// A parameter to the default profile's value.
+  void resetToDefault(String key) {
     final param = colorParamsByKey[key]!;
     final saved = _defaults[key];
     setValue(key, saved is num ? saved.toDouble() : param.defaultValue);
+  }
+
+  /// Whether a lite slider is not where the profile shown has it.
+  bool isLiteChanged(LiteSlider slider) =>
+      slider.write(slider.min).keys.any(isChanged);
+
+  /// A lite slider back to where the profile shown has it: every
+  /// parameter it stands for.
+  void resetLite(LiteSlider slider) {
+    for (final key in slider.write(slider.min).keys) {
+      _values[key] = _shown[key]!;
+    }
+    notifyListeners();
+    unawaited(_update());
   }
 
   /// Another profile picked: its values on the sliders.
@@ -345,6 +376,7 @@ class ColorTuningController extends ChangeNotifier {
     }
     try {
       config.saveUserProfile(_current, _sliderValues);
+      _keepShown();
       _setStatus("Saved profile '$_current'");
     } on FileSystemException catch (e) {
       _setStatus('Could not save the profile: ${e.message}');
@@ -370,6 +402,7 @@ class ColorTuningController extends ChangeNotifier {
     _newName = '';
     _profiles = _loadProfiles();
     _current = name;
+    _keepShown();
     _setStatus("Saved new profile '$name'");
   }
 

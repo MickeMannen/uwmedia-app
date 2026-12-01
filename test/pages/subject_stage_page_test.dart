@@ -471,6 +471,35 @@ void main() {
     );
     await tester.pump();
     expect(find.text('3 · KEYFRAMES'), findsOneWidget);
+
+    // "Start over" in the steps' top row (0.2 fixing FIX2): asked first
+    // when there are keyframes to lose.
+    Finder key(String name) => find.byKey(ValueKey(name));
+    await tester.tap(key('subject steps'));
+    await tester.pump();
+    byHand.setBox(const ui.Rect.fromLTRB(0.2, 0.2, 0.4, 0.4));
+    await tester.pump();
+    await tester.tap(key('guided start over'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start over?'), findsOneWidget);
+    await tester.tap(find.text('Keep them'));
+    await tester.pumpAndSettle();
+    expect(byHand.track.keyframes, hasLength(1));
+    await tester.tap(key('guided start over'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('guided start over yes'));
+    await tester.pumpAndSettle();
+    expect(byHand.track.isEmpty, isTrue);
+    expect(byHand.box, isNull);
+    expect(byHand.hasWork, isFalse);
+    expect((byHand.restAt, byHand.restAtY), (0.5, 0.5));
+    // The shape stays, and the guide is at its first step with nothing
+    // left to drop.
+    expect(byHand.shape, ShareShape.squareCropped);
+    expect(find.text('Choose the shape of the video'), findsOneWidget);
+    expect(find.text('1 of 4'), findsOneWidget);
+    expect(key('guided start over'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a phone: the picture on top, the steps as tabs', (tester) async {

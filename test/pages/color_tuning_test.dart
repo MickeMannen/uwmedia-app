@@ -95,6 +95,19 @@ void main() {
       c.currentProfile = 'vivid';
       final vivid = config.colorProfiles(bundled)['vivid']!;
       expect(c.valueOf('cifval'), (vivid['cifval']! as num).toDouble());
+      // Reset is back to the profile shown, not to the default profile
+      // (0.2 fixing FIX4); the default profile's value is its own call.
+      final vividRed = c.valueOf('red_scale');
+      expect(c.isChanged('red_scale'), isFalse);
+      c.setValue('red_scale', vividRed + 0.1);
+      expect(c.isChanged('red_scale'), isTrue);
+      c.reset('red_scale');
+      expect(c.valueOf('red_scale'), vividRed);
+      expect(c.isChanged('red_scale'), isFalse);
+      c.resetToDefault('red_scale');
+      expect(c.valueOf('red_scale'), 0.2);
+      c.reset('red_scale');
+      expect(c.valueOf('red_scale'), vividRed);
 
       c.setValue('gw_blur_radius', 12.6);
       expect(c.textOf('gw_blur_radius'), '12');
@@ -314,6 +327,13 @@ void main() {
     expect(c.valueOf('red_push'), closeTo(0.2, 1e-9));
     expect(c.liteValueOf(byKey['red_restore']!), closeTo(0.75, 1e-9));
     expect(c.valueOf('red_threshold'), threshold);
+    // Back to where the profile has it (0.2 fixing FIX4).
+    expect(c.isLiteChanged(byKey['red_restore']!), isTrue);
+    expect(c.isLiteChanged(byKey['blue_reduce']!), isFalse);
+    c.resetLite(byKey['red_restore']!);
+    expect(c.liteValueOf(byKey['red_restore']!), closeTo(0.5, 1e-9));
+    expect(c.isLiteChanged(byKey['red_restore']!), isFalse);
+    c.setLite(byKey['red_restore']!, 0.75);
     // Blue reduce: less blue to the right.
     c.setLite(byKey['blue_reduce']!, 1.0);
     expect(c.valueOf('blue_push'), -0.4);
@@ -397,6 +417,9 @@ void main() {
     expect(find.text('Adjust'), findsOneWidget);
     expect(find.text('Color Restoration & Blend'), findsNothing);
     expect(find.text('Red restore'), findsOneWidget);
+    // A reset beside each slider, there to press once it is moved.
+    final reset = find.byKey(const ValueKey('lite reset red_restore'));
+    expect(tester.widget<IconButton>(reset).onPressed, isNull);
     // One picture: the adjusted one, the original while it is held.
     final made = tester.state<State<ColorTuningPage>>(
       find.byType(ColorTuningPage),

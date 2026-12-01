@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
@@ -155,11 +156,16 @@ class MobileColorBatch {
           // Saved, or not to be: the working copy goes either way.
           _remove(target);
         }
-        result = (file: name, status: FileStatus.done, error: null);
+        result = (file: name, status: FileStatus.done, error: null, path: null);
       } on RunStopped {
         break;
       } on Object catch (e) {
-        result = (file: name, status: FileStatus.error, error: '$e');
+        result = (
+          file: name,
+          status: FileStatus.error,
+          error: '$e',
+          path: null,
+        );
       }
       results.add(result);
       listener.finished(results.length, files.length, result);
@@ -332,12 +338,20 @@ class MobileColorBatch {
     final tags = {
       for (final MapEntry(:key, :value) in (meta ?? const {}).entries)
         if (jpegDateTags.containsKey(key) && value != null) key: '$value',
+      // The app's name as the program that wrote it (0.2 fixing FIX14).
+      if (appVersion case final version?)
+        jpegSoftwareTag: softwareText(version),
     };
     if (tags.isEmpty) {
       return jpeg;
     }
     try {
-      return writeJpegDates(jpeg, tags);
+      final written = writeJpegDates(jpeg, tags);
+      // The app's own tag, in an XMP packet.
+      return switch (appVersion) {
+        final version? => withJpegXmp(written, appXmpPacket(version)),
+        null => written,
+      };
     } on Object catch (e) {
       listener.message('$name: Warning: the dates could not be written ($e)');
       return jpeg;

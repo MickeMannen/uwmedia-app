@@ -37,6 +37,12 @@ const Map<String, (int, int)> jpegDateTags = {
   'EXIF:OffsetTimeDigitized': (1, 0x9012),
 };
 
+/// The program that wrote the photo, by exiftool name: an ASCII tag of
+/// the first directory, which the writers set beside the dates (`docs/
+/// 0.2_fixing.md` FIX14). Not read.
+const jpegSoftwareTag = 'EXIF:Software';
+const _softwareTag = 0x0131;
+
 /// The camera's maker and model, by exiftool name: the tag in the first
 /// directory. Read with the dates, never written.
 const Map<String, int> jpegCameraTags = {
@@ -289,7 +295,7 @@ Map<String, String> readTiffDates(Uint8List block) {
 /// it was.
 Uint8List writeTiffDates(Uint8List? block, Map<String, String> tags) {
   for (final name in tags.keys) {
-    if (!jpegDateTags.containsKey(name)) {
+    if (!jpegDateTags.containsKey(name) && name != jpegSoftwareTag) {
       throw FormatException('Not a date tag this writer knows: $name');
     }
   }
@@ -326,9 +332,21 @@ Uint8List writeTiffDates(Uint8List? block, Map<String, String> tags) {
     }
   }
 
+  // The program's name: set where it is, else added to the first
+  // directory.
+  final software = tags[jpegSoftwareTag];
+  if (software != null) {
+    final value = _asciiValue(software);
+    final entry = tiff.entries(tiff.ifd0)[_softwareTag];
+    if (entry == null || !tiff.overwrite(entry, value)) {
+      final at = tiff.rewrite(tiff.ifd0, {_softwareTag: value});
+      tiff.setU32(4, at);
+    }
+  }
+
   final wanted = <int, List<int>>{
     for (final MapEntry(:key, :value) in tags.entries)
-      if (jpegDateTags[key]!.$1 == 1) jpegDateTags[key]!.$2: _asciiValue(value),
+      if (jpegDateTags[key]?.$1 == 1) jpegDateTags[key]!.$2: _asciiValue(value),
   };
   if (wanted.isNotEmpty) {
     var ifd0Now = tiff.entries(tiff.ifd0);
@@ -420,4 +438,50 @@ Uint8List writeJpegDates(Uint8List jpeg, Map<String, String> tags) {
       ..add(Uint8List.sublistView(jpeg, at));
   }
   return out.toBytes();
+}
+
+// What an XMP segment starts with.
+const _xmpHeader = 'http://ns.adobe.com/xap/1.0/\x00';
+
+bool _isXmp(Uint8List jpeg, _Segment s) {
+  if (s.marker != 0xE1 || s.end - s.payload < _xmpHeader.length) {
+    return false;
+  }
+  for (var k = 0; k < _xmpHeader.length; k++) {
+    if (jpeg[s.payload + k] != _xmpHeader.codeUnitAt(k)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// [jpeg] with the XMP [packet] in a segment of its own, after the EXIF
+/// block (or the JFIF one, or the start); the image data as it was. A
+/// photo that has XMP already is given back as it is: this writer adds a
+/// packet, it does not change one (`docs/0.2_fixing.md` FIX14, the
+/// app's own tag where there is no exiftool). Throws a [FormatException]
+/// for a photo that is no JPEG or a packet past a segment's 64 KB.
+Uint8List withJpegXmp(Uint8List jpeg, String packet) {
+  final segments = _segments(jpeg);
+  if (segments.any((s) => _isXmp(jpeg, s))) {
+    return jpeg;
+  }
+  final block = [..._xmpHeader.codeUnits, ...utf8.encode(packet)];
+  if (block.length + 2 > 0xFFFF) {
+    throw const FormatException('The XMP packet would pass 64 KB');
+  }
+  var at = 2;
+  if (segments.isNotEmpty && segments.first.marker == 0xE0) {
+    at = segments.first.end;
+  }
+  final exif = _exifSegment(jpeg, segments);
+  if (exif != null) {
+    at = exif.end;
+  }
+  return (BytesBuilder()
+        ..add(Uint8List.sublistView(jpeg, 0, at))
+        ..add([0xFF, 0xE1, (block.length + 2) >> 8, (block.length + 2) & 0xFF])
+        ..add(block)
+        ..add(Uint8List.sublistView(jpeg, at)))
+      .toBytes();
 }

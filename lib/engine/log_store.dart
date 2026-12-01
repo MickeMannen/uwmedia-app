@@ -40,10 +40,6 @@ typedef DiveSummary = ({
   double maxDepth,
   String device,
   String? copyOf,
-
-  /// The dive's number as its computer counted it (a Garmin FIT says
-  /// it); `null` when the log has none.
-  int? number,
 });
 
 /// The dives of the kept logs as the page lists them, with a warning per
@@ -127,7 +123,6 @@ class LogStore {
           maxDepth: (dive['max_depth'] as num).toDouble(),
           device: dive['device'] as String,
           copyOf: null,
-          number: dive['number'] as int?,
         ));
         copies.add(found.copy);
       }
@@ -199,7 +194,6 @@ class LogStore {
                 maxDepth: dive.maxDepth,
                 device: dive.device,
                 copyOf: dives[kept(i)].file,
-                number: dive.number,
               )
             : dive,
     ];

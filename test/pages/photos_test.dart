@@ -87,7 +87,11 @@ class _WritingEngine implements ConvertionEngine {
       File(p.join(outputDir, '${p.basenameWithoutExtension(source)} $name.mp4'))
           .createSync(recursive: true);
     }
-    return (failed: const <String>[], messages: const <String>[]);
+    return (
+      failed: const <String>[],
+      messages: const <String>[],
+      shared: const <String, String>{},
+    );
   }
 }
 

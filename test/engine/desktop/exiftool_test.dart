@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
@@ -172,6 +173,41 @@ void main() {
       expect(meta['EXIF:DateTimeOriginal'], '2026:05:21 06:58:22');
       expect(meta['EXIF:Make'], 'SONY');
       expect(localCreationDate(meta), naive(2026, 5, 21, 6, 58, 22));
+    });
+
+    test("the app's own tags (0.2 fixing FIX14)", () async {
+      final configs = Directory(p.join(tmp.path, 'cache'));
+      final tagging = Exiftool(exiftool.executable, configDir: () => configs);
+      addTearDown(() => appVersion = null);
+      // No version (a test, a tool): nothing written.
+      final photo = p.join(tmp.path, 'märkt.jpg');
+      File(still).copySync(photo);
+      await tagging.copyAll(still, photo);
+      expect((await tagging.metadata(photo))!['EXIF:Software'], isNull);
+      expect(configs.existsSync(), isFalse);
+
+      appVersion = '0.2.1';
+      // A photo: EXIF's Software in place of the camera's, XMP's
+      // CreatorTool, and the version in the app's own namespace.
+      final camera = p.join(tmp.path, 'kamera.jpg');
+      File(still).copySync(camera);
+      await tagging.setTags(camera, {'EXIF:Software': 'ILCE-6700 v1.03'});
+      expect(await tagging.copyAll(camera, photo), isEmpty);
+      var meta = (await tagging.metadata(photo))!;
+      expect(meta['EXIF:Software'], 'UWMedia 0.2.1');
+      expect(meta['XMP:CreatorTool'], 'UWMedia 0.2.1');
+      expect(meta['XMP:Version'], '0.2.1');
+      // A video: the QuickTime key.
+      final video = p.join(tmp.path, 'märkt.mp4');
+      File(clip).copySync(video);
+      await tagging.copyAll(clip, video);
+      meta = (await tagging.metadata(video))!;
+      expect(meta['QuickTime:Software'], 'UWMedia 0.2.1');
+      expect(meta['XMP:CreatorTool'], 'UWMedia 0.2.1');
+      expect(meta['XMP:Version'], '0.2.1');
+      // The config file is the app's, written once.
+      final config = File(p.join(configs.path, 'exiftool_uwmedia.config'));
+      expect(config.readAsStringSync(), exiftoolAppConfig);
     });
   }, skip: skip);
 }

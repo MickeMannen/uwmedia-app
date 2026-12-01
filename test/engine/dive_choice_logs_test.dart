@@ -1,7 +1,6 @@
 // Which log counts when two computers logged one dive, with logs on disk
 // (spec §10.129): the Dive Logs page's order and "Use this one", kept in
-// the logs folder, and what a run then takes. And the dive's number.
-import 'dart:convert';
+// the logs folder, and what a run then takes. And a fetched dive's title.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,7 +11,6 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
-import 'package:uwmedia_app/core/parsers/fit_merge.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
@@ -122,52 +120,10 @@ void main() {
     },
   );
 
-  test('the dive\'s number: from a FIT log, before Garmin\'s name', () {
-    final sources =
-        (jsonDecode(
-              utf8.decode(
-                gzip.decode(
-                  File(
-                    'test/fixtures/python_reference/dives/'
-                    'fit_edit_cases.json.gz',
-                  ).readAsBytesSync(),
-                ),
-              ),
-            ) as Map<String, dynamic>)['sources']
-            as Map<String, dynamic>;
-    final fit = base64.decode(sources['air'] as String);
-    // The invented log has a dive summary; whatever it says is what the
-    // list keeps.
-    final number = fitDiveNumber(fit);
-    File(p.join(store.folder.path, '7_ACTIVITY.fit')).writeAsBytesSync(fit);
-    final listed = store
-        .summaries(TankConfig())
-        .dives
-        .singleWhere((d) => d.file == '7_ACTIVITY.fit');
-    expect(listed.number, number);
-    // From the index too.
-    expect(
-      store
-          .summaries(TankConfig())
-          .dives
-          .singleWhere((d) => d.file == '7_ACTIVITY.fit')
-          .number,
-      number,
-    );
-    // Not a FIT: no number, and no error for what is no FIT at all.
-    expect(
-      store
-          .summaries(TankConfig())
-          .dives
-          .firstWhere((d) => d.file == 'alone.uddf')
-          .number,
-      isNull,
-    );
-    expect(fitDiveNumber(utf8.encode('not a fit file')), isNull);
+  test('a fetched dive\'s title: Garmin\'s name, without a number', () {
     const names = {'7_ACTIVITY.fit': 'Koh Bida Nok'};
-    expect(logTitle('7_ACTIVITY.fit', names, 48), '#48 · Koh Bida Nok');
     expect(logTitle('7_ACTIVITY.fit', names), 'Koh Bida Nok');
-    expect(logTitle('own.fit', names, 48), 'own.fit');
+    expect(logTitle('own.fit', names), 'own.fit');
   });
 
   testWidgets('the page: the order\'s card and "Use this one"', (tester) async {

@@ -5,6 +5,7 @@
 /// phones (no exiftool) and wherever only the dates change.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -129,5 +130,75 @@ const _chunk = 1 << 20;
     } on FileSystemException {
       // Closed above.
     }
+  }
+}
+
+// The id of an XMP packet's box in an MP4 or MOV file (Adobe's XMP
+// specification, part 3).
+const _xmpBoxId = [
+  0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, //
+  0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
+];
+
+/// The XMP [packet] in a box of its own at the end of the video at
+/// [path], where exiftool and Adobe's programs look for it. Nothing is
+/// moved, so the picture data stays where the file's tables say. Done
+/// only for a file whose boxes are read to its end and that has no XMP
+/// box yet (this adds a packet, it does not change one) and is not
+/// fragmented; says whether it was written (`docs/0.2_fixing.md` FIX14,
+/// the app's own tag where there is no exiftool).
+bool appendMp4Xmp(String path, String packet) {
+  final file = File(path).openSync(mode: FileMode.append);
+  try {
+    final length = file.lengthSync();
+    var at = 0;
+    while (at < length) {
+      if (at + 8 > length) {
+        return false;
+      }
+      file.setPositionSync(at);
+      final head = ByteData.sublistView(file.readSync(8));
+      var size = head.getUint32(0);
+      final type = String.fromCharCodes(head.buffer.asUint8List(4, 4));
+      var header = 8;
+      if (size == 1) {
+        if (at + 16 > length) {
+          return false;
+        }
+        size = ByteData.sublistView(file.readSync(8)).getUint64(0);
+        header = 16;
+      }
+      // A box to the end of the file, a broken one, or a file in
+      // fragments: left as it is.
+      if (size < header || at + size > length || type == 'moof') {
+        return false;
+      }
+      if (type == 'uuid' && size >= header + 16) {
+        final id = file.readSync(16);
+        var xmp = true;
+        for (var i = 0; i < 16; i++) {
+          xmp = xmp && id[i] == _xmpBoxId[i];
+        }
+        if (xmp) {
+          return false;
+        }
+      }
+      at += size;
+    }
+    final body = utf8.encode(packet);
+    final box = BytesBuilder()
+      ..add(
+        (ByteData(4)..setUint32(0, 8 + 16 + body.length)).buffer.asUint8List(),
+      )
+      ..add('uuid'.codeUnits)
+      ..add(_xmpBoxId)
+      ..add(body);
+    file
+      ..setPositionSync(length)
+      ..writeFromSync(box.toBytes())
+      ..flushSync();
+    return true;
+  } finally {
+    file.closeSync();
   }
 }

@@ -56,12 +56,16 @@ const shareWeChatKey = 'wechat';
 const shareInstagramKey = 'instagram';
 const shareKeys = [shareWhatsAppKey, shareWeChatKey, shareInstagramKey];
 
-/// What the page says under its sizes about those named for an app.
-const shareSizesHint =
+/// What the page says under its sizes about those named for an app, and
+/// the rest of it, behind the line's info mark (0.2 fixing FIX3: the
+/// whole text under the sizes was too much).
+const shareSizesHint = 'The sizes named for an app are small copies to send.';
+const shareSizesMore =
     'WhatsApp, WeChat and Instagram / Facebook are small H.264 copies that '
-    'play wherever they are sent. How big a video an app takes changes, so '
-    'check the megabytes against what it says. For a portrait copy of a '
-    'landscape video, crop it on the Color page ("Resize…").';
+    'play wherever they are sent; the other sizes are HEVC. How big a '
+    'video an app takes changes, so check the megabytes against what it '
+    'says. For a portrait copy of a landscape video, crop it on the Color '
+    'page. The original is left as it is.';
 
 /// About how big a video of [seconds] at [bitrate] (a preset's, as
 /// `24M`) gets, as the page says it; the sound adds little to it.
@@ -608,6 +612,12 @@ class ConvertionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The copies for sharing the last run wrote, by name ("WhatsApp"),
+  /// with where each lies: what the page's "Send…" offers (`docs/
+  /// 0.2_fixing.md` FIX11). Empty from the next run's start.
+  Map<String, String> get sendable => Map.unmodifiable(_sendable);
+  final _sendable = <String, String>{};
+
   /// Start, or Stop while a run is going.
   Future<void> startOrStop() async {
     final running = _control;
@@ -643,6 +653,7 @@ class ConvertionController extends ChangeNotifier {
     }
     final control = RunControl();
     _control = control;
+    _sendable.clear();
     _total = 0;
     _done = 0;
     _target = null;
@@ -713,6 +724,11 @@ class ConvertionController extends ChangeNotifier {
                 : result.failed.join(', '),
           );
         }
+        // The copies to send, by their size's name; with the video's
+        // name when the run has several.
+        result.shared.forEach((label, path) {
+          _sendable[several ? '$label · ${p.basename(video)}' : label] = path;
+        });
         for (final line in result.messages) {
           AppLog.note('Resize', line);
         }

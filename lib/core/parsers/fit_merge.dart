@@ -120,7 +120,6 @@ const int _fActivityTimer = 0;
 const int _fAvgDepth = 2;
 const int _fMaxDepth = 3;
 const int _fBottomTime = 11;
-const int _fDiveNumber = 10;
 const int _fEndCns = 6;
 const int _fEndN2 = 8;
 const int _fO2Tox = 9;
@@ -347,22 +346,6 @@ List<_Msg> _readMessages(Uint8List data) {
     messages.add(msg);
   });
   return messages;
-}
-
-/// The dive's number as the computer counted it (dive_summary's
-/// dive_number, the last one that has it); `null` for a log without one.
-int? fitDiveNumber(Uint8List data) {
-  int? number;
-  try {
-    for (final msg in _readMessages(data)) {
-      if (msg.mesgNum == _diveSummary) {
-        number = msg.get(_fDiveNumber) ?? number;
-      }
-    }
-  } on Object {
-    return number;
-  }
-  return number;
 }
 
 /// Writes data messages, with a definition before each message whose

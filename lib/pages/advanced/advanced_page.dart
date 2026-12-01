@@ -199,27 +199,13 @@ class _AdvancedPageState extends State<AdvancedPage> {
                   ],
                   onChanged: (v) => c.videoEngine = v!,
                 ),
-                MutedText(
-                  widget.services.capabilities.nativeFrames
-                      ? 'What writes the videos of the Color and Resize '
-                            'pages and of the Overlay Generator. macOS\'s '
-                            'own engine is faster and leaves the Mac free '
-                            'for other work; it reads no MKV or AVI. The '
-                            'previews and the metadata use FFmpeg and '
-                            'ExifTool either way.'
-                      : 'What writes the videos of the Color and Resize '
-                            'pages. Windows\' own engine works on the '
-                            'graphics card and is many times faster, and '
-                            'is used unless FFmpeg is chosen here. A '
-                            'video it cannot read or write (some '
-                            'cameras\' 10-bit H.264, HDR, a video shot on '
-                            'its side, HEVC without Windows\' HEVC Video '
-                            'Extensions, a crop window that moves) is '
-                            'written by FFmpeg in the same run, and the '
-                            'run says so; the Overlay Generator, the '
-                            'previews and the metadata use FFmpeg and '
-                            'ExifTool either way.',
-                  size: 12,
+                // One line, the rest behind its info mark (0.2 fixing
+                // FIX12: the whole text was too long).
+                MutedHint(
+                  'What writes the videos.',
+                  more: widget.services.capabilities.nativeFrames
+                      ? videoEngineMacText
+                      : videoEngineWindowsText,
                 ),
               ],
             ),
@@ -267,3 +253,21 @@ const externalToolsNote =
     'brew install ffmpeg exiftool; on Ubuntu or Debian: sudo apt install '
     'ffmpeg libimage-exiftool-perl. Use FFmpeg 9 or later: an older one '
     'writes videos with shifted colours.';
+
+/// What the Video engine card says behind its info mark, on a Mac.
+const videoEngineMacText =
+    'What writes the videos of the Color and Resize pages and of the '
+    'Overlay Generator. The native engine is macOS\'s own (AVFoundation): '
+    'faster, and it leaves the Mac free for other work; it reads no MKV or '
+    'AVI. The previews and the metadata use FFmpeg and ExifTool either way.';
+
+/// The same on Windows.
+const videoEngineWindowsText =
+    'What writes the videos of the Color and Resize pages. The native '
+    'engine is Windows\' own (Media Foundation): it works on the graphics '
+    'card and is many times faster, and is used unless FFmpeg is chosen '
+    'here. A video it cannot read or write (some cameras\' 10-bit H.264, '
+    'HDR, a video shot on its side, HEVC without Windows\' HEVC Video '
+    'Extensions, a crop window that moves) is written by FFmpeg in the '
+    'same run, and the run says so. The Overlay Generator, the previews '
+    'and the metadata use FFmpeg and ExifTool either way.';

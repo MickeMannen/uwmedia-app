@@ -90,6 +90,7 @@ class MobileConvertRun {
     final failed = <String>[];
     final messages = <String>[];
     onStep?.call((done: 0, total: total, target: null));
+    final shared = <String, String>{};
     var done = 0;
     // The plain sizes, then the copies for sharing: one encode each.
     final encodes = <(String, String, ShareCopy?)>[
@@ -132,17 +133,26 @@ class MobileConvertRun {
           messages.add('$name: $line');
         }
         await place.save(target);
+        if (share != null) {
+          // A copy for sharing stays where it was made, to send from
+          // (0.2 fixing FIX11); the working folders are emptied a day
+          // later.
+          shared[name] = target;
+        }
       } on RunStopped {
         rethrow;
       } on Exception catch (e) {
         failed.add(name);
         messages.add('Error converting to $name: $e');
       } finally {
-        // Saved, or not to be: the working copy goes either way.
-        try {
-          File(target).deleteSync();
-        } on FileSystemException {
-          // Not there.
+        // Saved, or not to be: the working copy goes, but one kept to
+        // send.
+        if (shared[name] != target) {
+          try {
+            File(target).deleteSync();
+          } on FileSystemException {
+            // Not there.
+          }
         }
       }
       done++;
@@ -155,6 +165,6 @@ class MobileConvertRun {
     if (failed.length < total) {
       messages.add(place.savedText);
     }
-    return (failed: failed, messages: messages);
+    return (failed: failed, messages: messages, shared: shared);
   }
 }

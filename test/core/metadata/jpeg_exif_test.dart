@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 
 import '../../helpers/tools.dart';
@@ -167,6 +168,59 @@ void main() {
         // The maker notes and the thumbnail still found where they were.
         expect(now, old);
         expect(await _validate(after), isNot(contains('Error')));
+      });
+
+      test('the program that wrote it (0.2 fixing FIX14)', () async {
+        // The camera's own name replaced, every other tag as it was.
+        final source = File(_sony).readAsBytesSync();
+        final old = await _exiftool(_sony);
+        final after = p.join(tmp.path, 'software.jpg');
+        final written = writeJpegDates(source, {
+          jpegSoftwareTag: 'UWMedia 0.2.1',
+        });
+        File(after).writeAsBytesSync(written);
+        expect(_imageData(written), _imageData(source));
+        final now = await _exiftool(after);
+        expect(now['IFD0:Software'], 'UWMedia 0.2.1');
+        old.remove('IFD0:Software');
+        now.remove('IFD0:Software');
+        expect(now, old);
+        expect(await _validate(after), isNot(contains('Error')));
+        // With a date, and into a photo that has no EXIF at all.
+        final plain = p.join(tmp.path, 'plain software.jpg');
+        final made = await Process.run('ffmpeg', [
+          '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x48', //
+          '-frames:v', '1', '-y', plain,
+        ]);
+        expect(made.exitCode, 0, reason: '${made.stderr}');
+        File(plain).writeAsBytesSync(
+          writeJpegDates(File(plain).readAsBytesSync(), {
+            'EXIF:DateTimeOriginal': '2026:01:02 03:04:05',
+            jpegSoftwareTag: 'UWMedia 0.2.1',
+          }),
+        );
+        final fresh = await _exiftool(plain);
+        expect(fresh['IFD0:Software'], 'UWMedia 0.2.1');
+        expect(fresh['ExifIFD:DateTimeOriginal'], '2026:01:02 03:04:05');
+        expect(await _validate(plain), isNot(contains('Error')));
+      });
+
+      test("the app's own tag in an XMP packet (0.2 fixing FIX14)", () async {
+        final source = File(_sony).readAsBytesSync();
+        final old = await _exiftool(_sony);
+        final after = p.join(tmp.path, 'xmp.jpg');
+        final written = withJpegXmp(source, appXmpPacket('0.2.1'));
+        File(after).writeAsBytesSync(written);
+        expect(_imageData(written), _imageData(source));
+        final now = await _exiftool(after);
+        expect(now['XMP-uwmedia:Version'], '0.2.1');
+        expect(now['XMP-xmp:CreatorTool'], 'UWMedia 0.2.1');
+        now.removeWhere((key, _) => key.startsWith('XMP'));
+        old.removeWhere((key, _) => key.startsWith('XMP'));
+        expect(now, old);
+        expect(await _validate(after), isNot(contains('Error')));
+        // A photo that has XMP is left as it is.
+        expect(withJpegXmp(written, appXmpPacket('9.9.9')), written);
       });
 
       test('a photo without EXIF gets a block of its own', () async {

@@ -24,6 +24,7 @@ import 'package:uwmedia_app/core/engine/hud_layers.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/metadata/mp4_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
@@ -118,6 +119,11 @@ List<String> copyVideoDates(String source, String target) {
     if (camera.model case final String model) {
       tags.putIfAbsent('QuickTime:Model', () => model);
     }
+    // The app's name as the program that wrote it, in place of the
+    // source's (0.2 fixing FIX14).
+    if (appVersion case final version?) {
+      tags['QuickTime:Software'] = softwareText(version);
+    }
   } on Object catch (e) {
     return ['Warning: the dates could not be read ($e)'];
   }
@@ -126,6 +132,10 @@ List<String> copyVideoDates(String source, String target) {
   }
   try {
     final written = writeMp4Dates(target, tags);
+    // The app's own tag, in an XMP packet at the file's end.
+    if (appVersion case final version?) {
+      appendMp4Xmp(target, appXmpPacket(version));
+    }
     return [
       if (written.ignored.isNotEmpty)
         'Not written: ${written.ignored.join(', ')}',

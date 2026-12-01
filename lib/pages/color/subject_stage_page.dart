@@ -1232,9 +1232,53 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
       ),
+      // What was set before is kept when the stage opens again (owner,
+      // 2026-12-01): this is the way to drop it.
+      if (stage.hasWork)
+        IconButton(
+          key: const ValueKey('guided start over'),
+          tooltip: 'Start over',
+          visualDensity: VisualDensity.compact,
+          onPressed: stage.following ? null : () => _startOver(context),
+          icon: const Icon(Icons.restart_alt, size: 20),
+        ),
       MutedText('${_step + 1} of 4', size: 12),
     ],
   );
+
+  // Back to the first step with nothing set; asked first when there are
+  // keyframes to lose.
+  Future<void> _startOver(BuildContext context) async {
+    if (stage.track.isNotEmpty) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Start over?'),
+          content: const Text(
+            'The subject\'s box and the window\'s keyframes are dropped. '
+            'The shape and the zoom stay.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep them'),
+            ),
+            FilledButton(
+              key: const ValueKey('guided start over yes'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Start over'),
+            ),
+          ],
+        ),
+      );
+      if (sure != true || !mounted) {
+        return;
+      }
+    }
+    stage.startOver();
+    _right.clear();
+    _go(0);
+  }
 
   Widget _guidedWide(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,

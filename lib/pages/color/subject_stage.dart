@@ -322,6 +322,26 @@ class SubjectStage extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether there is anything [startOver] would drop.
+  bool get hasWork => _box != null || _track.isNotEmpty || !_followed.isEmpty;
+
+  /// Everything set on the stage dropped (0.2 fixing FIX2): the
+  /// subject's box, the keyframes and what following gave; the window
+  /// rests in the middle. Its shape and size stay, as the first step
+  /// chooses them.
+  void startOver() {
+    stopFollowing();
+    _box = null;
+    _boxAt = null;
+    _track = CropTrack();
+    _followed = const Followed();
+    _followError = null;
+    _restAt = 0.5;
+    _restAtY = 0.5;
+    _asCropped = false;
+    notifyListeners();
+  }
+
   // -- how it is shown ---------------------------------------------------------
 
   /// How fast it plays: 1 is the video's own pace.

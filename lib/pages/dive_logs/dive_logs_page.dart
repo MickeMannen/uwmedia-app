@@ -38,16 +38,10 @@ import 'package:uwmedia_app/widgets/section_card.dart';
 const _garminUrl = 'https://connect.garmin.com/';
 
 /// What the list says of one kept log: Garmin's name of the dive first
-/// when the log was fetched from there, with the dive's [number] as the
-/// computer counted it before it; else the file.
-String logTitle(String file, Map<String, String> garminNames, [int? number]) {
-  final name = garminNames[file];
-  return name == null
-      ? file
-      : number == null
-      ? name
-      : '#$number · $name';
-}
+/// when the log was fetched from there, else the file. (No dive number:
+/// the computer's own count is not the one Garmin shows, spec §10.128.)
+String logTitle(String file, Map<String, String> garminNames) =>
+    garminNames[file] ?? file;
 
 const _shearwaterUrl = 'https://shearwater.com/pages/shearwater-cloud';
 
@@ -1160,11 +1154,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  logTitle(
-                                    file,
-                                    c.garminNames,
-                                    dives.first.number,
-                                  ),
+                                  logTitle(file, c.garminNames),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                   ),

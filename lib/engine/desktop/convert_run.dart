@@ -26,7 +26,15 @@ typedef ConvertStep = ({int done, int total, String? target});
 
 /// What a conversion did: the resolutions that failed, and what went
 /// wrong or was only a warning, a line each.
-typedef ConvertResult = ({List<String> failed, List<String> messages});
+///
+/// `shared` is the copies for sharing that were written and are there to
+/// send, by their size's name ("WhatsApp"): the file's path (`docs/
+/// 0.2_fixing.md` FIX11).
+typedef ConvertResult = ({
+  List<String> failed,
+  List<String> messages,
+  Map<String, String> shared,
+});
 
 class ConvertRun {
   ConvertRun({
@@ -235,6 +243,7 @@ class ConvertRun {
         target: done < total ? p.basename(target) : null,
       ));
     }
+    final shared = <String, String>{};
     if (shares.isNotEmpty) {
       (int, int)? sourceSize;
       for (final copy in shares) {
@@ -272,6 +281,7 @@ class ConvertRun {
           } on Exception catch (e) {
             messages.add('$name: Warning: Failed to copy metadata: $e');
           }
+          shared[name] = target;
         } on RunStopped {
           _remove(target);
           rethrow;
@@ -288,7 +298,7 @@ class ConvertRun {
         ));
       }
     }
-    return (failed: failed, messages: messages);
+    return (failed: failed, messages: messages, shared: shared);
   }
 
   // A stopped or failed encode's half-written file (spec §10.49; the

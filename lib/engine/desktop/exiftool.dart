@@ -13,8 +13,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/app_paths.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/exiftool_commands.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/file_times.dart';
@@ -27,12 +31,67 @@ const exiftoolMissingMessage =
 
 /// The exiftool at [executable].
 class Exiftool {
-  Exiftool(this.executable);
+  Exiftool(this.executable, {this.configDir = userCacheDir});
 
   final String executable;
 
+  /// Where the config file for the app's own namespace is kept
+  /// ([exiftoolAppConfig]); by default the app's cache folder.
+  final Directory Function() configDir;
+
+  // The config file's path, written when it is not there as it should
+  // be; `null` when it cannot be written.
+  String? _config() {
+    try {
+      final file = File(p.join(configDir().path, 'exiftool_uwmedia.config'));
+      if (!file.existsSync() || file.readAsStringSync() != exiftoolAppConfig) {
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(exiftoolAppConfig, flush: true);
+      }
+      return file.path;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// The app's own tags on the file at [dest] (`core/metadata/
+  /// app_tags.dart`): the standard ones, then the one in the app's
+  /// namespace. Nothing without a version ([appVersion]). Gives what
+  /// exiftool said that was not "updated"; a tag it could not write does
+  /// not undo the others.
+  Future<List<String>> writeAppTags(String dest) async {
+    final version = appVersion;
+    if (version == null) {
+      return const [];
+    }
+    final messages = <String>[];
+    Future<void> step(List<String> args, {String? config}) async {
+      final result = await execute(args, config: config);
+      if (result == null) {
+        throw const EngineException(exiftoolMissingMessage);
+      }
+      messages.addAll(
+        const LineSplitter()
+            .convert(result.stderr)
+            .where((line) => line.trim().isNotEmpty),
+      );
+    }
+
+    await step(exiftoolSoftwareArgs(dest, version, video: isVideoPath(dest)));
+    final config = _config();
+    if (config == null) {
+      messages.add("Warning: the app's own tag could not be written");
+    } else {
+      await step(exiftoolOwnTagArgs(dest, version), config: config);
+    }
+    return messages;
+  }
+
   /// Runs exiftool with [args]; `null` when it could not be started.
-  Future<RunResult?> execute(List<String> args) async {
+  ///
+  /// [config] is a config file for exiftool, which takes it only as its
+  /// first argument and not from the argument file.
+  Future<RunResult?> execute(List<String> args, {String? config}) async {
     for (final arg in args) {
       if (arg.contains('\n') || arg.contains('\r')) {
         throw EngineException('A line break in an exiftool argument: $arg');
@@ -41,6 +100,7 @@ class Exiftool {
     final Process process;
     try {
       process = await Process.start(executable, [
+        if (config != null) ...['-config', config],
         // The names in the argument file are UTF-8; Windows would take
         // them for its own code page (elsewhere they are passed as bytes).
         if (Platform.isWindows) ...['-charset', 'filename=utf8'],
@@ -149,6 +209,8 @@ class Exiftool {
             .where((line) => line.trim().isNotEmpty),
       );
     }
+    // Last, over what was copied from the source: the app's own tags.
+    messages.addAll(await writeAppTags(dest));
     return messages;
   }
 }

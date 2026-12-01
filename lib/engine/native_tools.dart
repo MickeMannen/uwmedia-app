@@ -18,6 +18,7 @@ import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/exiftool_commands.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
@@ -196,7 +197,7 @@ class NativeExiftool extends Exiftool {
   NativeExiftool() : super('');
 
   @override
-  Future<RunResult?> execute(List<String> args) async => null;
+  Future<RunResult?> execute(List<String> args, {String? config}) async => null;
 
   @override
   Future<MediaTags?> metadata(String path) async => ownTags(path);
@@ -257,13 +258,24 @@ class NativeExiftool extends Exiftool {
     final dates = {
       for (final MapEntry(:key, :value) in (meta ?? const {}).entries)
         if (jpegDateTags.containsKey(key) && value != null) key: '$value',
+      // The app's name as the program that wrote it (0.2 fixing FIX14).
+      if (appVersion case final version?)
+        jpegSoftwareTag: softwareText(version),
     };
     if (dates.isEmpty || photoFormatOf(dest) != PhotoFormat.jpeg) {
       return const [];
     }
     try {
       final bytes = File(dest).readAsBytesSync();
-      File(dest).writeAsBytesSync(writeJpegDates(bytes, dates), flush: true);
+      final written = writeJpegDates(bytes, dates);
+      File(dest).writeAsBytesSync(
+        // The app's own tag, in an XMP packet.
+        switch (appVersion) {
+          final version? => withJpegXmp(written, appXmpPacket(version)),
+          null => written,
+        },
+        flush: true,
+      );
       return const [];
     } on Object catch (e) {
       return ['Warning: the dates could not be written ($e)'];

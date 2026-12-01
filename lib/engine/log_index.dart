@@ -16,7 +16,6 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive_index.dart';
-import 'package:uwmedia_app/core/parsers/fit_merge.dart';
 import 'package:uwmedia_app/core/parsers/fit_reader.dart';
 import 'package:uwmedia_app/core/parsers/garmin.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
@@ -113,17 +112,12 @@ class LogIndex {
 Map<String, dynamic> logIndexEntry(String path, TankConfig tanks) {
   final file = parseLogFileAt(path, tanks);
   final dives = file.dives ?? const [];
-  // A FIT log of one dive says which dive of the computer's it is, and
-  // a FIT log the tank sensors it heard (the tank names' list, spec
+  // A FIT log says the tank sensors it heard (the tank names' list, spec
   // §10.104).
-  int? number;
   List<String>? serials;
   if (dives.isNotEmpty && dives.first.logFormat == 'fit') {
     try {
       final bytes = File(path).readAsBytesSync();
-      if (dives.length == 1) {
-        number = fitDiveNumber(bytes);
-      }
       serials = uniqueTankSerials(readFitMessages(bytes));
     } on Object {
       // Nothing more said of it.
@@ -141,7 +135,6 @@ Map<String, dynamic> logIndexEntry(String path, TankConfig tanks) {
           'format': dive.logFormat,
           'maker': dive.manufactor,
           'samples': dive.waypoints.length,
-          'number': ?number,
         },
     ],
     'tanks': ?serials,

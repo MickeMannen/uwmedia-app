@@ -231,6 +231,7 @@ class OverlayBatch {
           file: p.basename(file),
           status: FileStatus.error,
           error: '$e',
+          path: null,
         );
       }
       results.add(result);
@@ -277,6 +278,7 @@ class OverlayBatch {
         file: name,
         status: FileStatus.error,
         error: 'Error extracting metadata: ${e.message}',
+        path: null,
       );
     }
     final naming = settings.naming;
@@ -305,7 +307,7 @@ class OverlayBatch {
     );
     if (target.skipped) {
       listener.message('Skipping: Target file ${target.path} already exists.');
-      return (file: name, status: FileStatus.skipped, error: null);
+      return (file: name, status: FileStatus.skipped, error: null, path: null);
     }
     final targetPath = target.path;
     final dive = await manager.diveAt(creationDate);
@@ -349,6 +351,7 @@ class OverlayBatch {
             status: FileStatus.error,
             error:
                 'Photos are saved as JPEG or PNG, not ${p.extension(targetPath)}',
+            path: null,
           );
         }
         final bytes =
@@ -369,7 +372,7 @@ class OverlayBatch {
         File(targetPath).writeAsBytesSync(bytes, flush: true);
         if (alpha) {
           // A transparent picture gets no metadata, as in Python.
-          return (file: name, status: FileStatus.done, error: null);
+          return (file: name, status: FileStatus.done, error: null, path: null);
         }
       }
     } finally {
@@ -388,7 +391,7 @@ class OverlayBatch {
         listener.message('Warning: Failed to copy metadata: $e');
       }
     }
-    return (file: name, status: FileStatus.done, error: null);
+    return (file: name, status: FileStatus.done, error: null, path: null);
   }
 
   /// One overlay for the whole first dive of the log file [logPath], into

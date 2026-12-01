@@ -59,6 +59,7 @@ class Capabilities {
     this.subjectTracker = false,
     this.framePlayer = false,
     this.updateCheck = true,
+    this.shareSheet = false,
     bool? externalTools,
   }) : externalTools = externalTools ?? desktop,
        nativeFrames = nativeFrames ?? nativeVideo;
@@ -77,6 +78,7 @@ class Capabilities {
     movingCrop: true,
     subjectTracker: Platform.isMacOS || Platform.isIOS,
     framePlayer: Platform.isIOS,
+    shareSheet: Platform.isIOS || Platform.isAndroid || Platform.isMacOS,
     externalTools:
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
         !(storeBuild && Platform.isMacOS),
@@ -88,6 +90,11 @@ class Capabilities {
 
   /// The full app: external ffmpeg and exiftool, source and output
   /// folders, the editing pages. Phones and tablets get the subset.
+  /// Whether the system has a sheet to hand a file to another app
+  /// (`docs/0.2_fixing.md` FIX11): the phones and the Mac. Elsewhere a
+  /// file to send is shown in its folder.
+  final bool shareSheet;
+
   final bool desktop;
 
   /// The phone's own media engine (`MediaEngine.kt` on Android,
@@ -182,16 +189,18 @@ String videoEngineIn(
         : videoEngineFfmpeg,
 };
 
-/// What the Settings page calls the two, on a Mac.
+/// What the Settings page calls the two, on a Mac (0.2 fixing FIX12:
+/// "Native engine", not the system's name for it).
 const videoEngineLabels = {
   videoEngineFfmpeg: 'FFmpeg',
-  videoEngineNative: 'macOS (AVFoundation)',
+  videoEngineNative: 'Native engine',
 };
 
-/// The same on Windows.
+/// The same on Windows, where the system's own is what is used unless
+/// FFmpeg is chosen (spec §10.127).
 const windowsVideoEngineLabels = {
   videoEngineFfmpeg: 'FFmpeg',
-  videoEngineNative: 'Windows (Media Foundation)',
+  videoEngineNative: 'Native engine (preferred)',
 };
 
 /// Only one of Color, Overlay Generator and Convertion runs at a time:

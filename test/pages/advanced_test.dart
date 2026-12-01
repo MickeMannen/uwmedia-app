@@ -340,6 +340,12 @@ void main() {
           .first,
     );
     expect(shownEngine().data, windowsVideoEngineLabels[videoEngineNative]);
+    // Named as asked, with one line under the choice and the rest behind
+    // its info mark (0.2 fixing FIX12).
+    expect(shownEngine().data, 'Native engine (preferred)');
+    expect(find.text('What writes the videos.'), findsOneWidget);
+    expect(find.byTooltip(videoEngineWindowsText), findsOneWidget);
+    expect(find.textContaining('Media Foundation'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('video engine')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('FFmpeg').last);

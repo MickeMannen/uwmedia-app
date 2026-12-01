@@ -23,11 +23,13 @@ import 'package:uwmedia_app/core/hud/hud_fonts.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/hud/ttf_font.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/rules/hud_rules_engine.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/compare_pictures.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
+import 'package:uwmedia_app/engine/desktop/convert_run.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/desktop/wipe_run.dart';
@@ -594,9 +596,10 @@ void main() {
     );
     final library = FakeLibrary();
     final folders = FakeFolders();
-    Future<({List<String> failed, List<String> messages})> convert(
-      String out,
-    ) =>
+    Future<ConvertResult> convert(
+      String out, {
+      List<ShareCopy> shares = const [],
+    }) =>
         MobileConvertRun(
           engine: engine,
           library: library,
@@ -606,6 +609,7 @@ void main() {
           source: _video,
           outputDir: p.join(tmp.path, out),
           resolutions: ['1080p', '480p'],
+          shares: shares,
         );
 
     final result = await convert('out');
@@ -615,6 +619,19 @@ void main() {
     expect(folders.saved.every((s) => s.$2 == 'Ym9v'), isTrue);
     expect(result.messages.last, 'Saved into the folder "Dives".');
     expect(Directory(p.join(tmp.path, 'out')).listSync(), isEmpty);
+    expect(result.shared, isEmpty);
+
+    // A copy for sharing is saved as the others, and its working copy
+    // stays to send from (0.2 fixing FIX11).
+    final sent = await convert(
+      'send',
+      shares: const [ShareCopy(shareWhatsApp, ShareShape.asShot)],
+    );
+    expect(sent.failed, isEmpty);
+    expect(folders.saved, hasLength(5));
+    expect(sent.shared.keys, ['WhatsApp']);
+    expect(File(sent.shared['WhatsApp']!).existsSync(), isTrue);
+    expect(Directory(p.join(tmp.path, 'send')).listSync(), hasLength(1));
 
     // A folder that is gone: each size fails with the reason, nothing is
     // said to be saved, and nothing goes into an album instead.
@@ -837,6 +854,22 @@ void main() {
     final written = readFileDates(target);
     expect(written['QuickTime:CreateDate'], '2025:10:19 02:21:31');
     expect(written['QuickTime:CreationDate'], source['QuickTime:CreationDate']);
+    // No version, no name of the app; with one, as the program that
+    // wrote the video (0.2 fixing FIX14).
+    expect(written['QuickTime:Software'], isNull);
+    appVersion = '0.2.1';
+    addTearDown(() => appVersion = null);
+    expect(copyVideoDates(_video, target), isEmpty);
+    expect(readFileDates(target)['QuickTime:Software'], 'UWMedia 0.2.1');
+    // And the app's own tag, in an XMP packet at the file's end, once.
+    final tagged = File(target).readAsBytesSync();
+    expect(latin1.decode(tagged), contains('uwmedia:Version="0.2.1"'));
+    expect(copyVideoDates(_video, target), isEmpty);
+    expect(File(target).lengthSync(), tagged.length);
+    expect(
+      readFileDates(target)['QuickTime:CreateDate'],
+      '2025:10:19 02:21:31',
+    );
   });
 
   test('a Sony clip\'s timezone becomes the output\'s local time', () {

@@ -1637,6 +1637,32 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       ? setPart(part.start - seconds, part.end)
       : setPart(part.start, part.end + seconds);
 
+  /// One frame of the shown video in seconds: the part's finest step.
+  double get frameSeconds => _fps <= 0 ? 1 / 30 : 1 / _fps;
+
+  // Where the part's start, or its end, is after a move by [seconds]:
+  // inside the video and no nearer the other end than the shortest part.
+  double _nudged(bool start, double seconds) => start
+      ? (part.start + seconds).clamp(0.0, math.max(0.0, part.end - minClipPart))
+      : (part.end + seconds).clamp(
+          math.min(videoSeconds, part.start + minClipPart),
+          videoSeconds,
+        );
+
+  /// Whether the part's start (or its end) can move by [seconds]: there
+  /// is room for it, and no run is going (0.2 fixing FIX9).
+  bool canNudgePart({required bool start, required double seconds}) =>
+      canTrim &&
+      !_running &&
+      (_nudged(start, seconds) - (start ? part.start : part.end)).abs() > 1e-9;
+
+  /// The part's start, or its end, moved by [seconds] (negative is
+  /// earlier), as far as there is room; the frame there is shown.
+  void nudgePart({required bool start, required double seconds}) {
+    final to = _nudged(start, seconds);
+    start ? setPart(to, part.end) : setPart(part.start, to);
+  }
+
   /// The whole video again.
   void clearPart() {
     if (_part != null) {
@@ -1648,12 +1674,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   /// What the page says of the part: "0:05.0 to 0:15.5 (10.5 s)".
   String get partText {
-    String clock(double seconds) {
-      final tenths = (seconds * 10).round();
-      return '${tenths ~/ 600}:${(tenths ~/ 10 % 60).toString().padLeft(2, '0')}'
-          '.${tenths % 10}';
-    }
-
+    const clock = partClock;
     final kept = part;
     return trimmed
         ? '${clock(kept.start)} to ${clock(kept.end)} '
@@ -2049,9 +2070,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// The run's output size; `null` for the videos as they are.
   OutputSize? get outputSizeChoice {
     // The window's way through the one video it was set for (spec
-    // §10.122).
+    // §10.122). Asked for by the run after it has begun, so not by
+    // [canFollowSubject], which is false while a run goes.
     final way =
-        canFollowSubject && _subjectOf == _videoPath && _subjectTrack.moves
+        _sourceCount == 1 &&
+            _videoPath != null &&
+            _subjectOf == _videoPath &&
+            _subjectTrack.moves
         ? _subjectTrack
         : null;
     final smooth = _subjectSmoothness;
@@ -2741,6 +2766,12 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   Timer? _ticker;
 
   String get statusText => _status;
+
+  /// The file the last run wrote, when it wrote one and no more, into a
+  /// folder (not a phone's album); `null` otherwise, and from the next
+  /// run's start.
+  String? get writtenFile => _written;
+  String? _written;
   bool get isRunning => _running;
   int get filesDone => _done;
   int get filesTotal => _total;
@@ -2820,6 +2851,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
     _stopPlaying();
     _running = true;
+    _written = null;
     _stopRequested = false;
     _total = 0;
     _done = 0;
@@ -2896,6 +2928,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           .where((r) => r.status == FileStatus.error)
           .toList();
       ok = failed.isEmpty;
+      // One file written, where the engine says where: the page can open
+      // it (0.2 fixing FIX10).
+      final written = [
+        for (final r in results)
+          if (r.status == FileStatus.done) ?r.path,
+      ];
+      _written = ok && written.length == 1 ? written.single : null;
       final skipped = results
           .where((r) => r.status == FileStatus.skipped)
           .length;
@@ -3034,4 +3073,11 @@ String _reason(Exception e) => switch (e) {
 double Function() _stopwatchClock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsedMicroseconds / 1e6;
+}
+
+/// A time of the part as the page says it: "0:05.0".
+String partClock(double seconds) {
+  final tenths = (seconds * 10).round();
+  return '${tenths ~/ 600}:${(tenths ~/ 10 % 60).toString().padLeft(2, '0')}'
+      '.${tenths % 10}';
 }

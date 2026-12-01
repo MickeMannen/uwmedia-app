@@ -673,6 +673,15 @@ void main() {
       expect(motion.cornerAt(0).$1, closeTo(280, 1));
       expect(motion.cornerAt(9).$1, greaterThan(400));
 
+      // The run itself is handed the way (FIX1: it was asked for after
+      // the run had begun, when no subject can be chosen, and the window
+      // stood still in the video written).
+      c.setOutput('/out');
+      await c.startOrStop();
+      expect(engine.ran!.outputSize!.track, c.subjectTrack);
+      expect(engine.ran!.outputSize!.smoothness, 0.25);
+      expect(engine.ran!.outputSize!.motionFor(1280, 720), isNotNull);
+
       // Keyframes all in one place, or cleared: a window that stands
       // still, as before.
       final cleared = (await c.openSubjectStage())!;
@@ -1009,6 +1018,28 @@ void main() {
     expect(c.scrubValue, 145);
     c.extendPart(atStart: true);
     expect(c.part.start, closeTo(2.2, 1e-9));
+    // Each end a second earlier or later, or a frame (0.2 fixing FIX9):
+    // as far as there is room, the frame there shown.
+    expect(c.frameSeconds, 1 / 25);
+    c.nudgePart(start: true, seconds: 1);
+    expect(c.part, (start: 3.2, end: 5.8));
+    c.nudgePart(start: false, seconds: -1);
+    expect(c.part.end, closeTo(4.8, 1e-9));
+    await pumpEventQueue();
+    expect(c.scrubValue, 120);
+    c.nudgePart(start: true, seconds: -c.frameSeconds);
+    expect(c.part.start, closeTo(3.16, 1e-9));
+    // No nearer the other end than the shortest part, and not out of the
+    // video.
+    c.nudgePart(start: true, seconds: 5);
+    expect(c.part.end - c.part.start, closeTo(1, 1e-9));
+    expect(c.canNudgePart(start: true, seconds: 1), isFalse);
+    expect(c.canNudgePart(start: false, seconds: -1), isFalse);
+    expect(c.canNudgePart(start: true, seconds: -1), isTrue);
+    c.nudgePart(start: false, seconds: 60);
+    expect(c.part.end, 10);
+    expect(c.canNudgePart(start: false, seconds: 1), isFalse);
+    c.setPart(2.2, 5.8);
     c.setPart(2, 2.2);
     expect(c.part, (start: 2.0, end: 3.0));
     // The part's line shows the whole video. In a clip this short it
@@ -1184,14 +1215,19 @@ void main() {
         ..progress('a.mp4', 50);
       seen.add('${c.filesTotal} ${c.activeFiles} ${c.currentFraction}');
       listener
-        ..finished(1, 3, (file: 'a.mp4', status: FileStatus.done, error: null))
+        ..finished(1, 3, (
+          file: 'a.mp4',
+          status: FileStatus.done,
+          error: null,
+          path: null,
+        ))
         ..message('Warning: something');
       seen.add(c.statusText);
     };
     engine.results = const [
-      (file: 'a.mp4', status: FileStatus.done, error: null),
-      (file: 'b.jpg', status: FileStatus.skipped, error: null),
-      (file: 'c.jpg', status: FileStatus.done, error: null),
+      (file: 'a.mp4', status: FileStatus.done, error: null, path: null),
+      (file: 'b.jpg', status: FileStatus.skipped, error: null, path: null),
+      (file: 'c.jpg', status: FileStatus.done, error: null, path: null),
     ];
     await c.startOrStop();
     final s = engine.ran!;
@@ -1206,6 +1242,22 @@ void main() {
     expect(c.statusText, 'Finished: 2 done, 1 skipped');
     expect(c.messages, ['Warning: something']);
     expect(gate.owner, isNull);
+    // Two files written: none to open. One, with its place: that one
+    // (0.2 fixing FIX10), until the next run starts.
+    expect(c.writtenFile, isNull);
+    engine
+      ..script = null
+      ..results = const [
+        (
+          file: 'a.mp4',
+          status: FileStatus.done,
+          error: null,
+          path: '/out/a_color.mp4',
+        ),
+        (file: 'b.jpg', status: FileStatus.skipped, error: null, path: null),
+      ];
+    await c.startOrStop();
+    expect(c.writtenFile, '/out/a_color.mp4');
 
     // "Original" keeps the names; colour off sends no profile.
     c
@@ -1214,12 +1266,13 @@ void main() {
     engine
       ..script = null
       ..results = const [
-        (file: 'a.mp4', status: FileStatus.error, error: 'Broken'),
+        (file: 'a.mp4', status: FileStatus.error, error: 'Broken', path: null),
       ];
     await c.startOrStop();
     expect(engine.ran!.filenameFormat, isNull);
     expect(engine.ran!.colorProfile, isNull);
     expect(c.statusText, '1 of 1 file failed: a.mp4 (Broken)');
+    expect(c.writtenFile, isNull);
 
     // Another page holds the gate: nothing starts.
     expect(gate.enter('Resize'), isTrue);
@@ -1553,6 +1606,7 @@ void main() {
     config.updateSettings({
       'fields': {sourceField: clip},
     });
+    final opened = <Uri>[];
     late ColorController made;
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -1569,6 +1623,10 @@ void main() {
                 made = controller();
                 await made.setLogs(logs);
                 return made;
+              },
+              open: (what) async {
+                opened.add(what);
+                return true;
               },
             ),
           ),
@@ -1737,6 +1795,33 @@ void main() {
     );
     await settle();
     expect(made.part.end, lessThan(9));
+    // Each end has its time and its buttons (0.2 fixing FIX9): a tap is
+    // a second, held a frame, and "here" is the frame shown.
+    made.setPart(3, 8);
+    await settle();
+    Finder button(String name) => find.byKey(ValueKey(name));
+    expect(find.text('Start 0:03.0'), findsOneWidget);
+    expect(find.text('End 0:08.0'), findsOneWidget);
+    expect(find.text('5.0 s'), findsOneWidget);
+    await tester.tap(button('part start later'));
+    await settle();
+    expect(made.part.start, closeTo(4, 1e-9));
+    await tester.tap(button('part end earlier'));
+    await settle();
+    expect(made.part.end, closeTo(7, 1e-9));
+    await tester.longPress(button('part earlier'));
+    await settle();
+    expect(made.part.start, closeTo(4 - made.frameSeconds, 1e-9));
+    await made.scrubToSeconds(5);
+    await tester.pump();
+    await tester.tap(button('part end here'));
+    await settle();
+    expect(made.part.end, closeTo(5, 0.05));
+    expect(find.text('End 0:05.0'), findsOneWidget);
+    expect(
+      tester.widget<IconButton>(button('part end here')).onPressed,
+      isNull,
+    );
     made.clearPart();
     await tester.pump();
     // The picture at its own shape, as wide as its card holds it: the box
@@ -1813,6 +1898,28 @@ void main() {
       find.textContaining('Portrait, the whole picture between bars'),
       findsOneWidget,
     );
+
+    // A run that wrote one file: "Open" and "Show in folder" under how
+    // it ended (0.2 fixing FIX10).
+    expect(find.byKey(const ValueKey('open written')), findsNothing);
+    engine.results = const [
+      (
+        file: 'clip.mp4',
+        status: FileStatus.done,
+        error: null,
+        path: '/out/clip_color.mp4',
+      ),
+    ];
+    made.setOutput('/out');
+    await tester.runAsync(made.startOrStop);
+    await tester.pump();
+    final open = find.byKey(const ValueKey('open written'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('show written')));
+    await tester.pump();
+    expect(opened, [Uri.file('/out/clip_color.mp4'), Uri.file('/out')]);
   });
   test('the preview\'s height: more of a phone on its side', () {
     // Upright, 42 % of the height (owner, 2026-11-18); on its side that
@@ -1947,7 +2054,7 @@ void main() {
           ..message('Warning: something');
       }
       ..results = const [
-        (file: 'Wreck.mp4', status: FileStatus.done, error: null),
+        (file: 'Wreck.mp4', status: FileStatus.done, error: null, path: null),
       ];
     await tester.runAsync(() async {
       await tester.tap(find.text('Start'));

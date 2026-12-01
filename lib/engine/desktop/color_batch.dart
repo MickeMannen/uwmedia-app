@@ -185,7 +185,15 @@ class ColorBatchSettings {
 /// How one file ended.
 enum FileStatus { done, skipped, error }
 
-typedef FileResult = ({String file, FileStatus status, String? error});
+/// [path] is the file written, when one was and the engine knows where
+/// (a computer's folder; `null` for a phone's album): what the page's
+/// "Open" opens (0.2 fixing FIX10).
+typedef FileResult = ({
+  String file,
+  FileStatus status,
+  String? error,
+  String? path,
+});
 
 /// What a run hears as it goes (Python's `UWMEDIA_PROGRESS` lines).
 abstract interface class ColorBatchListener {
@@ -524,6 +532,7 @@ class ColorBatch {
           file: p.basename(file),
           status: FileStatus.error,
           error: full ? 'the disk is full' : '$e',
+          path: null,
         );
       }
       results.add(result);
@@ -600,6 +609,7 @@ class ColorBatch {
         file: name,
         status: FileStatus.error,
         error: 'Error extracting metadata: ${e.message}',
+        path: null,
       );
     }
 
@@ -657,7 +667,7 @@ class ColorBatch {
     );
     if (target.skipped) {
       listener.message('Skipping: Target file ${target.path} already exists.');
-      return (file: name, status: FileStatus.skipped, error: null);
+      return (file: name, status: FileStatus.skipped, error: null, path: null);
     }
     final targetPath = target.path;
     Directory(p.dirname(targetPath)).createSync(recursive: true);
@@ -936,7 +946,7 @@ class ColorBatch {
     if (control.stopped) {
       throw const RunStopped();
     }
-    return (file: name, status: FileStatus.done, error: null);
+    return (file: name, status: FileStatus.done, error: null, path: targetPath);
   }
 
   ColorRun _colorRun(ColorBatchSettings settings, [ClipPart? part]) => ColorRun(

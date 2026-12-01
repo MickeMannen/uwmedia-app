@@ -577,6 +577,17 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
             style: const TextStyle(fontSize: 12),
           ),
         ),
+        // Back to where the profile has it; there once the slider is
+        // moved (0.2 fixing FIX4).
+        IconButton(
+          key: ValueKey('lite reset ${slider.key}'),
+          icon: const Icon(Icons.restart_alt, size: 18),
+          tooltip: 'Back to the profile\'s value',
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          onPressed: c.isLiteChanged(slider) ? () => c.resetLite(slider) : null,
+        ),
       ],
     );
   }
@@ -597,10 +608,15 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
           ),
         ),
         SizedBox(width: 60, child: Text(c.textOf(param.key))),
+        // Back to the value before the slider was moved; held, to the
+        // default profile's (0.2 fixing FIX4).
         IconButton(
+          key: ValueKey('reset ${param.key}'),
           icon: const Icon(Icons.restart_alt),
-          tooltip: 'Back to the default profile',
+          tooltip:
+              'Back to the profile\'s value (hold: the default profile\'s)',
           onPressed: () => c.reset(param.key),
+          onLongPress: () => c.resetToDefault(param.key),
         ),
       ],
     );

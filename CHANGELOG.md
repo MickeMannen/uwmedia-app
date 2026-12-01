@@ -6,7 +6,28 @@ git tags.
 
 ## [0.2.0] - 2026-11-30
 
+The builds were made again on 2026-12-02 with the first fixes from
+testing 0.2.0; they are first under each heading.
+
 ### Added
+
+- Color, "Follow a subject…": "Start over" at the top of the guide
+  drops the subject's box and the window's keyframes and goes back to
+  the first step. The guide still opens with what was set last time.
+
+- Color (desktop): after a run that wrote one file, "Open" shows it
+  in the system's own player or viewer, and "Show in folder" opens the
+  folder it is in.
+
+- Tags: every photo and video the app writes says so: "UWMedia" and
+  its version as Software (and XMP's CreatorTool), which viewers show,
+  and the version alone in a tag of the app's own
+  (`XMP-uwmedia:Version`), on the computers and the phones.
+
+- Resize: "Send…" after a run that made a copy for WhatsApp, WeChat or
+  Instagram / Facebook: it asks which one when there are several and
+  hands it to the system's share sheet, where you pick the app (iPhone,
+  Android, Mac). On Windows and Linux the button shows the folder.
 
 - Dive Logs: the app can fetch your dives from Garmin itself. Make a key
   in Garmin Connect, paste it under "How to get your logs", and "Fetch
@@ -84,6 +105,29 @@ git tags.
 
 ### Changed
 
+- Dive Logs: a dive fetched from Garmin no longer has a number before
+  its name. The number was the dive computer's own count, which is not
+  the one Garmin Connect shows (a dive that is 525 there could be 48
+  here).
+
+- Resize: one short line under the sizes in place of the long
+  explanation; the details are behind the info mark beside it (the
+  pointer over it, or a tap on a phone).
+
+- Color Tuning: the reset beside a slider goes back to the value the
+  profile shown has, not to the default profile's (a long press still
+  gives that). The phone's sliders have the reset too.
+
+- Color: the start and the end of the part to write each have their
+  own buttons under the timeline: a second earlier or later (hold for
+  one frame), and "here" to put that end at the frame shown, so a part
+  can be set exactly by playing to the place and pausing.
+
+- Settings, Video engine: the two are named "Native engine" (on
+  Windows "Native engine (preferred)") and "FFmpeg", with one line
+  under the choice; what each can and cannot do is behind the info
+  mark beside it.
+
 - Dive logs: many logs no longer slow the pages down. The app remembers
   each dive's times once and reads only the log of the dive a photo or
   video belongs to, where it read every log before. With a thousand
@@ -124,6 +168,11 @@ git tags.
   Google Play, which updates it.
 
 ### Fixed
+
+- Color, "Follow a subject…": the video written now has the window
+  following the subject as set in the guide. The window stood still in
+  the written video, so a portrait video showed the wrong part of the
+  picture.
 
 - iPhone, iPad and the Mac's own video engine: the colour of a clip that
   does not say how many frames it has is analysed on its real last frame,

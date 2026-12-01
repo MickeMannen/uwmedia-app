@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/shell.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/app_paths.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/desktop_window.dart';
@@ -29,6 +31,13 @@ Future<void> main() async {
     'The folders found and $swept old working '
         'folder${swept == 1 ? '' : 's'} removed after '
         '${clock.elapsedMilliseconds} ms',
+  );
+  // The version the app's outputs are tagged with (0.2 fixing FIX14);
+  // not waited for, a run comes long after.
+  unawaited(
+    PackageInfo.fromPlatform()
+        .then<void>((info) => appVersion = info.version)
+        .catchError((Object _) {}),
   );
   final capabilities = Capabilities.ofPlatform();
   if (capabilities.desktop) {

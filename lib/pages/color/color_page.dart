@@ -15,6 +15,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
@@ -473,10 +474,15 @@ class ColorPage extends StatefulWidget {
     this.pickMedia,
     this.pickFiles = pickFromFiles,
     this.photos,
+    this.open = openInSystem,
   });
 
   final AppServices services;
   final ColorDialogs dialogs;
+
+  /// Opens a written file, or its folder, in the system's own program
+  /// for it (0.2 fixing FIX10).
+  final Future<bool> Function(Uri what) open;
   final ColorPageSetup setup;
 
   /// The phone's page: media from the library, the kept logs, results
@@ -1031,6 +1037,86 @@ class _ColorPageState extends State<ColorPage> {
     );
   }
 
+  // One end of the part to write: its name and time, a second earlier
+  // and later (held: a frame), and the end put at the frame shown.
+  Widget _partEnd(ColorController c, {required bool start}) {
+    Widget step(String name, double seconds, IconData icon, String tip) {
+      final frame = seconds.sign * c.frameSeconds;
+      return IconButton(
+        key: ValueKey(name),
+        icon: Icon(icon, size: 20),
+        tooltip: tip,
+        visualDensity: VisualDensity.compact,
+        onPressed: c.canNudgePart(start: start, seconds: seconds)
+            ? () => c.nudgePart(start: start, seconds: seconds)
+            : null,
+        onLongPress: c.canNudgePart(start: start, seconds: frame)
+            ? () => c.nudgePart(start: start, seconds: frame)
+            : null,
+      );
+    }
+
+    final what = start ? 'start' : 'end';
+    final at = start ? c.part.start : c.part.end;
+    // "Here" has something to do when the frame shown is not that end
+    // already.
+    final here =
+        c.canTrim &&
+        !c.isRunning &&
+        (c.scrubSeconds - at).abs() > c.frameSeconds / 2;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // As wide with any time, so the buttons stand still.
+        SizedBox(
+          width: 86,
+          child: Text(
+            '${start ? 'Start' : 'End'} ${partClock(at)}',
+            key: ValueKey('part $what text'),
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+        step(
+          start ? 'part earlier' : 'part end earlier',
+          -1,
+          Icons.remove,
+          'The $what 1 s earlier (hold: one frame)',
+        ),
+        step(
+          start ? 'part start later' : 'part later',
+          1,
+          Icons.add,
+          'The $what 1 s later (hold: one frame)',
+        ),
+        IconButton(
+          key: ValueKey('part $what here'),
+          icon: Icon(start ? Icons.first_page : Icons.last_page, size: 20),
+          tooltip: start
+              ? 'Start the part at the frame shown'
+              : 'End the part at the frame shown',
+          visualDensity: VisualDensity.compact,
+          onPressed: !here ? null : (start ? c.partStartHere : c.partEndHere),
+        ),
+      ],
+    );
+  }
+
+  // The written file, or its folder, in the system's own program; a
+  // line when the system would not.
+  Future<void> _openWritten(String path) async {
+    var opened = false;
+    try {
+      opened = await widget.open(Uri.file(path));
+    } on Exception {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open ${p.basename(path)}')),
+      );
+    }
+  }
+
   Future<void> _followSubject() async {
     final c = controller!;
     final stage = await c.openSubjectStage();
@@ -1293,32 +1379,20 @@ class _ColorPageState extends State<ColorPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 4,
                 children: [
-                  MutedText('Part to write: ${c.partText}', size: 12),
-                  // The part a second longer at its start, and at its
-                  // end, and the whole video again. Here, not beside the
-                  // line, and always there (off without a part): neither
-                  // the line's width nor the page's height changes when a
-                  // part is set (owner, 2026-11-29: the page jumped).
-                  IconButton(
-                    key: const ValueKey('part earlier'),
-                    icon: const Icon(Icons.keyboard_double_arrow_left),
-                    tooltip: 'Start the part 1 s earlier',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: !c.trimmed || c.isRunning || c.part.start <= 0
-                        ? null
-                        : () => c.extendPart(atStart: true),
-                  ),
-                  IconButton(
-                    key: const ValueKey('part later'),
-                    icon: const Icon(Icons.keyboard_double_arrow_right),
-                    tooltip: 'End the part 1 s later',
-                    visualDensity: VisualDensity.compact,
-                    onPressed:
-                        !c.trimmed ||
-                            c.isRunning ||
-                            c.part.end >= c.videoSeconds
-                        ? null
-                        : () => c.extendPart(atStart: false),
+                  // Each end of the part with its time and its own
+                  // buttons (0.2 fixing FIX9: the handles alone were
+                  // too coarse): a second earlier or later, a frame when
+                  // held, and "here" for the frame shown. Always there,
+                  // off where there is no room: neither the line's
+                  // width nor the page's height changes when a part is
+                  // set (owner, 2026-11-29: the page jumped).
+                  _partEnd(c, start: true),
+                  _partEnd(c, start: false),
+                  MutedText(
+                    c.trimmed
+                        ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
+                        : 'The whole video',
+                    size: 12,
                   ),
                   IconButton(
                     key: const ValueKey('whole video'),
@@ -1330,9 +1404,8 @@ class _ColorPageState extends State<ColorPage> {
                 ],
               ),
               const MutedText(
-                'Drag the two ends of the yellow band to the part to keep. '
-                'A short part of a long video is then shown wide, with 5 s '
-                'before and after it.',
+                'Drag the two ends of the yellow band, or play to the place '
+                'and set the start or the end there.',
                 size: 11,
               ),
             ],
@@ -1749,6 +1822,26 @@ class _ColorPageState extends State<ColorPage> {
           c.statusText,
           style: const TextStyle(color: mutedText, fontSize: 12),
         ),
+      // A run of one file: the file written, a tap away (owner,
+      // 2026-12-01).
+      if (status && !c.isRunning && c.writtenFile != null)
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('open written'),
+              onPressed: () => _openWritten(c.writtenFile!),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open'),
+            ),
+            TextButton.icon(
+              key: const ValueKey('show written'),
+              onPressed: () => _openWritten(p.dirname(c.writtenFile!)),
+              icon: const Icon(Icons.folder_open, size: 18),
+              label: const Text('Show in folder'),
+            ),
+          ],
+        ),
       if (c.messages.isNotEmpty)
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
@@ -2031,3 +2124,6 @@ class _PreviewTouch extends ScaleGestureRecognizer {
     resolve(GestureDisposition.accepted);
   }
 }
+
+/// A file or a folder opened in the system's own program for it.
+Future<bool> openInSystem(Uri what) => launchUrl(what);

@@ -500,11 +500,12 @@ void main() {
       find.text('Garmin lists 3 dives: 2 fetched, 1 logged by hand left out.'),
       findsOneWidget,
     );
-    // The dives under Garmin's names with the dive's number before it
-    // (the invented logs have one), the file below.
-    expect(find.textContaining(RegExp(r'^#\d+ · House reef$')), findsOneWidget);
+    // The dives under Garmin's names, the file below; no number before
+    // the name, though the invented logs have one (spec §10.128 (d)).
+    expect(find.text('House reef'), findsOneWidget);
     expect(find.text('1_ACTIVITY.fit'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'^#\d+ · The wall$')), findsOneWidget);
+    expect(find.text('The wall'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^#\d+ · ')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

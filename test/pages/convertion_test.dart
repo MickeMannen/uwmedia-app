@@ -115,6 +115,11 @@ class FakeEngine implements ConvertionEngine {
     return (
       failed: failed,
       messages: [for (final f in failed) 'Error converting to $f: broken'],
+      shared: {
+        for (final copy in shares)
+          if (!failed.contains(copy.label))
+            copy.label: p.join(outputDir, copy.filename(source)),
+      },
     );
   }
 }
@@ -359,6 +364,12 @@ void main() {
     engine.release.complete();
     await run;
     expect(c.statusText, 'Finished');
+    // The copies written are there to send, by name (0.2 fixing FIX11),
+    // until the next run starts.
+    expect(c.sendable, {
+      'WhatsApp': p.join('/out', 'Dive WhatsApp.mp4'),
+      'Instagram / Facebook': p.join('/out', 'Dive Instagram.mp4'),
+    });
     expect(engine.calls.single['resolutions'], isEmpty);
     // As the video was shot: a crop to portrait is the Color page's.
     expect(engine.calls.single['shares'], [
@@ -562,6 +573,15 @@ void main() {
       await tester.tap(find.text('Resize'));
       await tester.pumpAndSettle();
       expect(find.text('Output resolutions'), findsOneWidget);
+      // One short line under the sizes, the rest behind its info mark
+      // (0.2 fixing FIX3).
+      expect(find.text(shareSizesHint), findsOneWidget);
+      expect(shareSizesHint.length, lessThan(60));
+      expect(find.byTooltip(shareSizesMore), findsOneWidget);
+      expect(find.textContaining('check the megabytes'), findsNothing);
+      await tester.tap(find.byTooltip(shareSizesMore));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.textContaining('check the megabytes'), findsOneWidget);
 
       tester.view.physicalSize = const Size(400, 800);
       await tester.pumpWidget(
@@ -651,6 +671,96 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Finished'), findsOneWidget);
       expect(find.text('Start'), findsOneWidget);
+    });
+
+    testWidgets('copies for sharing: "Send…" asks which and hands it over', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1000, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final out = Directory(p.join(tmp.path, 'sent'))..createSync();
+      final dialogs = _Dialogs()..folder = out.path;
+      final sent = <String>[];
+      final opened = <String>[];
+      Future<void> shown({required bool sheet}) async {
+        engine.release = Completer<void>();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: appTheme(),
+            home: Scaffold(
+              body: ConvertionPage(
+                key: UniqueKey(),
+                services: AppServices(
+                  capabilities: Capabilities(desktop: true, shareSheet: sheet),
+                  config: config,
+                  home: '/Users/diver',
+                  dataDir: () => Directory(p.join(tmp.path, 'data')),
+                ),
+                dialogs: dialogs,
+                engine: () async => engine,
+                send: (path, from) async => sent.add(path),
+                open: (folder) async {
+                  opened.add(folder);
+                  return true;
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text(chooseVideosLabel));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(saveToLabel));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> run() async {
+        await tester.tap(find.text('Start'));
+        await tester.pump();
+        engine.release.complete();
+        await tester.pump();
+        engine.release.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Finished'), findsOneWidget);
+      }
+
+      await shown(sheet: true);
+      // Nothing to send before a run.
+      expect(find.text('Send…'), findsNothing);
+      await tester.tap(find.text('WhatsApp'));
+      await tester.tap(find.text('WeChat'));
+      await tester.pumpAndSettle();
+      await run();
+      // The fake writes nothing: the two copies, as the run names them.
+      final whatsApp = p.join(out.path, 'Reef WhatsApp.mp4');
+      final weChat = p.join(out.path, 'Reef WeChat.mp4');
+      File(whatsApp).writeAsStringSync('w');
+      File(weChat).writeAsStringSync('c');
+      await tester.ensureVisible(find.text('Send…'));
+      expect(find.text('WhatsApp, WeChat'), findsOneWidget);
+      await tester.tap(find.text('Send…'));
+      await tester.pumpAndSettle();
+      expect(find.text('Send which one?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('send WeChat')));
+      await tester.pumpAndSettle();
+      expect(sent, [weChat]);
+      // One copy left where it was written: no question.
+      File(weChat).deleteSync();
+      await tester.tap(find.text('Send…'));
+      await tester.pumpAndSettle();
+      expect(sent, [weChat, whatsApp]);
+
+      // Without a share sheet (Windows, Linux): the folder is shown.
+      await shown(sheet: false);
+      await tester.tap(find.text('WhatsApp'));
+      await tester.pumpAndSettle();
+      await run();
+      expect(find.text('Send…'), findsNothing);
+      await tester.ensureVisible(find.text('Show in folder'));
+      await tester.tap(find.text('Show in folder'));
+      await tester.pumpAndSettle();
+      expect(opened, [out.path]);
+      expect(sent, hasLength(2));
     });
 
     testWidgets('a portrait copy: the window is dragged on the preview', (
@@ -788,8 +898,11 @@ class _Dialogs implements ConvertionDialogs {
     return ['/Users/diver/Card/Wreck.mp4'];
   }
 
+  /// The folder "Save to" gives.
+  String folder = '/out';
+
   @override
-  Future<String?> pickFolder(String initialDirectory) async => '/out';
+  Future<String?> pickFolder(String initialDirectory) async => folder;
 }
 
 /// The device's pages with the ones that load assets or tools when built

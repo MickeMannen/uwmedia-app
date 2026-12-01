@@ -84,3 +84,35 @@ class PageFrame extends StatelessWidget {
     ),
   );
 }
+
+/// A short line in the hint grey with the rest behind an info mark: the
+/// pointer over it on a computer, a tap on a phone ([more], shown as a
+/// tooltip). For what a page need not say to everyone every time (0.2
+/// fixing FIX3).
+class MutedHint extends StatelessWidget {
+  const MutedHint(this.text, {super.key, required this.more, this.size = 12});
+
+  final String text;
+  final String more;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 4,
+    children: [
+      Flexible(child: MutedText(text, size: size)),
+      Tooltip(
+        message: more,
+        triggerMode: TooltipTriggerMode.tap,
+        showDuration: const Duration(seconds: 12),
+        constraints: const BoxConstraints(maxWidth: 320),
+        padding: const EdgeInsets.all(10),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(Icons.info_outline, size: size + 5, color: mutedText),
+        ),
+      ),
+    ],
+  );
+}

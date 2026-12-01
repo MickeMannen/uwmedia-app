@@ -62,6 +62,7 @@ class FakeEngine implements OverlayGeneratorEngine {
       file: 'a.mp4',
       status: FileStatus.done,
       error: null,
+      path: null,
     ));
     seen.add('${watch!.currentProgress} ${watch!.totalProgress}');
     await hold?.future;
@@ -73,9 +74,13 @@ class FakeEngine implements OverlayGeneratorEngine {
       file: 'b.jpg',
       status: failed ? FileStatus.error : FileStatus.done,
       error: failed ? 'Broken' : null,
+      path: null,
     );
     listener.finished(2, 2, last);
-    return [(file: 'a.mp4', status: FileStatus.done, error: null), last];
+    return [
+      (file: 'a.mp4', status: FileStatus.done, error: null, path: null),
+      last,
+    ];
   }
 
   @override
