@@ -36,6 +36,22 @@ abstract interface class MediaLibrary {
   Future<bool> saveToAlbum(String path, String album);
 }
 
+/// Shows the file at [path], one a run just saved, in the system's own
+/// viewer on a phone (0.2 fixing FIX10): the iPhone's Quick Look of the
+/// file, Android's gallery at the item saved from it. False when it
+/// could not be shown.
+Future<bool> openSavedFile(String path) async {
+  try {
+    return await const MethodChannel('uwmedia/media_library')
+            .invokeMethod<bool>('openFile', {'path': path}) ??
+        false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
+}
+
 /// How many picked files the library is handing over just now (macOS:
 /// its picker has closed and the files are being copied, downloaded
 /// first when they are in iCloud); 0 when none.

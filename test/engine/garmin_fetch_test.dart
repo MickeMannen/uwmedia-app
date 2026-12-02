@@ -560,18 +560,19 @@ void main() {
     expect(find.byType(OutlinedButton), findsNothing);
     await show(null);
     expect(find.byType(OutlinedButton), findsNothing);
-    // Two photos of dive 2.
+    // Two photos of dive 2. No key yet: Garmin is not offered (owner,
+    // 2026-12-03).
     await show(matched([naive(2026, 8, 1, 10, 5), naive(2026, 8, 1, 10, 20)]));
-    expect(find.text(garminOfferText(1)), findsOneWidget);
-    // No key yet: said, nothing fetched.
-    await tester.tap(find.text(garminOfferLabel(1)));
+    expect(find.text(garminOfferText(1)), findsNothing);
+    expect(find.byType(OutlinedButton), findsNothing);
+    // With the key: the offer, only dive 2's log, and the pages told.
+    secrets.held[garminKeySecret] = 'key';
+    services.keptLogsRevision.value++;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
     );
     await tester.pump();
-    expect(find.textContaining('No Garmin key is set'), findsOneWidget);
-    // With the key: only dive 2's log, and the pages told.
-    secrets.held[garminKeySecret] = 'key';
+    expect(find.text(garminOfferText(1)), findsOneWidget);
     garmin.asked.clear();
     final before = services.keptLogsRevision.value;
     await tester.tap(find.text(garminOfferLabel(1)));
@@ -586,4 +587,158 @@ void main() {
     // Kept now: no longer offered.
     expect(find.text(garminOfferLabel(1)), findsNothing);
   });
+
+  testWidgets('a photo whose dive is not in the kept list: Garmin is asked '
+      'for its list, and the dive fetched (spec §10.151)', (tester) async {
+    final secrets = MemorySecretStore();
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+      dataDir: () => Directory(p.join(tmp.path, 'data')),
+      secrets: secrets,
+      garmin: client,
+    );
+    // Nothing fetched here yet, but an older dive known from before.
+    services.logStore.setGarminList([
+      GarminDive(
+        id: 9,
+        name: 'Long ago',
+        type: 'diving',
+        startLocal: '2020-01-01 10:00:00',
+        seconds: 3000,
+        manual: false,
+      ),
+    ]);
+    garmin.starts = {
+      1: '2026-11-09 13:00:00',
+      2: '2026-11-09 15:00:00',
+      3: '2026-11-08 10:00:00',
+      4: '2026-11-07 10:00:00',
+    };
+    DiveMatches matched(List<DateTime?> times) => (
+      rows: [
+        for (final (i, time) in times.indexed)
+          (file: '/m/$i.jpg', time: time, dive: null),
+      ],
+      dives: const [],
+      files: times.length,
+      unmatched: times.length,
+    );
+    Future<void> show(DiveMatches? matches) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: GarminMissingOffer(services: services, matches: matches),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+
+    Future<void> press() async {
+      await tester.tap(find.text(garminLookLabel));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pump();
+    }
+
+    // No key: Garmin is not offered at all.
+    await show(matched([naive(2026, 11, 9, 13, 10)]));
+    expect(find.text(garminLookLabel), findsNothing);
+    // With a key, and a photo taken during dive 1.
+    secrets.held[garminKeySecret] = 'key';
+    services.keptLogsRevision.value++;
+    await show(matched([naive(2026, 11, 9, 13, 10)]));
+    expect(find.text(garminLookLabel), findsOneWidget);
+    garmin.asked.clear();
+    final before = services.keptLogsRevision.value;
+    await press();
+    // The list, then that dive's log alone.
+    expect(garmin.asked, ['token', 'activities', '1']);
+    expect(services.logStore.has('1_ACTIVITY.fit'), isTrue);
+    expect(services.logStore.has('2_ACTIVITY.fit'), isFalse);
+    expect(services.keptLogsRevision.value, before + 1);
+    expect(find.text('1 dive fetched from Garmin.'), findsOneWidget);
+    // Garmin's list is kept (the free dive is no dive of the list's),
+    // with the older dive known before.
+    expect(
+      [for (final dive in services.logStore.garminList()) dive.id],
+      [1, 2, 3, 9],
+    );
+    // A photo of a time Garmin has no dive at: said, and not asked twice.
+    await show(matched([naive(2026, 11, 20, 9)]));
+    garmin.asked.clear();
+    await press();
+    expect(garmin.asked, ['activities']);
+    expect(find.text(garminNoneText), findsOneWidget);
+    expect(find.text(garminLookLabel), findsNothing);
+  });
+
+  test(
+    'Garmin\'s list is read back to the day looked for, no further',
+    () async {
+      // Three pages of fifty, a dive a day from the newest.
+      final asked = <int>[];
+      final paged = GarminClient(
+        send: (request) async {
+          if (request.uri.path.endsWith('token')) {
+            return (
+              status: 200,
+              body: Uint8List.fromList(utf8.encode('a.b.c')),
+            );
+          }
+          final start = int.parse(request.uri.queryParameters['start']!);
+          asked.add(start);
+          return (
+            status: 200,
+            body: Uint8List.fromList(
+              utf8.encode(
+                jsonEncode([
+                  for (var i = start; i < start + 50 && i < 150; i++)
+                    {
+                      'activityId': i + 1,
+                      'activityName': 'Dive $i',
+                      'activityType': {'typeKey': 'single_gas_diving'},
+                      'startTimeLocal': formatNaive(
+                        naive(2026, 11, 30).subtract(Duration(days: i)),
+                      ).replaceFirst('T', ' '),
+                    },
+                ]),
+              ),
+            ),
+          );
+        },
+      );
+      // A photo ten days back: the first page reaches past it.
+      expect(
+        await lookForGarminDives(
+          client: paged,
+          key: 'key',
+          store: store,
+          earliest: naive(2026, 11, 20, 12),
+        ),
+        50,
+      );
+      expect(asked, [0]);
+      // One seventy days back: two pages, not the third.
+      asked.clear();
+      expect(
+        await lookForGarminDives(
+          client: paged,
+          key: 'key',
+          store: store,
+          earliest: naive(2026, 9, 21, 12),
+        ),
+        100,
+      );
+      expect(asked, [0, 50]);
+      expect(store.garminList(), hasLength(100));
+    },
+  );
 }

@@ -130,5 +130,20 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    (a click on the Mac, a tap on the phone), under 4000 characters. A
    failed upload is reported, not tried again in another way. Nothing
    is submitted for review in either store.
-8. **Report the release URL, the run and the files on the release (or,
-   for Gitea, the notes file), the TestFlight builds, and stop.**
+8. **Google Play, the closed test** (owner, 2026-12-03: with a release
+   the Android bundle goes to Play's closed testing too), from the
+   release commit on the work branch:
+   ```
+   tool/android_bundle.sh
+   python3 tool/play_upload.py --key <the service account's .json> --track alpha --notes <scratchpad>/play_notes.txt
+   ```
+   The key is the owner's, outside the repo (its place is in
+   `docs/google-play-submission.private.md`); it may release to the
+   testing tracks of this app and nothing else. The notes are Play's
+   "What's new": what an Android user notices, 500 characters at most.
+   `--check` tries the key and lists the tracks without changing
+   anything. A refused upload is reported, not tried in another way.
+   Nothing goes to production and nothing is sent for review.
+9. **Report the release URL, the run and the files on the release (or,
+   for Gitea, the notes file), the TestFlight builds, the Play track,
+   and stop.**

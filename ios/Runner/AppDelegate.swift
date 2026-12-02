@@ -4,6 +4,7 @@ import CoreImage
 import Flutter
 import Photos
 import PhotosUI
+import QuickLook
 import UIKit
 import UniformTypeIdentifiers
 
@@ -176,6 +177,12 @@ enum MediaLibrary {
       }
       return
     }
+    if call.method == "openFile" {
+      // The working copy of a file a run just saved, in Quick Look.
+      let path = (call.arguments as? [String: Any])?["path"] as? String ?? ""
+      result(FilePreview.shared.show(path))
+      return
+    }
     if call.method == "saveToFolder" {
       guard let args = call.arguments as? [String: Any],
         let path = args["path"] as? String,
@@ -337,6 +344,39 @@ enum ResultFolder {
 
 /// The system's picker for a folder; answers its name and a bookmark of
 /// it (base64), or nil when none was picked.
+/// One file shown in the system's Quick Look, over the app: a photo or a
+/// video a run wrote (0.2 fixing FIX10). Photos has no call that shows
+/// one item of the library from another app, so it is the working copy
+/// that is shown.
+final class FilePreview: NSObject, QLPreviewControllerDataSource {
+  static let shared = FilePreview()
+
+  private var url: URL?
+
+  func show(_ path: String) -> Bool {
+    guard FileManager.default.fileExists(atPath: path),
+      let presenter = LibraryPicker.presenter()
+    else {
+      return false
+    }
+    url = URL(fileURLWithPath: path)
+    let page = QLPreviewController()
+    page.dataSource = self
+    presenter.present(page, animated: true)
+    return true
+  }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+    url == nil ? 0 : 1
+  }
+
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int)
+    -> QLPreviewItem
+  {
+    (url ?? URL(fileURLWithPath: "")) as NSURL
+  }
+}
+
 final class FolderPicker: NSObject, UIDocumentPickerDelegate {
   static let shared = FolderPicker()
 

@@ -511,8 +511,9 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
         ),
         GarminMissingOffer(
           services: widget.services,
-          matches: matches,
+          matches: c.garminMatches,
           enabled: !c.isRunning,
+          onKey: (set) => c.datesWithoutLogs = set,
         ),
         DiveLogsLink(
           services: widget.services,

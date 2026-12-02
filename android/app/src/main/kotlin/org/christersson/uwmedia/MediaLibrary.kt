@@ -40,6 +40,7 @@ class MediaLibrary(
                     main.post { result.error(e.javaClass.simpleName, e.message, null) }
                 }
             }
+            "openFile" -> result.success(openSaved(call.argument<String>("path") ?: ""))
             "pickFolder" -> pickTree { tree ->
                 if (tree == null) {
                     result.success(null)
@@ -66,6 +67,34 @@ class MediaLibrary(
                 }
             }
             else -> result.notImplemented()
+        }
+    }
+
+    // Where the file at a path was saved, to show it there ("Open" after
+    // a run of one file): the last few only.
+    private val saved = object : LinkedHashMap<String, Uri>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Uri>?) = size > 8
+    }
+
+    /**
+     * The item saved from the file at [path], in the system's viewer (the
+     * gallery for one in an album); false when nothing was saved from it
+     * in this run of the app or no app shows it.
+     */
+    private fun openSaved(path: String): Boolean {
+        val uri = synchronized(saved) { saved[path] } ?: return false
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mimeOf(File(path).name))
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK,
+                    )
+                },
+            )
+            true
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -132,6 +161,7 @@ class MediaLibrary(
             }
             throw e
         }
+        synchronized(saved) { saved[path] = target }
     }
 
     private fun saveToAlbum(path: String, album: String) {
@@ -168,5 +198,6 @@ class MediaLibrary(
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
+        synchronized(saved) { saved[path] = uri }
     }
 }

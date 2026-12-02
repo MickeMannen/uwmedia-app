@@ -897,9 +897,43 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   bool get diveMatchesPending =>
       _divesLoading || _sourceDates.reading && _dives.isNotEmpty;
 
+  // Whether the files' dates are read though no log is kept.
+  bool _datesWithoutLogs = false;
+
+  /// A Garmin key is kept: the files' dates are read also when no log
+  /// is kept, so that their dives can be looked for at Garmin
+  /// ([garminMatches]; owner, 2026-12-03: with every log removed the
+  /// page offered nothing).
+  set datesWithoutLogs(bool value) {
+    if (value == _datesWithoutLogs) {
+      return;
+    }
+    _datesWithoutLogs = value;
+    if (value && _dives.isEmpty) {
+      unawaited(_readSourceDates().then((_) => notifyListeners()));
+    }
+  }
+
+  /// [diveMatches] for the offer to fetch from Garmin: with no log kept
+  /// and a Garmin key, every file with its time and no dive.
+  DiveMatches? get garminMatches {
+    if (_dives.isNotEmpty || !_datesWithoutLogs) {
+      return diveMatches;
+    }
+    final dates = _sourceDates.dates;
+    if (dates == null) {
+      return null;
+    }
+    final shift = Duration(microseconds: (_mediaShiftSeconds * 1e6).round());
+    return matchDives(_dives.index, {
+      for (final MapEntry(key: file, value: date) in dates.entries)
+        file: date?.add(shift),
+    });
+  }
+
   Future<void> _readSourceDates() async {
     _matches = null;
-    if (_dives.isEmpty) {
+    if (_dives.isEmpty && !_datesWithoutLogs) {
       return;
     }
     await _sourceDates.load(_sourceList() ?? const []);
@@ -1001,6 +1035,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       // empty slider: "Invalid argument(s): 0", the iPhone's log of
       // 2026-11-19).
       _part = null;
+      _partEndMoved = null;
       _partView = null;
       _videoPath = null;
       _setScrub(false, 0, 0, '--');
@@ -1099,6 +1134,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       // Another video: its own part. And none in a run of several files
       // (owner, 2026-11-19).
       _part = null;
+      _partEndMoved = null;
       _partView = null;
     }
     if (video == null && _shape == ShareShape.portraitBars) {
@@ -1555,6 +1591,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       return;
     }
     _part = next;
+    _partEndMoved = !startMoved;
+    _partMoves++;
     if (next == null) {
       _partView = null;
     }
@@ -1663,10 +1701,37 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     start ? setPart(to, part.end) : setPart(part.start, to);
   }
 
+  // Which end of the part moved last: `true` its end, `false` its
+  // start, `null` when neither has since the video was opened.
+  bool? _partEndMoved;
+  int _partMoves = 0;
+
+  /// The end of the part moved last (by its handle, its buttons or
+  /// "here"), which is the one the arrow keys move on a computer (0.2
+  /// fixing FIX9): `true` for the end, `false` for the start, `null`
+  /// when none was moved in this video.
+  bool? get partEndMoved => canTrim ? _partEndMoved : null;
+
+  /// Counts the part's changes, so that the page can tell one from any
+  /// other change.
+  int get partMoves => _partMoves;
+
+  /// The end moved last, moved by [seconds] (negative is earlier);
+  /// whether there was one and room for it.
+  bool nudgeMovedPartEnd(double seconds) {
+    final end = partEndMoved;
+    if (end == null || !canNudgePart(start: !end, seconds: seconds)) {
+      return false;
+    }
+    nudgePart(start: !end, seconds: seconds);
+    return true;
+  }
+
   /// The whole video again.
   void clearPart() {
     if (_part != null) {
       _part = null;
+      _partEndMoved = null;
       _partView = null;
       notifyListeners();
     }
@@ -1850,7 +1915,11 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   double _subjectSmoothness = subjectSmoothness;
   Followed _subjectFollowed = const Followed();
 
-  /// The stage for the video shown, standing where the preview stands;
+  /// The stage for the video shown, standing where the preview stands,
+  /// or at the start of the part the run keeps when the preview stands
+  /// at its end: nothing comes after that to follow a subject through,
+  /// and the end is where the preview is left by cutting it (owner on the
+  /// Mac, 2026-12-02);
   /// `null` when there is no video or it cannot be read. The caller hands
   /// it back with [closeSubjectStage].
   Future<SubjectStage?> openSubjectStage() async {
@@ -1877,7 +1946,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         player: tools is FramePlayer ? tools as FramePlayer : null,
         lookOf: _subjectLook,
         imageOf: _subjectImage,
-        at: _elapsed,
+        at: _elapsed >= part.end - 2 / _fps ? part.start : _elapsed,
         box: same ? _subjectBox : null,
         boxAt: same ? _subjectAt : null,
         shapes: [
@@ -2772,6 +2841,17 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// run's start.
   String? get writtenFile => _written;
   String? _written;
+
+  /// The file written is no longer where the run put it: the page moves
+  /// a run's results into Photos on a Mac, and there is then no file to
+  /// open or folder to show (owner, 2026-12-02: "Open" failed there).
+  void forgetWritten() {
+    if (_written != null) {
+      _written = null;
+      notifyListeners();
+    }
+  }
+
   bool get isRunning => _running;
   int get filesDone => _done;
   int get filesTotal => _total;

@@ -269,16 +269,33 @@ class MobileColorPageEngine implements ColorPageEngine, FramePlayer {
           ? keptSavePlace(services.config, folders, library)
           : null,
       movingCrop: services.capabilities.movingCrop,
+      // A phone's "Open" shows the working copy of a run of one file.
+      keepSingle: !services.capabilities.desktop,
     );
+    // The copy kept from the run before goes when the next one starts.
+    final before = _kept;
+    _kept = null;
+    if (before != null) {
+      try {
+        File(before).deleteSync();
+      } on FileSystemException {
+        // Not there.
+      }
+    }
     try {
-      return await withScreenOn(
+      final results = await withScreenOn(
         () => batch.run(settings, _RunProgressTap(listener)),
         onStop: batch.stop,
       );
+      _kept = results.map((r) => r.path).nonNulls.firstOrNull;
+      return results;
     } finally {
       _batch = null;
     }
   }
+
+  // The working copy a run of one file left for "Open".
+  String? _kept;
 
   @override
   Future<void> stop() async => _batch?.stop();
@@ -475,6 +492,7 @@ class ColorPage extends StatefulWidget {
     this.pickFiles = pickFromFiles,
     this.photos,
     this.open = openInSystem,
+    this.openSaved = openSavedFile,
   });
 
   final AppServices services;
@@ -483,6 +501,9 @@ class ColorPage extends StatefulWidget {
   /// Opens a written file, or its folder, in the system's own program
   /// for it (0.2 fixing FIX10).
   final Future<bool> Function(Uri what) open;
+
+  /// Shows a file a run saved, on a phone ([openSavedFile]).
+  final Future<bool> Function(String path) openSaved;
   final ColorPageSetup setup;
 
   /// The phone's page: media from the library, the kept logs, results
@@ -599,6 +620,8 @@ class _ColorPageState extends State<ColorPage> {
       c.message(discardStopped(out));
       return;
     }
+    // Into Photos: no file is left to open, no folder to show.
+    c.forgetWritten();
     setState(() => _savingPhotos = true);
     unawaited(
       saveFolderIntoPhotos(
@@ -650,6 +673,7 @@ class _ColorPageState extends State<ColorPage> {
         setState(() => controller = made);
         made
           ..addListener(_runWatch)
+          ..addListener(_partWatch)
           ..refreshPreview();
       },
       onError: (Object e) {
@@ -658,6 +682,45 @@ class _ColorPageState extends State<ColorPage> {
         }
       },
     );
+  }
+
+  // The arrow keys' place on a computer: the part's ends (0.2 fixing
+  // FIX9).
+  final _partKeys = FocusNode(debugLabel: 'the part of the video');
+  int _partMoves = 0;
+
+  // An end of the part was moved: the arrow keys are its own from then
+  // on, until something else is clicked.
+  void _partWatch() {
+    final c = controller;
+    if (c == null || c.partMoves == _partMoves) {
+      return;
+    }
+    _partMoves = c.partMoves;
+    if (widget.services.capabilities.desktop && c.partEndMoved != null) {
+      _partKeys.requestFocus();
+    }
+  }
+
+  // Left and right move the end moved last by a second, with Shift by
+  // one frame.
+  KeyEventResult _partKey(FocusNode node, KeyEvent event) {
+    final c = controller;
+    if (c == null || event is KeyUpEvent) {
+      return KeyEventResult.ignored;
+    }
+    final sign = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowLeft => -1.0,
+      LogicalKeyboardKey.arrowRight => 1.0,
+      _ => null,
+    };
+    if (sign == null || c.partEndMoved == null) {
+      return KeyEventResult.ignored;
+    }
+    c.nudgeMovedPartEnd(
+      sign * (HardwareKeyboard.instance.isShiftPressed ? c.frameSeconds : 1),
+    );
+    return KeyEventResult.handled;
   }
 
   // A page saved in the Overlay Designer is offered at once.
@@ -677,6 +740,7 @@ class _ColorPageState extends State<ColorPage> {
     widget.services.keptLogsRevision.removeListener(_keptLogsChanged);
     _hold?.cancel();
     controller?.dispose();
+    _partKeys.dispose();
     _diveTime.dispose();
     super.dispose();
   }
@@ -801,8 +865,9 @@ class _ColorPageState extends State<ColorPage> {
       ),
       GarminMissingOffer(
         services: widget.services,
-        matches: matches,
+        matches: c.garminMatches,
         enabled: !running,
+        onKey: (set) => c.datesWithoutLogs = set,
       ),
       // With logs kept, the way to the Dive Logs page is in the list.
       DiveLogsLink(
@@ -1058,6 +1123,17 @@ class _ColorPageState extends State<ColorPage> {
 
     final what = start ? 'start' : 'end';
     final at = start ? c.part.start : c.part.end;
+    // The end the arrow keys move on a computer: the one moved last.
+    final keyed =
+        widget.services.capabilities.desktop && c.partEndMoved == !start;
+    final time = Text(
+      '${start ? 'Start' : 'End'} ${partClock(at)}',
+      key: ValueKey('part $what text'),
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: keyed ? FontWeight.w600 : null,
+      ),
+    );
     // "Here" has something to do when the frame shown is not that end
     // already.
     final here =
@@ -1070,11 +1146,14 @@ class _ColorPageState extends State<ColorPage> {
         // As wide with any time, so the buttons stand still.
         SizedBox(
           width: 86,
-          child: Text(
-            '${start ? 'Start' : 'End'} ${partClock(at)}',
-            key: ValueKey('part $what text'),
-            style: const TextStyle(fontSize: 12),
-          ),
+          child: keyed
+              ? Tooltip(
+                  message:
+                      'The arrow keys move the $what: 1 s, with Shift '
+                      'one frame',
+                  child: time,
+                )
+              : time,
         ),
         step(
           start ? 'part earlier' : 'part end earlier',
@@ -1103,10 +1182,12 @@ class _ColorPageState extends State<ColorPage> {
 
   // The written file, or its folder, in the system's own program; a
   // line when the system would not.
-  Future<void> _openWritten(String path) async {
+  Future<void> _openWritten(String path, {bool folder = false}) async {
     var opened = false;
     try {
-      opened = await widget.open(Uri.file(path));
+      opened = folder || widget.services.capabilities.desktop
+          ? await widget.open(Uri.file(path))
+          : await widget.openSaved(path);
     } on Exception {
       opened = false;
     }
@@ -1375,33 +1456,37 @@ class _ColorPageState extends State<ColorPage> {
             // The part of the video to write (spec §10.71, §10.75): a
             // long video, ten seconds of it to share.
             if (c.canTrim) ...[
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                children: [
-                  // Each end of the part with its time and its own
-                  // buttons (0.2 fixing FIX9: the handles alone were
-                  // too coarse): a second earlier or later, a frame when
-                  // held, and "here" for the frame shown. Always there,
-                  // off where there is no room: neither the line's
-                  // width nor the page's height changes when a part is
-                  // set (owner, 2026-11-29: the page jumped).
-                  _partEnd(c, start: true),
-                  _partEnd(c, start: false),
-                  MutedText(
-                    c.trimmed
-                        ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
-                        : 'The whole video',
-                    size: 12,
-                  ),
-                  IconButton(
-                    key: const ValueKey('whole video'),
-                    icon: const Icon(Icons.settings_backup_restore, size: 18),
-                    tooltip: 'The whole video again',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: !c.trimmed || c.isRunning ? null : c.clearPart,
-                  ),
-                ],
+              Focus(
+                focusNode: _partKeys,
+                onKeyEvent: _partKey,
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    // Each end of the part with its time and its own
+                    // buttons (0.2 fixing FIX9: the handles alone were
+                    // too coarse): a second earlier or later, a frame when
+                    // held, and "here" for the frame shown. Always there,
+                    // off where there is no room: neither the line's
+                    // width nor the page's height changes when a part is
+                    // set (owner, 2026-11-29: the page jumped).
+                    _partEnd(c, start: true),
+                    _partEnd(c, start: false),
+                    MutedText(
+                      c.trimmed
+                          ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
+                          : 'The whole video',
+                      size: 12,
+                    ),
+                    IconButton(
+                      key: const ValueKey('whole video'),
+                      icon: const Icon(Icons.settings_backup_restore, size: 18),
+                      tooltip: 'The whole video again',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: !c.trimmed || c.isRunning ? null : c.clearPart,
+                    ),
+                  ],
+                ),
               ),
             ],
             if (c.previewImage != null)
@@ -1569,8 +1654,9 @@ class _ColorPageState extends State<ColorPage> {
         ),
         GarminMissingOffer(
           services: widget.services,
-          matches: matches,
+          matches: c.garminMatches,
           enabled: !c.isRunning,
+          onKey: (set) => c.datesWithoutLogs = set,
         ),
         DiveLogsLink(
           services: widget.services,
@@ -1785,6 +1871,32 @@ class _ColorPageState extends State<ColorPage> {
   // the time left), then the one file in progress (owner, 2026-11-22: a
   // line naming every file worked on did not read well). After it, how
   // long it took, where it is and what it said.
+  // "Open" (and on a computer "Show in folder") for the one file the
+  // last run wrote; nothing when there is none.
+  Widget? _writtenButtons(ColorController c) =>
+      c.isRunning || c.writtenFile == null
+      ? null
+      : Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('open written'),
+              onPressed: () => _openWritten(c.writtenFile!),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open'),
+            ),
+            // A phone's file is in an album or a folder of the system's.
+            if (widget.services.capabilities.desktop)
+              TextButton.icon(
+                key: const ValueKey('show written'),
+                onPressed: () =>
+                    _openWritten(p.dirname(c.writtenFile!), folder: true),
+                icon: const Icon(Icons.folder_open, size: 18),
+                label: const Text('Show in folder'),
+              ),
+          ],
+        );
+
   List<Widget> _progressLines({bool status = true}) {
     final c = controller!;
     final current = c.currentFile;
@@ -1819,24 +1931,7 @@ class _ColorPageState extends State<ColorPage> {
         ),
       // A run of one file: the file written, a tap away (owner,
       // 2026-12-01).
-      if (status && !c.isRunning && c.writtenFile != null)
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton.icon(
-              key: const ValueKey('open written'),
-              onPressed: () => _openWritten(c.writtenFile!),
-              icon: const Icon(Icons.open_in_new, size: 18),
-              label: const Text('Open'),
-            ),
-            TextButton.icon(
-              key: const ValueKey('show written'),
-              onPressed: () => _openWritten(p.dirname(c.writtenFile!)),
-              icon: const Icon(Icons.folder_open, size: 18),
-              label: const Text('Show in folder'),
-            ),
-          ],
-        ),
+      if (status) ?_writtenButtons(c),
       if (c.messages.isNotEmpty)
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
@@ -1928,7 +2023,11 @@ class _ColorPageState extends State<ColorPage> {
           }
           // A phone picks its photos and videos first, above the preview;
           // what the last run said comes last.
-          final lastRun = _progressLines(status: false);
+          // With "Open" for the one file it wrote (0.2 fixing FIX10).
+          final lastRun = [
+            ?_writtenButtons(c),
+            ..._progressLines(status: false),
+          ];
           return Column(
             children: [
               Expanded(

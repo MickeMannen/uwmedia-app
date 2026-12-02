@@ -69,8 +69,15 @@ class MobileColorBatch {
     this.units = UnitSystem.metric,
     this.saveTo,
     this.movingCrop = true,
+    this.keepSingle = false,
     DateTime Function()? now,
   }) : _now = now ?? naiveNow;
+
+  /// Whether a run of one file leaves its working copy where it was
+  /// made and says where ([FileResult.path]), for the page's "Open" on a
+  /// phone (0.2 fixing FIX10): the saved one is in an album or a folder
+  /// the app has no path to. Whoever asks for it removes it.
+  final bool keepSingle;
 
   /// Whether [engine] moves a crop window through a video (spec §10.122).
   final bool movingCrop;
@@ -150,13 +157,24 @@ class MobileColorBatch {
           unique: unique,
           listener: listener,
         );
+        final keep = keepSingle && files.length == 1;
+        var saved = false;
         try {
           await place.save(target);
+          saved = true;
         } finally {
-          // Saved, or not to be: the working copy goes either way.
-          _remove(target);
+          // Saved, or not to be: the working copy goes either way, but
+          // the one kept to open.
+          if (!(keep && saved)) {
+            _remove(target);
+          }
         }
-        result = (file: name, status: FileStatus.done, error: null, path: null);
+        result = (
+          file: name,
+          status: FileStatus.done,
+          error: null,
+          path: keep ? target : null,
+        );
       } on RunStopped {
         break;
       } on Object catch (e) {

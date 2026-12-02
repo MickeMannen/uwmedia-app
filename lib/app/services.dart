@@ -72,13 +72,15 @@ class Capabilities {
     resultFolders: Platform.isIOS || Platform.isAndroid,
     nativeVideo: Platform.isMacOS || Platform.isWindows,
     nativeFrames: Platform.isMacOS,
-    nativeVideoDefault: Platform.isWindows,
+    nativeVideoDefault: Platform.isWindows || Platform.isMacOS,
     // Every engine moves it since 2026-11-30 (roadmap D4: Android and
     // Windows' own).
     movingCrop: true,
     subjectTracker: Platform.isMacOS || Platform.isIOS,
     framePlayer: Platform.isIOS,
-    shareSheet: Platform.isIOS || Platform.isAndroid || Platform.isMacOS,
+    // The phones only (owner, 2026-12-02, after the Mac's test: no
+    // sharing from the desktop apps).
+    shareSheet: Platform.isIOS || Platform.isAndroid,
     externalTools:
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
         !(storeBuild && Platform.isMacOS),
@@ -91,8 +93,8 @@ class Capabilities {
   /// The full app: external ffmpeg and exiftool, source and output
   /// folders, the editing pages. Phones and tablets get the subset.
   /// Whether the system has a sheet to hand a file to another app
-  /// (`docs/0.2_fixing.md` FIX11): the phones and the Mac. Elsewhere a
-  /// file to send is shown in its folder.
+  /// (`docs/0.2_fixing.md` FIX11): the phones. On a computer a file to
+  /// send is shown in its folder.
   final bool shareSheet;
 
   final bool desktop;
@@ -125,10 +127,9 @@ class Capabilities {
   final bool nativeFrames;
 
   /// Whether that engine writes the videos when the user has chosen no
-  /// engine (spec §10.127): on Windows, where it corrects a 4K video
+  /// engine: on Windows (spec §10.127), where it corrects a 4K video
   /// several times as fast as ffmpeg and ffmpeg takes what it cannot
-  /// read or write. On a Mac ffmpeg stays the one in force until one is
-  /// chosen.
+  /// read or write, and on a Mac (owner, 2026-12-02, spec §10.148).
   final bool nativeVideoDefault;
 
   /// Whether the runner's media engine moves a crop window through a
@@ -176,7 +177,7 @@ const videoEngineNative = 'native';
 /// The engine in force with [settings] on a system with [capabilities]:
 /// the one set, else the runner's engine where it is the default
 /// ([Capabilities.nativeVideoDefault]: Windows, owner, 2026-11-29, spec
-/// §10.127), else ffmpeg.
+/// §10.127; the Mac, owner, 2026-12-02, spec §10.148), else ffmpeg.
 String videoEngineIn(
   Map<String, Object?> settings,
   Capabilities capabilities,
@@ -189,16 +190,11 @@ String videoEngineIn(
         : videoEngineFfmpeg,
 };
 
-/// What the Settings page calls the two, on a Mac (0.2 fixing FIX12:
-/// "Native engine", not the system's name for it).
+/// What the Settings page calls the two (0.2 fixing FIX12: "Native
+/// engine", not the system's name for it). The system's own is what is
+/// used unless FFmpeg is chosen, on Windows (spec §10.127) and on a Mac
+/// (spec §10.148).
 const videoEngineLabels = {
-  videoEngineFfmpeg: 'FFmpeg',
-  videoEngineNative: 'Native engine',
-};
-
-/// The same on Windows, where the system's own is what is used unless
-/// FFmpeg is chosen (spec §10.127).
-const windowsVideoEngineLabels = {
   videoEngineFfmpeg: 'FFmpeg',
   videoEngineNative: 'Native engine (preferred)',
 };

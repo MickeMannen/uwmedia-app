@@ -290,11 +290,38 @@ class OverlayGeneratorController extends ChangeNotifier
     return File(value).existsSync() ? [value] : const [];
   }
 
+  // Whether the files' dates are read though no log is kept.
+  bool _datesWithoutLogs = false;
+
+  /// A Garmin key is kept: the files' dates are read also when no log
+  /// is kept, so that their dives can be looked for at Garmin
+  /// ([garminMatches]; owner, 2026-12-03).
+  set datesWithoutLogs(bool value) {
+    if (value == _datesWithoutLogs) {
+      return;
+    }
+    _datesWithoutLogs = value;
+    if (value && _dives.isEmpty) {
+      unawaited(_readSourceDates().then((_) => notifyListeners()));
+    }
+  }
+
+  /// [diveMatches] for the offer to fetch from Garmin: with no log kept
+  /// and a Garmin key, every file with its time and no dive.
+  DiveMatches? get garminMatches {
+    if (_dives.isNotEmpty || !_datesWithoutLogs || _logFileMode) {
+      return diveMatches;
+    }
+    final dates = _sourceDates.dates;
+    return dates == null ? null : matchDives(_dives, dates);
+  }
+
   // Read only when there are files to match (not for a whole dive) and a
-  // log to match them to (one exiftool call a file).
+  // log to match them to (one exiftool call a file), or Garmin to look
+  // for one at.
   Future<void> _readSourceDates() async {
     _matches = null;
-    if (!_logFileMode && _dives.isNotEmpty) {
+    if (!_logFileMode && (_dives.isNotEmpty || _datesWithoutLogs)) {
       await _sourceDates.load(_sourceList());
     }
   }

@@ -144,9 +144,15 @@ class GarminClient {
   }
 
   /// The account's dives, the newest first: page after page until one
-  /// comes short, or until [most] dives are found. Throws a
+  /// comes short, or until [most] dives are found, or until a page ends
+  /// with a dive that began before [back] (the dives of one day are
+  /// looked for: the pages older than it are not asked for). Throws a
   /// [GarminException].
-  Future<List<GarminDive>> dives(String key, {int? most}) async {
+  Future<List<GarminDive>> dives(
+    String key, {
+    int? most,
+    DateTime? back,
+  }) async {
     final bearer = await token(key);
     final found = <GarminDive>[];
     for (var start = 0; ; start += garminListPage) {
@@ -166,6 +172,10 @@ class GarminClient {
         return found.sublist(0, most);
       }
       if (page.count < garminListPage) {
+        return found;
+      }
+      final oldest = page.dives.lastOrNull?.start;
+      if (back != null && oldest != null && oldest.isBefore(back)) {
         return found;
       }
     }

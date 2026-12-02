@@ -82,9 +82,36 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
 
   SubjectStage get stage => widget.stage;
 
+  // The picture drawn: the page's own hold on the stage's, so that it is
+  // still there while the page closes (the stage ends with "Done", the
+  // page is drawn until it has faded: the picture it then drew was one
+  // thrown away, an error a frame in the log; owner's report, 2026-12-02).
+  ui.Image? _shownOf;
+  ui.Image? _shown;
+
+  void _hold() {
+    final image = stage.image;
+    // The stage's last picture stays when the stage has ended.
+    if (image == null || identical(image, _shownOf)) {
+      return;
+    }
+    _shown?.dispose();
+    _shownOf = image;
+    _shown = image.clone();
+  }
+
+  @override
+  void dispose() {
+    stage.removeListener(_hold);
+    _shown?.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    stage.addListener(_hold);
+    _hold();
     // The frame the preview stands at, at the stage's size.
     stage.seek(stage.position);
     // Opened again: where the work was left.
@@ -145,7 +172,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       (local.dx / width).clamp(0.0, 1.0),
       (local.dy / height).clamp(0.0, 1.0),
     );
-    final image = stage.image;
+    final image = _shown;
     return Center(
       child: SizedBox(
         key: const ValueKey('subject picture'),

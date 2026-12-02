@@ -339,7 +339,7 @@ void main() {
           )
           .first,
     );
-    expect(shownEngine().data, windowsVideoEngineLabels[videoEngineNative]);
+    expect(shownEngine().data, videoEngineLabels[videoEngineNative]);
     // Named as asked, with one line under the choice and the rest behind
     // its info mark (0.2 fixing FIX12).
     expect(shownEngine().data, 'Native engine (preferred)');
@@ -362,11 +362,23 @@ void main() {
       nativeFrames: false,
       nativeVideoDefault: true,
     );
+    // A system with both where the engine is not the default (none
+    // since spec §10.148 made it the Mac's too; the rule stays).
     const mac = Capabilities(desktop: true, nativeVideo: true);
+    const macNow = Capabilities(
+      desktop: true,
+      nativeVideo: true,
+      nativeVideoDefault: true,
+    );
     const linux = Capabilities(desktop: true);
-    // Nothing chosen: the system's own engine on Windows, ffmpeg on a Mac
-    // and where there is no other.
+    // Nothing chosen: the system's own engine where it is the default,
+    // ffmpeg where it is not and where there is no other.
     expect(videoEngineIn(const {}, windows), videoEngineNative);
+    expect(videoEngineIn(const {}, macNow), videoEngineNative);
+    expect(
+      videoEngineIn(const {videoEngineKey: videoEngineFfmpeg}, macNow),
+      videoEngineFfmpeg,
+    );
     expect(videoEngineIn(const {}, mac), videoEngineFfmpeg);
     expect(videoEngineIn(const {}, linux), videoEngineFfmpeg);
     // What is chosen holds on every system, and a value that is neither

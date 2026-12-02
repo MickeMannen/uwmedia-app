@@ -59,6 +59,18 @@ These rules apply to any coding agent working in this repo.
 - The GitHub hold of 2026-10-17 was lifted on 2026-11-21 (owner); a
   push to GitHub still needs the owner's word each time.
 
+## Builds
+- Never put ffmpeg, ffprobe or exiftool (or their libraries) into a
+  build that goes to Apple: the Mac App Store build
+  (`tool/build_store.sh`) and the iPhone build
+  (`tool/build_ios_store.sh`), TestFlight included (owner, 2026-12-02,
+  when the upload of 0.2.1 was refused for the tools a download build
+  had left in the build folder). Those builds use the system's own
+  engine only. Both scripts stop before signing when the package holds
+  one of them; do not take that check out or work around it. The
+  tools belong to the downloads (the Mac's dmg from GitHub, Windows,
+  Linux), where `tool/bundle_tools.sh` puts them.
+
 ## Tests
 Follow `CONTRIBUTING.md`:
 - Run the default suite (`tool/run_tests.sh 1`: format check, analyzer,

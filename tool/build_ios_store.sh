@@ -62,6 +62,8 @@ rm -rf "$out"
 mkdir -p "$out/Payload"
 cp -R build/ios/iphoneos/Runner.app "$out/Payload/"
 app="$out/Payload/Runner.app"
+# No ffmpeg, ffprobe or exiftool in a build for Apple (AGENTS.md, Builds).
+tool/apple_no_tools.sh "$app"
 
 # The profile inside the app, and the entitlements it gives: what the
 # signature must say (the app asks for none of its own).

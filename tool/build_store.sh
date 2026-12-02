@@ -86,6 +86,13 @@ rm -rf "$out"
 mkdir -p "$out"
 cp -R "$app" "$out/"
 app="$out/$(basename "$app")"
+# The tools of a download build made here before (tool/bundle_tools.sh
+# puts them into the same build product) are not the store's: the upload
+# of 0.2.1 was refused for them (2026-12-02).
+rm -rf "$app/Contents/Resources/bin"
+# And checked: no ffmpeg, ffprobe or exiftool in a build for Apple
+# (AGENTS.md, Builds).
+tool/apple_no_tools.sh "$app"
 
 entitlements="$out/Store.entitlements"
 cp macos/Runner/Store.entitlements "$entitlements"

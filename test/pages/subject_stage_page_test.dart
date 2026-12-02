@@ -155,6 +155,48 @@ void main() {
     expect(stageTime(1, 0), '0:01.00');
   });
 
+  testWidgets('closed: the picture is drawn until the page is gone', (
+    tester,
+  ) async {
+    // The stage ends when "Done" is pressed, and the page is drawn while
+    // it fades: with the stage's own picture, already thrown away, each
+    // of those frames was an error (owner's report, 2026-12-02).
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    picture = (await tester.runAsync(
+      () => createTestImage(width: 16, height: 9),
+    ))!;
+    final s = stage();
+    final show = ValueNotifier(true);
+    addTearDown(show.dispose);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: ValueListenableBuilder(
+            valueListenable: show,
+            builder: (_, shown, _) => AnimatedOpacity(
+              opacity: shown ? 1 : 0.5,
+              duration: const Duration(milliseconds: 200),
+              child: SubjectStagePage(stage: s),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    expect(s.image, isNotNull);
+    // The stage ends; the page is drawn again, several times.
+    s.dispose();
+    show.value = false;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a wide window: the three steps beside the picture', (
     tester,
   ) async {

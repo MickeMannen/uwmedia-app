@@ -191,10 +191,7 @@ class _AdvancedPageState extends State<AdvancedPage> {
                   value: c.videoEngine,
                   items: [
                     for (final MapEntry(:key, :value)
-                        in (widget.services.capabilities.nativeFrames
-                                ? videoEngineLabels
-                                : windowsVideoEngineLabels)
-                            .entries)
+                        in videoEngineLabels.entries)
                       DropdownMenuItem(value: key, child: Text(value)),
                   ],
                   onChanged: (v) => c.videoEngine = v!,
@@ -258,8 +255,8 @@ const externalToolsNote =
 const videoEngineMacText =
     'What writes the videos of the Color and Resize pages and of the '
     'Overlay Generator. The native engine is macOS\'s own (AVFoundation): '
-    'faster, and it leaves the Mac free for other work; it reads no MKV or '
-    'AVI. The previews and the metadata use FFmpeg and ExifTool either way.';
+    'faster, and it leaves the Mac free for other work, and is used unless '
+    'FFmpeg is chosen here; it reads no MKV or AVI. The previews and the metadata use FFmpeg and ExifTool either way.';
 
 /// The same on Windows.
 const videoEngineWindowsText =

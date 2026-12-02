@@ -148,6 +148,40 @@ Future<GarminFetched> fetchGarminDives({
   );
 }
 
+/// How far before a file's time Garmin's list is read back to when a
+/// dive is looked for: a day, so that a camera's clock in another time
+/// zone still falls inside.
+const garminLookBack = Duration(days: 1);
+
+/// Garmin's list read anew from the newest dive back to [garminLookBack]
+/// before [earliest], and remembered: for a photo or video whose dive is
+/// not in the list as kept, because no fetch was made here yet or the
+/// dive is newer than the last one (owner, 2026-12-03; spec §10.151).
+/// No log is downloaded. What the kept list has of older dives stays.
+/// Gives how many dives Garmin listed; throws a [GarminException].
+Future<int> lookForGarminDives({
+  required GarminClient client,
+  required String key,
+  required LogStore store,
+  required DateTime earliest,
+}) async {
+  final read = await client.dives(key, back: earliest.subtract(garminLookBack));
+  final ids = {for (final dive in read) dive.id};
+  store.setGarminList([
+    ...read,
+    for (final dive in store.garminList())
+      if (!ids.contains(dive.id)) dive,
+  ]);
+  final names = store.garminNames();
+  for (final dive in read) {
+    if (dive.name.isNotEmpty) {
+      names[garminLogName(dive.id)] = dive.name;
+    }
+  }
+  store.setGarminNames(names);
+  return read.length;
+}
+
 /// The dives [ids] fetched from Garmin and kept, in their order: the
 /// ones a page's photos belong to that have no log here (owner,
 /// 2026-11-30). As [fetchGarminDives] otherwise; Garmin's list is not

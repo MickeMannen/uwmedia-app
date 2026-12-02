@@ -4,6 +4,55 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.2] - 2026-12-03
+
+### Known issues
+
+- Resize, "Share…" (iPhone): WeChat shows a shared copy as a document
+  in the chat, not as a video. Until it is fixed, send it from Photos
+  inside WeChat; the copy is saved there too. WhatsApp is not affected.
+
+### Added
+
+- Color and Overlay Generator, Garmin: when a photo or video has no dive
+  log here and a Garmin key is kept, "Look for the dive at Garmin"
+  finds the dive of that time and fetches its log alone. No need to
+  fetch a period of dives first.
+
+- Color (computers): the arrow keys move the end of the part you moved
+  last, one second a press, one frame with Shift. That end's time is
+  shown in bold.
+
+- Color (iPhone, Android): "Open" after a run of one file, in the
+  "Last run" card. It shows the photo or video just written.
+
+### Fixed
+
+- Color, "Follow a subject…": on a video whose end was cut, the guide
+  opened on the part's last frame, where a subject cannot be followed
+  from, so the video written stood still. It now opens at the start of
+  the part.
+
+- Color, "Follow a subject…": closing the guide no longer breaks its
+  picture for a moment (seen as errors in the problem report).
+
+- Color (Mac): after a run saved into Photos, "Open" and "Show in
+  folder" are no longer shown; the file is in the library, and the
+  buttons failed.
+
+### Changed
+
+- Settings, Video engine (Mac download): the native engine is now the
+  one used unless you choose FFmpeg, as on Windows, and is named
+  "Native engine (preferred)". If you chose FFmpeg before, that stays.
+
+- Color and Overlay Generator, Garmin: "Fetch … from Garmin" is offered
+  only where a Garmin key is kept.
+
+- Resize (Mac): the copies for sharing are shown in their folder
+  ("Show in folder"), as on Windows and Linux. The share sheet is on
+  the phones only.
+
 ## [0.2.1] - 2026-12-02
 
 ### Changed

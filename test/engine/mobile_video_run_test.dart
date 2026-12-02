@@ -813,6 +813,49 @@ void main() {
     expect(Directory(p.join(tmp.path, 'color_out')).listSync(), isEmpty);
   });
 
+  test('a run of one file keeps its working copy when asked to (0.2 fixing '
+      'FIX10)', () async {
+    final tmp = _tmp();
+    final engine = FakeEngine(
+      const ClipInfo(width: 1920, height: 1080, durationSeconds: 2, fps: 25),
+    );
+    final fonts = await _fonts();
+    Future<List<FileResult>> run(String name, int files, {bool keep = true}) {
+      final source = Directory(p.join(tmp.path, 'picked_$name'))..createSync();
+      for (var i = 0; i < files; i++) {
+        File(_video).copySync(p.join(source.path, 'C000$i.mp4'));
+      }
+      return MobileColorBatch(
+        engine: engine,
+        library: FakeLibrary(),
+        renderer: HudRenderer(fonts, HudRules(const {})),
+        painter: HudPainter(fonts),
+        tempDir: _tempDirIn(tmp),
+        keepSingle: keep,
+      ).run(
+        ColorBatchSettings(
+          source: source.path,
+          output: p.join(tmp.path, 'out_$name'),
+          colorProfile: _defaultColor().profile,
+        ),
+        Listener(),
+      );
+    }
+
+    // One file: the copy is where the result says, to open on a phone.
+    final one = await run('one', 1);
+    expect(one.single.status, FileStatus.done);
+    expect(File(one.single.path!).existsSync(), isTrue);
+    expect(p.dirname(one.single.path!), p.join(tmp.path, 'out_one'));
+    // Several files, or not asked for: no copy and no path, as before.
+    final two = await run('two', 2);
+    expect([for (final r in two) r.path], [null, null]);
+    expect(Directory(p.join(tmp.path, 'out_two')).listSync(), isEmpty);
+    final plain = await run('plain', 1, keep: false);
+    expect(plain.single.path, isNull);
+    expect(Directory(p.join(tmp.path, 'out_plain')).listSync(), isEmpty);
+  });
+
   test('Stop during the encode ends the run, and nothing is left', () async {
     final tmp = _tmp();
     final engine = FakeEngine(

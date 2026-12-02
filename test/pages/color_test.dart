@@ -8,10 +8,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
@@ -648,6 +648,25 @@ void main() {
       again.setBox(null);
       c.closeSubjectStage(again);
       expect(c.subjectBox, isNull);
+
+      // A part cut, its end last: the preview stands at the part's end,
+      // and the stage opens at its start (owner on the Mac, 2026-12-02:
+      // nothing comes after the end to follow the subject through).
+      c.setPart(3, 10);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      c.setPart(3, 8);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(c.scrubSeconds, closeTo(8, 0.05));
+      final cut = (await c.openSubjectStage())!;
+      expect(cut.position, 3);
+      expect((cut.partStart, cut.partEnd), (3, 8));
+      c.closeSubjectStage(cut, keep: false);
+      // Inside the part, it opens where the preview stands.
+      await c.scrubToSeconds(5);
+      final inside = (await c.openSubjectStage())!;
+      expect(inside.position, closeTo(5, 0.05));
+      c.closeSubjectStage(inside, keep: false);
+      c.clearPart();
       expect(c.subjectAt, isNull);
 
       // A window and keyframes set on the stage: the page takes the
@@ -1825,6 +1844,29 @@ void main() {
       tester.widget<IconButton>(button('part end here')).onPressed,
       isNull,
     );
+    // On a computer the arrow keys move the end moved last, a second,
+    // with Shift a frame (0.2 fixing FIX9); its time stands out.
+    expect(made.partEndMoved, isTrue);
+    await tester.tap(button('part earlier'));
+    await settle();
+    expect(made.partEndMoved, isFalse);
+    final startAt = made.part.start;
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('part start text')))
+          .style!
+          .fontWeight,
+      FontWeight.w600,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await settle();
+    expect(made.part.start, closeTo(startAt - 1, 1e-9));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle();
+    expect(made.part.start, closeTo(startAt - 1 + made.frameSeconds, 1e-9));
+    expect(made.part.end, closeTo(5, 0.05));
     made.clearPart();
     await tester.pump();
     // The picture at its own shape, as wide as its card holds it: the box
@@ -1923,7 +1965,99 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('show written')));
     await tester.pump();
     expect(opened, [Uri.file('/out/clip_color.mp4'), Uri.file('/out')]);
+    // Moved into Photos by the page (a Mac): nothing is left to open,
+    // and the two buttons go (owner, 2026-12-02).
+    made.forgetWritten();
+    await tester.pump();
+    expect(made.writtenFile, isNull);
+    expect(open, findsNothing);
+    expect(find.byKey(const ValueKey('show written')), findsNothing);
   });
+  testWidgets('on a phone: "Open" after a run of one file, no folder to '
+      'show (0.2 fixing FIX10)', (tester) async {
+    tester.view.physicalSize = const Size(420, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {sourceField: clip},
+    });
+    final opened = <String>[];
+    final inSystem = <Uri>[];
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: false),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async =>
+                  made = controller()..setOutput(p.join(tmp.path, 'out')),
+              phone: true,
+              open: (what) async {
+                inSystem.add(what);
+                return true;
+              },
+              openSaved: (path) async {
+                opened.add(path);
+                return true;
+              },
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    engine.results = const [
+      (
+        file: 'clip.mp4',
+        status: FileStatus.done,
+        error: null,
+        path: '/work/clip_color.mp4',
+      ),
+    ];
+    await tester.runAsync(made.startOrStop);
+    await tester.pump();
+    expect(made.writtenFile, '/work/clip_color.mp4');
+    final open = find.byKey(const ValueKey('open written'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pump();
+    // The phone's own viewer is asked, not a file address; and the file
+    // is in an album, so there is no folder to show.
+    expect(opened, ['/work/clip_color.mp4']);
+    expect(inSystem, isEmpty);
+    expect(find.byKey(const ValueKey('show written')), findsNothing);
+  });
+
+  test('no log kept, a Garmin key: the files\' times are read for the '
+      'offer to look at Garmin (spec §10.151)', () async {
+    config.updateSettings({
+      'fields': {sourceField: clip},
+    });
+    final made = controller();
+    addTearDown(made.dispose);
+    await made.refreshPreview();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // No log: nothing is matched and no dates are read.
+    expect(made.diveMatches, isNull);
+    expect(made.garminMatches, isNull);
+    // With a key kept the page asks for them.
+    made.datesWithoutLogs = true;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(made.diveMatches, isNull);
+    final matches = made.garminMatches!;
+    expect((matches.files, matches.unmatched), (1, 1));
+    expect(matches.rows.single.dive, isNull);
+  });
+
   test('the preview\'s height: more of a phone on its side', () {
     // Upright, 42 % of the height (owner, 2026-11-18); on its side that
     // left 164 points of 390, now 80 % (owner, 2026-11-24).
