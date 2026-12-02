@@ -122,6 +122,25 @@ String chooseEncoder({
   return encoderSoftware;
 }
 
+/// What a run's log says about the encoder its videos are written with
+/// (0.2 fixing FIX13: a report must tell whether the graphics card's
+/// encoder was used, and why not): [encoder] is [chooseEncoder]'s answer.
+String encoderNote({
+  required String encoder,
+  required bool hwAccel,
+  required EngineOs os,
+  Set<String> available = const {},
+}) {
+  final why = !hwAccel
+      ? 'hardware acceleration is off'
+      : os == EngineOs.windows
+      ? available.isEmpty
+            ? 'none of ${windowsHardwareEncoders.join(', ')} opens here'
+            : 'opens here: ${available.join(', ')}'
+      : null;
+  return 'Videos: FFmpeg with $encoder${why == null ? '' : ' ($why)'}';
+}
+
 /// The arguments of a one-frame test encode that tells whether [encoder]
 /// opens on this machine (a PC without the matching GPU cannot, and every
 /// encode would fail).
@@ -328,6 +347,56 @@ List<String> probePixFmtArgs(String path) => _probe([
   '-of',
   _plainValue,
 ], path);
+
+/// Asks for the codec of the first sound track.
+List<String> probeAudioCodecArgs(String path) => _probe([
+  '-select_streams',
+  'a:0',
+  '-show_entries',
+  'stream=codec_name',
+  '-of',
+  _plainValue,
+], path);
+
+/// Whether a source's sound of [codec] ([probeAudioCodecArgs]' answer) is
+/// put back as it is after the system's own engine wrote the video
+/// (spec §10.145): uncompressed sound, which that engine writes as AAC.
+/// AAC it takes along untouched already.
+bool soundPutBack(String? codec) => firstProbeLine(codec).startsWith('pcm_');
+
+/// The command that writes [output] from the picture of [video] (the
+/// engine's result, HEVC) and the sound of [source], the camera's file,
+/// both copied as they are; of a [part] of the clip only that part's
+/// sound, as [partInputArgs] cuts it for ffmpeg's own runs.
+List<String> soundPutBackArgs({
+  required String video,
+  required String source,
+  required String output,
+  ({double start, double end})? part,
+}) => [
+  '-y',
+  '-nostats',
+  '-loglevel',
+  'error',
+  '-i',
+  video,
+  if (part != null) ...partInputArgs(part.start, part.end),
+  '-i',
+  source,
+  '-map',
+  '0:v:0',
+  '-map',
+  '1:a:0',
+  '-c',
+  'copy',
+  '-map_metadata',
+  '0',
+  '-movflags',
+  '+faststart+use_metadata_tags',
+  '-tag:v',
+  'hvc1',
+  output,
+];
 
 List<String> probeCodecArgs(String path) => _probe([
   '-select_streams',

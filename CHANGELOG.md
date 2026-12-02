@@ -4,6 +4,33 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.1] - 2026-12-02
+
+### Changed
+
+- Color and Resize (Windows and Mac downloads, "Native engine"): a
+  camera's uncompressed sound (Sony's PCM) is kept as it is in the video
+  written, as with FFmpeg; before, it became AAC. For clips that go on
+  to a video editor.
+
+- Windows, "Native engine": the encoder is asked to hold the bitrate
+  asked for. On Intel graphics the video came out at half to three
+  quarters of it.
+
+- Resize: "Send…" is now "Share…", as it opens the system's own share
+  sheet; with one copy the app's name is no longer shown beside it.
+
+- Color, "Follow a subject…" (Windows, Linux, Android): the guide says
+  to move the window to the subject, without the line about the Mac and
+  the iPhone.
+
+- Problem report (desktop): a Color run's log names the encoder its
+  videos were written with, and on Windows which of the graphics card's
+  encoders open, so a slow run can be explained from the report.
+
+- Color: the line under the timeline that said to drag the ends of the
+  yellow band is gone; the buttons and the band say it themselves.
+
 ## [0.2.0] - 2026-11-30
 
 The builds were made again on 2026-12-02 with the first fixes from

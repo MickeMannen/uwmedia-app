@@ -129,6 +129,17 @@ class FfmpegTools {
         : const {},
   );
 
+  /// What a run's log says about the encoder of its videos
+  /// ([encoderNote]).
+  Future<String> encoderLine({required bool hwAccel}) async => encoderNote(
+    encoder: await encoder(hwAccel: hwAccel),
+    hwAccel: hwAccel,
+    os: os,
+    available: hwAccel && os == EngineOs.windows
+        ? await hardwareEncoders()
+        : const {},
+  );
+
   Future<String?> _probe(List<String> args) async {
     final probe = ffprobe;
     if (probe == null) {
@@ -419,6 +430,68 @@ class FfmpegTools {
     final done = progress?.onDone();
     if (done != null) {
       onProgress?.call(done);
+    }
+  }
+
+  /// Puts the sound of [source] back into [video], which the system's
+  /// own engine wrote from it with the sound as AAC (spec §10.145): when
+  /// the source's sound is uncompressed ([soundPutBack]) the picture of
+  /// [video] and that sound are copied into one file, which takes
+  /// [video]'s place. Of a [part] only its sound. Gives the lines worth
+  /// showing: one when it could not be done, and [video] is then left
+  /// as it was. Throws [RunStopped], with [video] removed.
+  Future<List<String>> putSoundBack(
+    String source,
+    String video, {
+    ({double start, double end})? part,
+    RunControl? control,
+  }) async {
+    try {
+      // Uncompressed in the source, and not so in what the engine wrote
+      // (a MOV on a Mac keeps it).
+      if (!soundPutBack(await _probe(probeAudioCodecArgs(source))) ||
+          soundPutBack(await _probe(probeAudioCodecArgs(video)))) {
+        return const [];
+      }
+    } on EngineException {
+      return const [];
+    }
+    final whole = '${p.withoutExtension(video)}.sound${p.extension(video)}';
+    void remove(String path) {
+      try {
+        File(path).deleteSync();
+      } on FileSystemException {
+        // Not there.
+      }
+    }
+
+    try {
+      await run(
+        soundPutBackArgs(
+          video: video,
+          source: source,
+          output: whole,
+          part: part,
+        ),
+        onStarted: control?.running,
+      );
+      File(video).deleteSync();
+      File(whole).renameSync(video);
+      return const [];
+    } on RunStopped {
+      remove(whole);
+      remove(video);
+      rethrow;
+    } on EngineException catch (e) {
+      remove(whole);
+      return [
+        "the sound is AAC: the camera's could not be put back (${e.message})",
+      ];
+    } on FileSystemException catch (e) {
+      remove(whole);
+      return [
+        "the sound is AAC: the camera's could not be put back (${e.message})",
+      ];
     }
   }
 

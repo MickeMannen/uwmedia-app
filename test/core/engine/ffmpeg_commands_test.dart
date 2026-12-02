@@ -76,6 +76,72 @@ void main() {
         encoderSoftware,
       );
     });
+
+    test('what the log says about the encoder (0.2 fixing FIX13)', () {
+      expect(
+        encoderNote(
+          encoder: encoderSoftware,
+          hwAccel: true,
+          os: EngineOs.windows,
+        ),
+        'Videos: FFmpeg with libx265 (none of hevc_nvenc, hevc_amf, '
+        'hevc_qsv opens here)',
+      );
+      expect(
+        encoderNote(
+          encoder: encoderQsv,
+          hwAccel: true,
+          os: EngineOs.windows,
+          available: {encoderQsv},
+        ),
+        'Videos: FFmpeg with hevc_qsv (opens here: hevc_qsv)',
+      );
+      expect(
+        encoderNote(
+          encoder: encoderSoftware,
+          hwAccel: false,
+          os: EngineOs.windows,
+        ),
+        'Videos: FFmpeg with libx265 (hardware acceleration is off)',
+      );
+      expect(
+        encoderNote(
+          encoder: encoderVideoToolbox,
+          hwAccel: true,
+          os: EngineOs.macos,
+        ),
+        'Videos: FFmpeg with hevc_videotoolbox',
+      );
+    });
+  });
+
+  test("the camera's uncompressed sound put back (spec §10.145)", () {
+    expect(soundPutBack('pcm_s16be\n'), isTrue);
+    expect(soundPutBack('pcm_s24le'), isTrue);
+    expect(soundPutBack('aac'), isFalse);
+    expect(soundPutBack(''), isFalse);
+    expect(soundPutBack(null), isFalse);
+    expect(probeAudioCodecArgs('a.mp4'), containsAllInOrder(['a:0', 'a.mp4']));
+    expect(soundPutBackArgs(video: 'v.mp4', source: 's.MP4', output: 'o.mp4'), [
+      '-y', '-nostats', '-loglevel', 'error', //
+      '-i', 'v.mp4', '-i', 's.MP4',
+      '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy',
+      '-map_metadata', '0',
+      '-movflags', '+faststart+use_metadata_tags',
+      '-tag:v', 'hvc1', 'o.mp4',
+    ]);
+    // Of a part: only that part of the source's sound is read.
+    expect(
+      soundPutBackArgs(
+        video: 'v.mp4',
+        source: 's.MP4',
+        output: 'o.mp4',
+        part: (start: 49.1, end: 64.6),
+      ),
+      containsAllInOrder([
+        '-i', 'v.mp4', '-ss', '49.100', '-t', '15.500', '-i', 's.MP4', //
+      ]),
+    );
   });
 
   test('convert and passthrough commands', () {

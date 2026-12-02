@@ -181,6 +181,7 @@ class DesktopConvertionEngine implements ConvertionEngine {
                   tempDir: temp!,
                   renderer: drawing?.renderer,
                   painter: drawing?.painter,
+                  sound: tools.ffmpeg,
                 ),
           nativeFallback: nativeFallback,
           marker: drawing == null

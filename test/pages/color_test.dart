@@ -1447,7 +1447,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('guided next')));
     await tester.pump();
     expect(find.textContaining('Subject chosen at'), findsOne);
-    expect(find.textContaining('following it is on the Mac'), findsOne);
+    expect(
+      find.textContaining('Move the window to it with keyframes'),
+      findsOne,
+    );
 
     await tester.tap(find.byKey(const ValueKey('subject done')));
     await real();

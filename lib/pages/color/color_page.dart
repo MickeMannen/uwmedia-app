@@ -1403,11 +1403,6 @@ class _ColorPageState extends State<ColorPage> {
                   ),
                 ],
               ),
-              const MutedText(
-                'Drag the two ends of the yellow band, or play to the place '
-                'and set the start or the end there.',
-                size: 11,
-              ),
             ],
             if (c.previewImage != null)
               const MutedText(

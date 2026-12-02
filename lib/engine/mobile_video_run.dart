@@ -159,9 +159,16 @@ class MobileVideoRun {
     this.painter,
     this.units = UnitSystem.metric,
     this.movingCrop = true,
+    this.sound,
   });
 
   final MobileMediaEngine engine;
+
+  /// The ffmpeg beside the engine on a computer, which puts a source's
+  /// uncompressed sound back after the engine wrote it as AAC (spec
+  /// §10.145, [FfmpegTools.putSoundBack]); `null` on a phone and where
+  /// there is no ffmpeg.
+  final FfmpegTools? sound;
 
   /// Whether [engine] moves a crop window through a video (spec §10.122).
   /// One that does not writes the window standing still, and the run says
@@ -397,6 +404,14 @@ class MobileVideoRun {
         },
       );
       return [
+        // A copy for sharing (H.264) keeps the engine's AAC, as ffmpeg's.
+        if (!(frame != null && size!.h264))
+          ...?await sound?.putSoundBack(
+            input,
+            output,
+            part: kept,
+            control: control,
+          ),
         ...copyVideoDates(input, output),
         if (motion != null && !movingCrop)
           'the crop window stands still: moving it is not built for this '
@@ -444,7 +459,11 @@ class MobileVideoRun {
       onProgress,
       onRestart,
     );
-    return copyVideoDates(input, output);
+    return [
+      if (share == null)
+        ...?await sound?.putSoundBack(input, output, control: control),
+      ...copyVideoDates(input, output),
+    ];
   }
 
   Future<EncodeResult> _encode(

@@ -194,6 +194,73 @@ void main() {
       );
     }, skip: skip);
 
+    test("the camera's uncompressed sound put back into the engine's "
+        'video (spec §10.145)', () async {
+      Future<String> soundOf(String path) async =>
+          ((await runCapture(tools.ffprobe!, probeAudioCodecArgs(path)))?.stdout
+                  as String)
+              .trim();
+      // The camera's file: PCM sound in an MP4, four seconds.
+      final camera = p.join(tmp.path, 'camera.mp4');
+      var made = await runCapture(tools.ffmpeg, [
+        '-y', '-loglevel', 'error', //
+        '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=4',
+        '-f', 'lavfi', '-i', 'sine=f=440:d=4',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        '-c:a', 'pcm_s16be', '-ar', '48000', '-ac', '2', '-shortest',
+        camera,
+      ]);
+      expect(made?.exitCode, 0, reason: made?.stderr);
+      expect(await soundOf(camera), 'pcm_s16be');
+      // What the engine writes of it: HEVC with the sound as AAC; here
+      // the middle two seconds.
+      Future<String> engineWrote(String name, {String sound = 'aac'}) async {
+        final out = p.join(tmp.path, name);
+        made = await runCapture(tools.ffmpeg, [
+          '-y', '-loglevel', 'error', //
+          '-ss', '1', '-t', '2', '-i', camera,
+          '-c:v', 'libx265', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p',
+          '-c:a', sound, out,
+        ]);
+        expect(made?.exitCode, 0, reason: made?.stderr);
+        return out;
+      }
+
+      final video = await engineWrote('written.mp4');
+      expect(await soundOf(video), 'aac');
+      expect(
+        await tools.putSoundBack(camera, video, part: (start: 1, end: 3)),
+        isEmpty,
+      );
+      expect(await soundOf(video), 'pcm_s16be');
+      expect(await tools.duration(video), closeTo(2.0, 0.1));
+      expect(await tools.frameCount(video), 50);
+      expect(await tools.dimensions(video), (320, 180));
+      expect(File(p.join(tmp.path, 'written.sound.mp4')).existsSync(), isFalse);
+
+      // A source with AAC is left alone (the engine took it as it is),
+      // and so is a result that has the uncompressed sound already.
+      final before = File(clip).lastModifiedSync();
+      expect(await tools.putSoundBack(clip, clip), isEmpty);
+      expect(File(clip).lastModifiedSync(), before);
+      final kept = await engineWrote('kept.mov', sound: 'pcm_s16be');
+      final keptAt = File(kept).lastModifiedSync();
+      expect(await tools.putSoundBack(camera, kept), isEmpty);
+      expect(File(kept).lastModifiedSync(), keptAt);
+
+      // When it cannot be done the engine's file stands, with a line.
+      final odd = await engineWrote('odd.mp4');
+      final broken = FfmpegTools(
+        ffmpeg: p.join(tmp.path, 'no-ffmpeg-here'),
+        ffprobe: tools.ffprobe,
+        os: tools.os,
+      );
+      expect(await broken.putSoundBack(camera, odd), [
+        contains("the camera's could not be put back"),
+      ]);
+      expect(await soundOf(odd), 'aac');
+    });
+
     test('an error says what ffmpeg wrote', () async {
       await expectLater(
         tools.run(['-i', p.join(tmp.path, 'missing.mp4'), '-f', 'null', '-']),

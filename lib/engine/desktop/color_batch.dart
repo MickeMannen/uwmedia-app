@@ -494,6 +494,13 @@ class ColorBatch {
       files = [source];
     }
     Directory(outputDir).createSync(recursive: true);
+    if (files.any(isVideoPath)) {
+      // Which encoder, and why (0.2 fixing FIX13): read from a report.
+      AppLog.note(
+        'Color',
+        await tools.ffmpeg.encoderLine(hwAccel: settings.hwAccel),
+      );
+    }
 
     final unique = UniquePaths(
       (path) =>
@@ -745,6 +752,7 @@ class ColorBatch {
                 painter: painter,
                 units: units,
                 movingCrop: nativeMovingCrop,
+                sound: tools.ffmpeg,
               ).process(
                 input: source,
                 output: targetPath,

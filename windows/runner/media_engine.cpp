@@ -1346,7 +1346,22 @@ EncodeResult MediaEngine::Encode(const EncodeJob& job) {
       MFSetAttributeRatio(in_type.Get(), MF_MT_FRAME_RATE, fps_num, fps_den);
       MFSetAttributeRatio(in_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
       SetVideoTags(in_type.Get());
-      hr = writer->SetInputMediaType(video_out, in_type.Get(), nullptr);
+      // The asked bitrate held (owner, 2026-12-02, 0.2 fixing FIX13): with
+      // an average alone Intel's encoder wrote 75 % and 54 % of it. A
+      // constant rate is asked of the encoder; one that refuses it is
+      // set up as before. Not for a copy for sharing, whose bitrate is a
+      // most.
+      ComPtr<IMFAttributes> held;
+      if (!job.h264 && SUCCEEDED(MFCreateAttributes(&held, 2))) {
+        held->SetUINT32(CODECAPI_AVEncCommonRateControlMode,
+                        eAVEncCommonRateControlMode_CBR);
+        held->SetUINT32(CODECAPI_AVEncCommonMeanBitRate,
+                        static_cast<UINT32>(bitrate));
+      }
+      hr = writer->SetInputMediaType(video_out, in_type.Get(), held.Get());
+      if (FAILED(hr) && held) {
+        hr = writer->SetInputMediaType(video_out, in_type.Get(), nullptr);
+      }
     }
     if (SUCCEEDED(hr)) break;
     if (!ten_out) {

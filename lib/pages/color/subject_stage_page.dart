@@ -471,8 +471,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     if (followed.isEmpty) {
       final at = stageTime(stage.boxAt ?? 0, stage.fps);
       return stage.tracker == null
-          ? 'Subject chosen at $at. Move the window with keyframes: '
-                'following it is on the Mac and the iPhone for now.'
+          ? 'Subject chosen at $at. Move the window to it with keyframes.'
           : 'Subject chosen at $at.';
     }
     final lost = followed.lostAt;
@@ -521,8 +520,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         else
           Tooltip(
             message: stage.tracker == null
-                ? 'Following a subject is on the Mac and the iPhone for now: '
-                      'here the window is moved with keyframes'
+                ? 'Move the window to the subject with keyframes'
                 : chosen
                 ? stage.window == null
                       ? 'Choose a shape or a smaller size first: the whole '
@@ -799,9 +797,8 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         stage.tracker == null
             ? (
                 'Place the window',
-                'Following a subject by itself is on the Mac and the iPhone '
-                    'for now. Here the window is placed by hand, at the '
-                    'times you choose.',
+                'Move the window to the subject by hand, at the times you '
+                    'choose.',
               )
             : (
                 'Mark the subject',

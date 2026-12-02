@@ -673,7 +673,7 @@ void main() {
       expect(find.text('Start'), findsOneWidget);
     });
 
-    testWidgets('copies for sharing: "Send…" asks which and hands it over', (
+    testWidgets('copies for sharing: "Share…" asks which and hands it over', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1000, 1400);
@@ -726,7 +726,7 @@ void main() {
 
       await shown(sheet: true);
       // Nothing to send before a run.
-      expect(find.text('Send…'), findsNothing);
+      expect(find.text('Share…'), findsNothing);
       await tester.tap(find.text('WhatsApp'));
       await tester.tap(find.text('WeChat'));
       await tester.pumpAndSettle();
@@ -736,17 +736,17 @@ void main() {
       final weChat = p.join(out.path, 'Reef WeChat.mp4');
       File(whatsApp).writeAsStringSync('w');
       File(weChat).writeAsStringSync('c');
-      await tester.ensureVisible(find.text('Send…'));
+      await tester.ensureVisible(find.text('Share…'));
       expect(find.text('WhatsApp, WeChat'), findsOneWidget);
-      await tester.tap(find.text('Send…'));
+      await tester.tap(find.text('Share…'));
       await tester.pumpAndSettle();
-      expect(find.text('Send which one?'), findsOneWidget);
+      expect(find.text('Share which one?'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('send WeChat')));
       await tester.pumpAndSettle();
       expect(sent, [weChat]);
       // One copy left where it was written: no question.
       File(weChat).deleteSync();
-      await tester.tap(find.text('Send…'));
+      await tester.tap(find.text('Share…'));
       await tester.pumpAndSettle();
       expect(sent, [weChat, whatsApp]);
 
@@ -755,7 +755,7 @@ void main() {
       await tester.tap(find.text('WhatsApp'));
       await tester.pumpAndSettle();
       await run();
-      expect(find.text('Send…'), findsNothing);
+      expect(find.text('Share…'), findsNothing);
       await tester.ensureVisible(find.text('Show in folder'));
       await tester.tap(find.text('Show in folder'));
       await tester.pumpAndSettle();

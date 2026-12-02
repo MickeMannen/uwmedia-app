@@ -344,7 +344,7 @@ class _ConvertionPageState extends State<ConvertionPage> {
   Widget _sendCard(ConvertionController c) {
     final sheet = widget.services.capabilities.shareSheet;
     return SectionCard(
-      title: sheet ? 'Send' : 'Copies to send',
+      title: sheet ? 'Share' : 'Copies to share',
       children: [
         Wrap(
           spacing: 8,
@@ -353,10 +353,13 @@ class _ConvertionPageState extends State<ConvertionPage> {
             FilledButton.tonalIcon(
               key: _sendKey,
               onPressed: () => _send(c),
-              icon: Icon(sheet ? Icons.send : Icons.folder_open, size: 18),
-              label: Text(sheet ? 'Send…' : 'Show in folder'),
+              icon: Icon(sheet ? Icons.share : Icons.folder_open, size: 18),
+              label: Text(sheet ? 'Share…' : 'Show in folder'),
             ),
-            MutedText(c.sendable.keys.join(', '), size: 12),
+            // One copy on a system with a share sheet needs no name: the
+            // app is picked in the sheet (owner, 2026-12-02).
+            if (!sheet || c.sendable.length > 1)
+              MutedText(c.sendable.keys.join(', '), size: 12),
           ],
         ),
       ],
@@ -392,7 +395,7 @@ class _ConvertionPageState extends State<ConvertionPage> {
       final picked = await showDialog<String>(
         context: context,
         builder: (context) => SimpleDialog(
-          title: const Text('Send which one?'),
+          title: const Text('Share which one?'),
           children: [
             for (final label in there.keys)
               SimpleDialogOption(
@@ -416,7 +419,7 @@ class _ConvertionPageState extends State<ConvertionPage> {
     try {
       await widget.send(there[name]!, from);
     } on Exception catch (e) {
-      say('Could not send: $e');
+      say('Could not share: $e');
     }
   }
 

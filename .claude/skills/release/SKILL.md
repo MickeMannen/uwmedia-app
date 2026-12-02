@@ -113,5 +113,22 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    started again without the owner's word. This is for a new release
    tag on GitHub only: not for a push of `main` alone, not for Gitea,
    and nothing is started for the phones.
-7. **Report the release URL, the run and the files on the release (or,
-   for Gitea, the notes file) and stop.**
+7. **TestFlight, the Mac and the iPhone** (owner, 2026-12-02: with a
+   release, the Mac's store build and the iPhone's build go to
+   TestFlight too). With a release to GitHub, from the release commit
+   on the work branch and on this Mac, one after the other:
+   ```
+   tool/build_store.sh --upload
+   python3 tool/testflight_notes.py <build number> <scratchpad>/what_to_test_mac.txt
+   tool/build_ios_store.sh --upload
+   python3 tool/testflight_notes.py <build number> <scratchpad>/what_to_test_iphone.txt
+   ```
+   Each build prints the build number it uploaded (the time,
+   yymmddhhmm); the notes tool waits until Apple has the build and sets
+   its "What to Test": a line on what the build is, then the release's
+   changes that the system has as numbered things to try, worded for it
+   (a click on the Mac, a tap on the phone), under 4000 characters. A
+   failed upload is reported, not tried again in another way. Nothing
+   is submitted for review in either store.
+8. **Report the release URL, the run and the files on the release (or,
+   for Gitea, the notes file), the TestFlight builds, and stop.**

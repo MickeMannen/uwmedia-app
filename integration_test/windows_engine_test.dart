@@ -298,6 +298,52 @@ void main() {
   );
 
   testWidgets(
+    'the asked bitrate is held (0.2 fixing FIX13)',
+    (tester) async {
+      await tester.runAsync(() async {
+        final clip = _clip.isEmpty
+            ? File('integration_test/platform_check/perf_clip.mp4')
+                  .absolute
+                  .path
+            : _clip;
+        final found = await ToolFinder.forThisMachine().findAll(const {});
+        final tools = FfmpegTools(
+          ffmpeg: found[toolFfmpeg]!,
+          ffprobe: found[toolFfprobe],
+          os: currentEngineOs(),
+        );
+        final (width, height) = await tools.displayDimensions(clip);
+        const engine = PlatformMediaEngine();
+        final work = Directory.systemTemp.createTempSync('uwmedia_rate_');
+        // The clip's own bitrate, and twice it: more than the picture
+        // needs, which is where an encoder left to itself writes less.
+        final own = await tools.bitrate(clip);
+        for (final asked in [own, own * 2]) {
+          final output = p.join(work.path, 'rate_$asked.mp4');
+          await engine.encode(
+            EncodeJob(
+              input: clip,
+              output: output,
+              frameWidth: width,
+              frameHeight: height,
+              bitrate: asked,
+            ),
+          );
+          final written = await tools.bitrate(output);
+          debugPrint(
+            'bitrate asked $asked, written $written '
+            '(${(100 * written / asked).round()} %)',
+          );
+          expect(written / asked, inInclusiveRange(0.9, 1.1));
+        }
+        work.deleteSync(recursive: true);
+      });
+    },
+    skip: !Platform.isWindows,
+    timeout: const Timeout(Duration(minutes: 30)),
+  );
+
+  testWidgets(
     'a crop window that moves, written by the engine (roadmap D4)',
     (tester) async {
       await tester.runAsync(() async {

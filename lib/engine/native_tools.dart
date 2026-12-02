@@ -64,6 +64,19 @@ class NativeFfmpegTools extends FfmpegTools {
   @override
   Future<String> encoder({required bool hwAccel}) async => encoderVideoToolbox;
 
+  /// No ffmpeg here to do it with: the engine's sound stands.
+  @override
+  Future<List<String>> putSoundBack(
+    String source,
+    String video, {
+    ({double start, double end})? part,
+    RunControl? control,
+  }) async => const [];
+
+  @override
+  Future<String> encoderLine({required bool hwAccel}) async =>
+      "Videos: the system's own engine";
+
   @override
   Future<double> duration(String path) async =>
       (await engine.probe(path)).durationSeconds;
