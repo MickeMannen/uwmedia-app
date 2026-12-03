@@ -143,6 +143,34 @@ class NativeFfmpegTools extends FfmpegTools {
   @override
   Future<bool> isHwDecodable(String path) async => false;
 
+  // Played by the engine's own reader where it has one (the Apple
+  // engine), else a frame at a time. Without this the build with no
+  // ffmpeg started ffmpeg and nothing played (owner, 2026-12-03: "play
+  // button doesnt work", the Mac's store build; spec §10.152).
+  @override
+  Stream<(double, RgbImage)> playFrames(
+    String path,
+    double seconds, {
+    required double fps,
+    required int width,
+    required int height,
+    bool hwAccel = false,
+  }) async* {
+    final player = engine;
+    if (player is PlatformMediaEngine) {
+      yield* player.playFrames(path, seconds, fps, width, height);
+      return;
+    }
+    for (var i = 0; ; i++) {
+      final at = seconds + i / fps;
+      final frame = await frameAt(path, at, width: width, height: height);
+      if (frame == null) {
+        return;
+      }
+      yield (at, frame);
+    }
+  }
+
   @override
   Future<void> run(
     List<String> args, {

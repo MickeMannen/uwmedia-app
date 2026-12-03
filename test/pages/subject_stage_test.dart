@@ -22,6 +22,7 @@ class FakeTracker implements SubjectTracker {
   final asked =
       <(double, ({double x, double y, double width, double height}))>[];
   final ways = <bool>[];
+  final ends = <double?>[];
   List<TrackedBox> boxes = [];
   List<TrackedBox> backBoxes = [];
   double? lost;
@@ -41,6 +42,7 @@ class FakeTracker implements SubjectTracker {
   }) async {
     asked.add((start, box));
     ways.add(backward);
+    ends.add(end);
     onProgress?.call(0.5);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     onProgress?.call(1);
@@ -619,6 +621,41 @@ void main() {
       expect(tracker.stops, 0);
       s.clearKeyframes();
       expect(s.followed.isEmpty, isTrue);
+      s.dispose();
+    });
+  });
+
+  testWidgets('following stays within the part the run keeps (spec '
+      '§10.152)', (tester) async {
+    await tester.runAsync(() async {
+      final tracker = FakeTracker();
+      final s = SubjectStage(
+        path: '/m/Abyss.MP4',
+        fps: 50,
+        seconds: 10,
+        width: 3840,
+        height: 2160,
+        stillWidth: 1920,
+        frameAt: (seconds, w, h) async => RgbImage(w, h, Uint8List(w * h * 3)),
+        player: null,
+        lookOf: (frame) async => null,
+        imageOf: (frame, look) => createTestImage(width: 4, height: 2),
+        shapes: const [ShareShape.asShot, ShareShape.squareCropped],
+        shape: ShareShape.squareCropped,
+        partStart: 3,
+        partEnd: 7,
+        tracker: tracker,
+      );
+      await s.seek(4);
+      s.setBox(const ui.Rect.fromLTRB(0.3, 0.4, 0.4, 0.6));
+      tracker.boxes = [
+        for (var t = 4.0; t <= 7 + 1e-9; t += 0.02)
+          TrackedBox(t, 0.4, 0.4, 0.1, 0.2, confidence: 0.9),
+      ];
+      await s.follow(way: FollowWay.both);
+      // Back to the part's start, on to its end: not to the video's.
+      expect(tracker.ways, [true, false]);
+      expect(tracker.ends, [3.0, 7.0]);
       s.dispose();
     });
   });

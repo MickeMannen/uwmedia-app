@@ -62,13 +62,19 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
      ```
      git checkout main
      git read-tree -u --reset v0.1
-     git rm -r -q -- docs ':!docs/images'
-     git rm -r -q --ignore-unmatch -- spike
+     git rm -r -q -f -- docs ':!docs/images'
+     git rm -r -q -f --ignore-unmatch -- spike
      git commit -m "UWMedia <version>"
      git tag v<version>
      git push <target> main v<version>
      git checkout v0.1
      ```
+     (`-f`: without it git refuses to take out a document that is new
+     since the last release, as it is only in the index then; seen with
+     0.2.2. The files come back with the checkout of the work branch.)
+     Gitea's `main` was brought to the same history as GitHub's with a
+     force push on 2026-12-03 (owner), so a push there is an ordinary
+     one from 0.2.3 on.
    - The first release (2026-11): `main` still holds the old scaffold
      commit and is started again, with no parent:
      ```
@@ -93,9 +99,12 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
      ```
      gh release create v<version> --title "UWMedia <version>" --notes-file <scratchpad>/notes.md --repo MickeMannen/uwmedia-app
      ```
-   - **Gitea:** the owner creates the release from the tag in Gitea's web
-     page (Releases, New release) with the notes file's text, unless they
-     gave a token for this session; never make a token.
+   - **Gitea:** no release page (owner, 2026-12-03): the tag and
+     `main` are what Gitea gets, and no notes file is written for it.
+     Only when the owner asks for a release page there: the notes
+     file's text with Gitea's link, for the owner to create the release
+     from the tag in Gitea's web page (Releases, New release), unless
+     they gave a token for this session; never make a token.
 6. **The desktop builds, on GitHub** (owner, 2026-11-23: when a new tag
    is pushed to GitHub, start the Release Build for that tag and attach
    it to the release). After the release exists (step 5), start the
@@ -144,6 +153,25 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    `--check` tries the key and lists the tracks without changing
    anything. A refused upload is reported, not tried in another way.
    Nothing goes to production and nothing is sent for review.
-9. **Report the release URL, the run and the files on the release (or,
-   for Gitea, the notes file), the TestFlight builds, the Play track,
-   and stop.**
+   **Then the testers are told** (owner, 2026-12-03: every upload to
+   the closed test starts a new thread in the testers' Google Group,
+   which reaches all its members; the group's address and the account
+   to send from are in `tool/local.env`, not in git):
+   ```
+   tool/testers_mail.py "UWMedia <version> is in the closed test" <scratchpad>/testers_mail.txt
+   ```
+   The text, short and not formal (owner, 2026-12-03: no opening about
+   the version being on Google Play and how it updates): "New in
+   <version>:" and what is new for an Android user (Play's "What's
+   new", a line each), what is known and not fixed, and how to answer (a reply to the
+   thread, or "Mail the report" on the About page). The tool opens the
+   message in the owner's mail program (eM Client, not the Mac's Mail),
+   filled in, and names the account it must be sent from (a mail link
+   cannot choose it; the first one went from the wrong account); the
+   owner chooses that account and sends it, as
+   only a member's own account may post. Not before Play has taken the
+   bundle. An upload to the closed test outside a release gets its
+   thread too.
+9. **Report the release URL, the run and the files on the release, the
+   TestFlight builds, the Play track, the testers' message waiting to
+   be sent, and stop.**

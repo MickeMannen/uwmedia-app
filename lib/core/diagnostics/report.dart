@@ -14,7 +14,64 @@ String logLine(DateTime at, String source, String text) {
       '${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
   // One line each, whatever a tool printed.
   final flat = text.trimRight().replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' | ');
-  return '$stamp [$source] $flat';
+  return shortTrace('$stamp [$source] $flat');
+}
+
+/// How many frames of an error's stack trace a log line keeps.
+const traceFrames = 8;
+
+final _frame = RegExp(r'^#\d+\s');
+
+/// [line] with an error's stack trace cut to its first [traceFrames]
+/// frames, and how many were left out (owner's report of 2026-12-03: one
+/// error's hundred frames, some thirty times over, was nearly all of it;
+/// the frames that say where it went wrong are the first).
+String shortTrace(String line) {
+  final parts = line.split(' | ');
+  final kept = <String>[];
+  var frames = 0;
+  for (final part in parts) {
+    if (_frame.hasMatch(part)) {
+      frames++;
+      if (frames > traceFrames) {
+        continue;
+      }
+    }
+    kept.add(part);
+  }
+  return frames > traceFrames
+      ? '${kept.join(' | ')} | … ${frames - traceFrames} more frames'
+      : line;
+}
+
+// A line without its time (`yyyy-mm-dd hh:mm:ss `).
+String _said(String line) => line.length > 20 ? line.substring(20) : line;
+
+/// [log] with a line said again right after itself, whatever the time,
+/// as one line and how many times more.
+List<String> withoutRepeats(List<String> log) {
+  final out = <String>[];
+  var again = 0;
+  void close() {
+    if (again > 0) {
+      out.add('  … the same $again more ${again == 1 ? 'time' : 'times'}');
+      again = 0;
+    }
+  }
+
+  String? before;
+  for (final line in log) {
+    final said = _said(line);
+    if (said == before) {
+      again++;
+      continue;
+    }
+    close();
+    out.add(line);
+    before = said;
+  }
+  close();
+  return out;
 }
 
 /// Where a report is sent by mail (owner, 2026-11-30).
@@ -37,11 +94,14 @@ Uri reportMailUri(String version) {
 }
 
 /// The report: the [facts] (name and value, in order), then the [log]'s
-/// last [reportLogLines] lines.
+/// last [reportLogLines] lines, a stack trace cut short ([shortTrace])
+/// and a line said several times running said once ([withoutRepeats]).
 String reportText(Map<String, String> facts, List<String> log) {
-  final lines = log.length > reportLogLines
-      ? log.sublist(log.length - reportLogLines)
-      : log;
+  // Lines of a build before the traces were cut are cut here.
+  final all = withoutRepeats([for (final line in log) shortTrace(line)]);
+  final lines = all.length > reportLogLines
+      ? all.sublist(all.length - reportLogLines)
+      : all;
   return [
     'UWMedia problem report',
     for (final MapEntry(:key, :value) in facts.entries) '$key: $value',

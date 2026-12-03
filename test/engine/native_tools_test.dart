@@ -70,6 +70,17 @@ void main() {
     final frame = await tools.frameAt(clip, 4, width: 64, height: 36);
     expect((frame!.width, frame.height), (64, 36));
     expect(engine.asked, [4.0]);
+    // Played without ffmpeg (owner, 2026-12-03: Play did nothing in the
+    // Mac's store build; spec §10.152): here a frame at a time, each with
+    // its time.
+    final played = await tools
+        .playFrames(clip, 2, fps: 5, width: 64, height: 36)
+        .take(3)
+        .toList();
+    expect([for (final (at, _) in played) at], [2.0, 2.2, 2.4]);
+    expect((played.first.$2.width, played.first.$2.height), (64, 36));
+    engine.asked.clear();
+    await tools.frameAt(clip, 4, width: 64, height: 36);
 
     // A copy is the engine's, with the source's dates; a size its
     // conversion; what only ffmpeg could do is said.

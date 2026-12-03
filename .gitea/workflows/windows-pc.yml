@@ -82,6 +82,15 @@ jobs:
           Get-ChildItem build\platform_check -Filter 'windows-*.json' | ForEach-Object { Get-Content $_.FullName }
           exit $code
 
+      # Whole flows through the real app (owner, 2026-12-03): the pages,
+      # Windows' own engine and ffmpeg, the written files read back.
+      - name: Whole flows in the app
+        if: ${{ !cancelled() }}
+        run: |
+          $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
+          & $bash -c ". tool/own_tools.sh && flutter test integration_test/journeys_test.dart -d windows"
+          exit $LASTEXITCODE
+
       # Last, so that the tests have run: a run whose data tests skipped
       # because the variables are gone is not green.
       - name: Test data was set up

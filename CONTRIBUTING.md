@@ -173,6 +173,21 @@ The default run excludes `golden` and `release` (`tool/run_tests.sh`,
   neither ffmpeg nor exiftool, side by side, on a clip of yours (the
   phones' `media_engine_test.dart` runs on a Mac too):
   `flutter test integration_test/native_desktop_test.dart -d macos --dart-define=CLIP=<clip>`.
+  `journeys_test.dart` goes through whole flows in the real desktop app,
+  the pages as the app builds them with the real engine and tools, and
+  reads the written files back: Color on a part of a video with a window
+  that moves, Resize with a copy for sharing, the Overlay Generator for
+  a video of a dive; by the system's own engine and by ffmpeg where a
+  system has both. It uses the clip and the synthetic dive log that are
+  in git and keeps the app's settings in a temporary folder:
+  `. tool/own_tools.sh && flutter test integration_test/journeys_test.dart -d macos`
+  (or `-d windows`, `-d linux`). The Mac's job runs it on every push,
+  the Windows PC's jobs when they run. A page test gives its page a
+  made-up engine and so cannot see whether a run gets what the page
+  shows; add a flow here when a change crosses from a page into a run.
+  `tool/sim_engine_test.sh` runs `media_engine_test.dart` on an iPhone
+  simulator, which it starts and shuts down; the Mac's job does so each
+  night, with `native_desktop_test.dart` on the platform check's clip.
 
 ### Platform check
 

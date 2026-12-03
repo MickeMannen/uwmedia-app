@@ -126,10 +126,11 @@ void main() {
     await tester.pump();
     if (fine) {
       // The fine-tuning by hand, by way of the steps: the shape, then
-      // "Place the window by hand" (no tracker here).
+      // "Fine-tune by hand" on the step that places the window (no
+      // tracker here).
       await tester.tap(find.byKey(const ValueKey('guided next')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('guided next')));
+      await tester.tap(find.byKey(const ValueKey('guided fine')));
       await tester.pump();
     }
     return s;
@@ -442,18 +443,41 @@ void main() {
     expect(key('subject play'), findsNothing);
     await tester.tap(key('guided next'));
     await tester.pump();
-    // Nothing follows here: the window is placed by hand.
+    // Nothing follows here: the window is placed by hand, on this step
+    // (owner, 2026-12-03, Windows and Android: the step drew a subject's
+    // box that nothing followed; spec §10.152). Three steps, not four.
+    expect(find.text('Next: place the window'), findsNothing);
     expect(find.text('Place the window'), findsOneWidget);
-    expect(find.text('Place the window by hand'), findsOneWidget);
+    expect(find.text('2 of 3'), findsOneWidget);
     expect(key('guided by hand'), findsNothing);
     expect(key('subject play'), findsOneWidget);
-    await tester.tap(key('guided next'));
+    expect(find.text('No place set yet: the window stands still.'), findsOne);
+    // A drag on the picture moves the window, as a keyframe at this
+    // time; no subject's box is drawn.
+    final before = s.window!.center;
+    final box = tester.getRect(key('subject picture'));
+    await tester.dragFrom(box.center, Offset(box.width * 0.2, 0));
+    await tester.pump();
+    expect(s.box, isNull);
+    expect(s.track.keyframes, hasLength(1));
+    expect(s.window!.center.dx, greaterThan(before.dx));
+    expect(find.text('1 place set.'), findsOneWidget);
+    // The fine-tuning is a button away, and the steps a button back.
+    await tester.ensureVisible(key('guided fine'));
+    await tester.tap(key('guided fine'));
     await tester.pump();
     expect(key('subject tabs'), findsOneWidget);
     await tester.tap(key('subject steps'));
     await tester.pump();
     expect(find.text('Place the window'), findsOneWidget);
-    // On to the check with nothing followed, and to the result.
+    // On to the result: no check of what nothing followed.
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(find.text('This is what will be written'), findsOneWidget);
+    expect(find.text('3 of 3'), findsOneWidget);
+    await tester.tap(key('guided back'));
+    await tester.pump();
+    expect(find.text('Place the window'), findsOneWidget);
     expect(s.followed.isEmpty, isTrue);
     expect(tester.takeException(), isNull);
   });
@@ -502,7 +526,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Followed, nothing looks wrong'), findsOneWidget);
-    // Keyframes by hand only: at the fine-tuning.
+    // Keyframes by hand only, where nothing follows: at the step that
+    // places the window (spec §10.152).
     final byHand = made(track: CropTrack(const [CropKeyframe(1, 0.2, 0.5)]));
     addTearDown(byHand.dispose);
     await tester.pumpWidget(
@@ -512,13 +537,12 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('3 · KEYFRAMES'), findsOneWidget);
+    expect(find.text('Place the window'), findsOneWidget);
+    expect(find.text('1 place set.'), findsOneWidget);
 
     // "Start over" in the steps' top row (0.2 fixing FIX2): asked first
     // when there are keyframes to lose.
     Finder key(String name) => find.byKey(ValueKey(name));
-    await tester.tap(key('subject steps'));
-    await tester.pump();
     byHand.setBox(const ui.Rect.fromLTRB(0.2, 0.2, 0.4, 0.4));
     await tester.pump();
     await tester.tap(key('guided start over'));
@@ -539,7 +563,8 @@ void main() {
     // left to drop.
     expect(byHand.shape, ShareShape.squareCropped);
     expect(find.text('Choose the shape of the video'), findsOneWidget);
-    expect(find.text('1 of 4'), findsOneWidget);
+    // Three steps where nothing follows.
+    expect(find.text('1 of 3'), findsOneWidget);
     expect(key('guided start over'), findsNothing);
     expect(tester.takeException(), isNull);
   });

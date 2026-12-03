@@ -482,6 +482,9 @@ class SubjectStage extends ChangeNotifier {
           path,
           start: from,
           box: box,
+          // Within the part the run keeps and no further (owner,
+          // 2026-12-03: followed past the part's ends; spec §10.152).
+          end: math.min(from, partStart),
           backward: true,
           onProgress: (f) => progress(f, 0),
         );
@@ -491,6 +494,7 @@ class SubjectStage extends ChangeNotifier {
           path,
           start: from,
           box: box,
+          end: math.max(from, partEnd),
           onProgress: (f) => progress(f, both ? 0.5 : 0),
         );
       }

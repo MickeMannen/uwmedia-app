@@ -160,6 +160,42 @@ jobs:
         if: github.event_name == 'schedule'
         run: tool/run_tests.sh 4
 
+      # Whole flows through the real app (owner, 2026-12-03): the pages
+      # as the app builds them, the Mac's own engine and ffmpeg, and the
+      # written files read back, on the clip that is in git. What the
+      # page tests, with their made-up engine, cannot see.
+      - name: Whole flows in the app
+        if: ${{ !cancelled() }}
+        run: |
+          . tool/own_tools.sh
+          flutter test integration_test/journeys_test.dart -d macos
+
+      # The Mac's own engine beside ffmpeg and the Mac App Store's way,
+      # the same runs by each (the engine is the one in force on a Mac
+      # since spec §10.148, and the default suite's render tests go by
+      # ffmpeg).
+      - name: The Mac's engine beside ffmpeg
+        if: ${{ github.event_name == 'schedule' && !cancelled() }}
+        run: |
+          . tool/own_tools.sh
+          flutter test integration_test/native_desktop_test.dart -d macos \
+            --dart-define=CLIP="$PWD/integration_test/platform_check/perf_clip.mp4"
+
+      # The phones' engine on an iPhone simulator: that its calls work
+      # and what they write (no phone is in a job).
+      - name: The phones' engine on a simulator
+        if: ${{ github.event_name == 'schedule' && !cancelled() }}
+        run: tool/sim_engine_test.sh
+
+      # The same on an Android emulator (owner, 2026-12-03), from the SDK
+      # in ~/sdk on the Mac mini. Its colour LUT case fails on the
+      # emulator (0.2 fixing FIX20) while the phones correct their
+      # videos: kept from failing the job until that is understood.
+      - name: The phones' engine on an Android emulator
+        if: ${{ github.event_name == 'schedule' && !cancelled() }}
+        continue-on-error: true
+        run: tool/emu_engine_test.sh
+
       # The Mac App Store variant (spec §10.74: no ffmpeg, no exiftool,
       # the App Sandbox), built and signed ad hoc each night so that it
       # is seen to build (owner, 2026-11-25). Whatever the tests said. The

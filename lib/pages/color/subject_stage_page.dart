@@ -118,7 +118,13 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     if (!stage.followed.isEmpty) {
       _step = 2;
     } else if (stage.track.isNotEmpty) {
-      _fine = true;
+      // Placed by hand: the step that does it where nothing follows,
+      // the fine-tuning where the guide has no such step.
+      if (stage.tracker == null) {
+        _step = 1;
+      } else {
+        _fine = true;
+      }
     }
   }
 
@@ -803,10 +809,23 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
 
   // -- the guided flow (spec §10.124) -----------------------------------------
 
+  // Whether the subject can be followed here; where it cannot (spec
+  // §10.123 (a)) the second step places the window and the check of what
+  // was followed is left out (spec §10.152).
+  bool get _follows => stage.tracker != null;
+
+  // The steps there are, and the one shown among them.
+  int get _steps => _follows ? 4 : 3;
+  int get _stepShown => _follows || _step < 2 ? _step : _step - 1;
+
   // What a drag on the picture does at the step shown: it moves the
   // window, but for the step that marks the subject.
   SubjectTool get _stepTool =>
-      _step == 1 ? SubjectTool.subject : SubjectTool.window;
+      _step == 1 && _follows ? SubjectTool.subject : SubjectTool.window;
+
+  // The step that places the window by hand: each placing is a keyframe
+  // at the time shown.
+  bool get _placing => _step == 1 && !_follows;
 
   String get _followedRange =>
       '${stageTime(stage.followed.start, stage.fps)} to '
@@ -824,8 +843,9 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         stage.tracker == null
             ? (
                 'Place the window',
-                'Move the window to the subject by hand, at the times you '
-                    'choose.',
+                'Go to a time, then drag the window onto the subject. Do '
+                    'the same at later times: the window moves from one '
+                    'place to the next.',
               )
             : (
                 'Mark the subject',
@@ -864,13 +884,13 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
   Widget _progress() => Row(
     spacing: 6,
     children: [
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < _steps; i++)
         Expanded(
           child: SizedBox(
             height: 4,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: i <= _step ? accent : const Color(0xFF3A3A3A),
+                color: i <= _stepShown ? accent : const Color(0xFF3A3A3A),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -908,7 +928,8 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         icon: Icon(stage.playing ? Icons.pause : Icons.play_arrow),
         onPressed: stage.playing ? stage.pause : stage.play,
       ),
-      Expanded(child: _line(keyframes: false)),
+      // Where the window is placed by hand, the places set are on the line.
+      Expanded(child: _line(keyframes: _placing)),
       Text(
         stageTime(stage.position.clamp(0.0, stage.seconds), stage.fps),
         key: const ValueKey('subject clock'),
@@ -1023,7 +1044,19 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
           key: const ValueKey('guided by hand'),
           onPressed: stage.following ? null : _byHand,
           child: const Text('Place the window by hand instead'),
+        )
+      else ...[
+        Text(switch (stage.track.keyframes.length) {
+          0 => 'No place set yet: the window stands still.',
+          1 => '1 place set.',
+          final n => '$n places set.',
+        }, key: const ValueKey('guided places')),
+        OutlinedButton(
+          key: const ValueKey('guided fine'),
+          onPressed: _byHand,
+          child: const Text('Fine-tune by hand (keyframes)'),
         ),
+      ],
     ],
   );
 
@@ -1195,13 +1228,14 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     } else {
       final (label, action) = switch (_step) {
         0 => (
-          'Next: mark the subject',
+          _follows ? 'Next: mark the subject' : 'Next: place the window',
           stage.window == null ? null : () => _go(1),
         ),
         1 =>
-          stage.tracker == null
-              ? ('Place the window by hand', _byHand)
-              : ('Follow it', stage.canFollow ? _followIt : null),
+          _follows
+              ? ('Follow it', stage.canFollow ? _followIt : null)
+              // Nothing followed to check: on to what is written.
+              : ('Next', () => _go(3)),
         2 => ('Next', () => _go(3)),
         _ => ('Done', () => Navigator.of(context).pop(true)),
       };
@@ -1226,7 +1260,9 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         if (_step > 0)
           OutlinedButton(
             key: const ValueKey('guided back'),
-            onPressed: stage.following ? null : () => _go(_step - 1),
+            onPressed: stage.following
+                ? null
+                : () => _go(_step == 3 && !_follows ? 1 : _step - 1),
             child: const Padding(
               padding: EdgeInsets.symmetric(vertical: 6),
               child: Text('Back'),
@@ -1266,7 +1302,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
           onPressed: stage.following ? null : () => _startOver(context),
           icon: const Icon(Icons.restart_alt, size: 20),
         ),
-      MutedText('${_step + 1} of 4', size: 12),
+      MutedText('${_stepShown + 1} of $_steps', size: 12),
     ],
   );
 
@@ -1325,7 +1361,8 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                   children: [
                     Expanded(
                       child: LayoutBuilder(
-                        builder: (_, c) => _picture(c, _stepTool),
+                        builder: (_, c) =>
+                            _picture(c, _stepTool, keyframe: _placing),
                       ),
                     ),
                     if (_step > 0) _scrub(),
@@ -1381,7 +1418,9 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         flex: 3,
         child: AspectRatio(
           aspectRatio: stage.width / stage.height,
-          child: LayoutBuilder(builder: (_, c) => _picture(c, _stepTool)),
+          child: LayoutBuilder(
+            builder: (_, c) => _picture(c, _stepTool, keyframe: _placing),
+          ),
         ),
       ),
       if (_step > 0)

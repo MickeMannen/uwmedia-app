@@ -141,6 +141,26 @@ String encoderNote({
   return 'Videos: FFmpeg with $encoder${why == null ? '' : ' ($why)'}';
 }
 
+/// What the log says of a hardware [encoder] that did not open in its
+/// test encode (0.2 fixing FIX13, the Intel PC's report of 2026-12-03:
+/// "none of ... opens here" does not say why Intel's did not): ffmpeg's
+/// own first words on it, [stderr], or that it gave no answer
+/// ([exitCode] `null`).
+String encoderRefusedNote(String encoder, int? exitCode, String stderr) {
+  final said = [
+    for (final line in stderr.split(RegExp(r'[\r\n]+')))
+      if (line.trim().isNotEmpty) line.trim(),
+  ].take(2).join(' | ');
+  final why = exitCode == null
+      ? 'no answer in time'
+      : said.isEmpty
+      ? 'ffmpeg ended with $exitCode and said nothing'
+      : said.length > 300
+      ? '${said.substring(0, 300)}…'
+      : said;
+  return '$encoder does not open here: $why';
+}
+
 /// The arguments of a one-frame test encode that tells whether [encoder]
 /// opens on this machine (a PC without the matching GPU cannot, and every
 /// encode would fail).

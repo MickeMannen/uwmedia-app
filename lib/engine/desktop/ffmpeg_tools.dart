@@ -17,6 +17,7 @@ import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_version.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 
 /// A tool that is missing, could not be run or ended with an error;
@@ -110,15 +111,27 @@ class FfmpegTools {
     () async => {
       if (os == EngineOs.windows)
         for (final encoder in windowsHardwareEncoders)
-          if ((await runCapture(
-                ffmpeg,
-                encoderProbeArgs(encoder),
-                timeout: encoderProbeTimeout,
-              ))?.exitCode ==
-              0)
-            encoder,
+          if (await _opens(encoder)) encoder,
     },
   );
+
+  // Whether the test encode with [encoder] went through; why not is
+  // written in the app's log, for a report to tell.
+  Future<bool> _opens(String encoder) async {
+    final result = await runCapture(
+      ffmpeg,
+      encoderProbeArgs(encoder),
+      timeout: encoderProbeTimeout,
+    );
+    if (result?.exitCode == 0) {
+      return true;
+    }
+    AppLog.note(
+      'Tools',
+      encoderRefusedNote(encoder, result?.exitCode, result?.stderr ?? ''),
+    );
+    return false;
+  }
 
   /// The HEVC encoder for a run on this machine.
   Future<String> encoder({required bool hwAccel}) async => chooseEncoder(

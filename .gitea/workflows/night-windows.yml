@@ -39,5 +39,16 @@ jobs:
       - name: The engine beside ffmpeg
         run: |
           $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
-          & $bash -c ". tool/own_tools.sh && flutter test integration_test/windows_engine_test.dart -d windows"
+          & $bash -c ". tool/own_tools.sh && flutter test integration_test/windows_engine_test.dart -d windows 2>&1 | tee /c/gitea-runner/night_engine.log; exit `${PIPESTATUS[0]}"
+          exit $LASTEXITCODE
+
+      # Whole flows through the real app (owner, 2026-12-03): the pages,
+      # Windows' own engine and ffmpeg, the written files read back. Each
+      # step's lines are kept beside the runner (C:\gitea-runner), as the
+      # job's own folder is emptied when it ends.
+      - name: Whole flows in the app
+        if: ${{ !cancelled() }}
+        run: |
+          $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
+          & $bash -c ". tool/own_tools.sh && flutter test integration_test/journeys_test.dart -d windows 2>&1 | tee /c/gitea-runner/night_journeys.log; exit `${PIPESTATUS[0]}"
           exit $LASTEXITCODE

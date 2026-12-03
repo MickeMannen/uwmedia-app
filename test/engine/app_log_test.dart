@@ -26,6 +26,57 @@ void main() {
     );
   });
 
+  test('an error\'s stack trace is cut short, a line said again is said '
+      'once (owner\'s report, 2026-12-03)', () {
+    final trace = [for (var i = 0; i < 103; i++) '#$i      paint (a.dart:$i)'];
+    final line = logLine(
+      naive(2026, 12, 2, 10, 13),
+      'Error',
+      'Failed to rasterize a picture.\n${trace.join('\n')}',
+    );
+    expect(
+      line,
+      '2026-12-02 10:13:00 [Error] Failed to rasterize a picture. | '
+      '${trace.take(traceFrames).join(' | ')} | … 95 more frames',
+    );
+    // A short one, and a line with no trace, stay as they are.
+    final short = logLine(
+      naive(2026, 12, 2),
+      'Error',
+      'no\n#0      a (a.dart)',
+    );
+    expect(short, '2026-12-02 00:00:00 [Error] no | #0      a (a.dart)');
+    expect(shortTrace('a | b | c'), 'a | b | c');
+
+    // In a report: a line of a build before this is cut too, and the
+    // same line running is one line and a count, whatever its second.
+    final old = '2026-12-02 10:13:01 [Error] Failed. | ${trace.join(' | ')}';
+    final cut = shortTrace(old);
+    final text = reportText(
+      const {'Version': '0.2.3'},
+      [
+        '2026-12-02 10:12:00 [Color] Finished',
+        old,
+        old.replaceFirst('10:13:01', '10:13:02'),
+        old.replaceFirst('10:13:01', '10:13:02'),
+        '2026-12-02 10:16:09 [App] Asked to quit',
+        '2026-12-02 10:16:10 [App] Asked to quit',
+      ],
+    );
+    expect(text.split('\n'), [
+      'UWMedia problem report',
+      'Version: 0.2.3',
+      '',
+      'Log (last 5 lines):',
+      '2026-12-02 10:12:00 [Color] Finished',
+      cut,
+      '  … the same 2 more times',
+      '2026-12-02 10:16:09 [App] Asked to quit',
+      '  … the same 1 more time',
+      '',
+    ]);
+  });
+
   test(
     'work under way is known while it goes, and slow work is written',
     () async {

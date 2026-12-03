@@ -77,6 +77,31 @@ void main() {
       );
     });
 
+    test('why a hardware encoder did not open (0.2 fixing FIX13)', () {
+      expect(
+        encoderRefusedNote(
+          encoderQsv,
+          1,
+          '[hevc_qsv @ 000001] Error creating a MFX session: -9.\r\n\r\n'
+          'Error while opening encoder\nthird line\n',
+        ),
+        'hevc_qsv does not open here: [hevc_qsv @ 000001] Error creating a '
+        'MFX session: -9. | Error while opening encoder',
+      );
+      expect(
+        encoderRefusedNote(encoderNvenc, null, ''),
+        'hevc_nvenc does not open here: no answer in time',
+      );
+      expect(
+        encoderRefusedNote(encoderAmf, 3, ' \n'),
+        'hevc_amf does not open here: ffmpeg ended with 3 and said nothing',
+      );
+      expect(
+        encoderRefusedNote(encoderAmf, 1, 'x' * 400),
+        'hevc_amf does not open here: ${'x' * 300}…',
+      );
+    });
+
     test('what the log says about the encoder (0.2 fixing FIX13)', () {
       expect(
         encoderNote(

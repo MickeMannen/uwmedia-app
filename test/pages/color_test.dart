@@ -1450,38 +1450,32 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('guided next')));
     await tester.pump();
-    // No tracker in a test: the window is placed by hand. The step has
-    // the player, and a drag on its picture draws the subject's box.
+    // No tracker in a test: the window is placed by hand, on this step
+    // (spec §10.152). It has the player, and a drag on its picture moves
+    // the window, as a keyframe at the time shown.
     expect(find.text('Place the window'), findsOneWidget);
     expect(find.byKey(const ValueKey('subject play')), findsOneWidget);
     expect(find.byKey(const ValueKey('subject time')), findsOneWidget);
     final picture = tester.getRect(
       find.byKey(const ValueKey('subject picture')),
     );
-    await tester.dragFrom(
-      picture.topLeft + Offset(picture.width * 0.25, picture.height * 0.25),
-      Offset(picture.width * 0.5, picture.height * 0.5),
-    );
+    await tester.dragFrom(picture.center, Offset(picture.width * 0.1, 0));
     await real(50);
+    expect(find.text('1 place set.'), findsOne);
+    // On to what is written, and "Done".
     await tester.tap(find.byKey(const ValueKey('guided next')));
     await tester.pump();
-    expect(find.textContaining('Subject chosen at'), findsOne);
-    expect(
-      find.textContaining('Move the window to it with keyframes'),
-      findsOne,
-    );
-
-    await tester.tap(find.byKey(const ValueKey('subject done')));
+    expect(find.text('This is what will be written'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('guided next')));
     await real();
     await _settleReal(tester);
     expect(find.text('Follow a subject · Abyss.MP4'), findsNothing);
-    // Kept by the page, in fractions of the picture (a drag starts a
-    // little late, so the box is about a quarter in), with the shape.
-    final box = made.subjectBox!;
-    expect(box.left, closeTo(0.25, 0.03));
-    expect(box.top, closeTo(0.25, 0.03));
-    expect(box.right, closeTo(0.75, 0.01));
-    expect(box.bottom, closeTo(0.75, 0.01));
+    // Kept by the page: the window's place at that time, no subject's
+    // box, and the shape.
+    expect(made.subjectBox, isNull);
+    final track = made.subjectTrack;
+    expect(track.keyframes, hasLength(1));
+    expect(track.keyframes.single.at, greaterThan(0.5));
     expect(made.pictureShape, ShareShape.squareCropped);
     expect(find.byKey(button), findsOneWidget);
 
@@ -1490,6 +1484,10 @@ void main() {
     await tester.tap(find.byKey(button));
     await real();
     await real();
+    // Where the work was left: the step that places the window.
+    expect(find.text('1 place set.'), findsOne);
+    await tester.tap(find.byKey(const ValueKey('guided back')));
+    await tester.pump();
     await tester.tap(
       find.byKey(const ValueKey('guided shape portraitCropped')),
     );
@@ -1499,7 +1497,8 @@ void main() {
     await _settleReal(tester);
     expect(find.text('Follow a subject · Abyss.MP4'), findsNothing);
     expect(made.pictureShape, ShareShape.squareCropped);
-    expect(made.subjectBox, box);
+    expect(made.subjectBox, isNull);
+    expect(made.subjectTrack.keyframes, track.keyframes);
   });
 
   testWidgets('Apple Photos as the source and the output (spec §10.50)', (

@@ -4,6 +4,32 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.3] - 2026-12-03
+
+### Known issues
+
+- Resize, "Share…" (iPhone): WeChat shows a shared copy as a document
+  in the chat, not as a video. Until it is fixed, send it from Photos
+  inside WeChat; the copy is saved there too. WhatsApp is not affected.
+
+### Changed
+
+- Color, "Follow a subject…" on Windows, Linux and Android: where the
+  app cannot follow a subject by itself, the second step now moves the
+  window (drag it onto the subject at the times you choose) instead of
+  drawing a box that did nothing. The guide has three steps there.
+- About, the problem report: an error's long trace is cut short and a
+  line that repeats is listed once, so the report can be read and sent.
+
+### Fixed
+
+- Mac (App Store version): "Play" did nothing, on the Color page and in
+  "Follow a subject…". It plays again.
+- Color, "Follow a subject…": following stops at the ends of the part
+  you kept, so it is quicker and the yellow line stays inside the part.
+- Windows: when the graphics card's encoder is not used with FFmpeg,
+  the problem report now says why it would not start.
+
 ## [0.2.2] - 2026-12-03
 
 ### Known issues
