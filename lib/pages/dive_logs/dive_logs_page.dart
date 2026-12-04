@@ -28,6 +28,7 @@ import 'package:uwmedia_app/engine/divecomputer/dive_computer_fetch.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/engine/garmin_client.dart';
 import 'package:uwmedia_app/engine/garmin_fetch.dart';
+import 'package:uwmedia_app/engine/keep_awake.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/engine/secret_store.dart';
@@ -163,6 +164,20 @@ class DiveLogsController extends ChangeNotifier {
     );
   }
 
+  /// The dive at [index] starts at [start] (spec §10.153): its log
+  /// stays as the computer wrote it, and every page takes the dive at
+  /// this time. Its start as logged puts it back.
+  Future<void> setDiveStart(int index, DateTime start) async {
+    final dive = dives[index];
+    store.setDiveTime(dive.file, dive.logged, start.difference(dive.logged));
+    status = start == dive.logged
+        ? 'The dive starts at the computer\'s time again.'
+        : 'The dive now starts at ${pyStrftime(start, '%Y-%m-%d %H:%M')}.';
+    AppLog.note('Dive Logs', '${dive.file}: $status');
+    onChanged?.call();
+    await load();
+  }
+
   /// The choice by hand for the dive at [index] dropped.
   void unuseDive(int index) {
     final dive = dives[index];
@@ -293,9 +308,7 @@ class DiveLogsController extends ChangeNotifier {
     }
     nearby = [];
     looking = true;
-    computerStatus =
-        'Looking… Put the dive computer in its Bluetooth mode and keep '
-        'it near.';
+    computerStatus = 'Searching - keep dive computer on and close.';
     notifyListeners();
     _scan = radio.scan().listen(
       (found) {
@@ -348,15 +361,20 @@ class DiveLogsController extends ChangeNotifier {
       store: store,
       download: download,
     );
-    final done = await fetch.run(
-      computer,
-      all: all,
-      onStatus: (text) {
-        computerStatus = text;
-        notifyListeners();
-      },
-      // Into the app's log, for a report of a try that did not work.
-      onLog: (line) => AppLog.note('Dive Logs', line),
+    // The screen kept on, as for a run: a phone that locks itself stops
+    // the download (on an iPhone the app is then put aside).
+    final done = await withScreenOn(
+      () => fetch.run(
+        computer,
+        all: all,
+        onStatus: (text) {
+          computerStatus = text;
+          notifyListeners();
+        },
+        // Into the app's log, for a report of a try that did not work.
+        onLog: (line) => AppLog.note('Dive Logs', line),
+      ),
+      onStop: () async => stopDownload(),
     );
     _fetch = null;
     downloading = false;
@@ -658,6 +676,131 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     ],
   );
 
+  // The start of the dive at [index] set by hand: an hour either way (a
+  // summer time the computer was not set to), or a date and a time.
+  Future<void> _setStart(int index) async {
+    final dive = controller.dives[index];
+    var start = dive.start;
+    String text(DateTime t) => pyStrftime(t, '%Y-%m-%d %H:%M');
+    final chosen = await showDialog<DateTime>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) {
+          void moveBy(Duration by) => setState(() => start = start.add(by));
+          return AlertDialog(
+            title: const Text('Start of the dive'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                MutedText('The computer logged ${text(dive.logged)}', size: 13),
+                const SizedBox(height: 12),
+                Text(
+                  text(start),
+                  key: const ValueKey('dive start'),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton(
+                      key: const ValueKey('dive start earlier'),
+                      onPressed: () => moveBy(const Duration(hours: -1)),
+                      child: const Text('−1 h'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('dive start later'),
+                      onPressed: () => moveBy(const Duration(hours: 1)),
+                      child: const Text('+1 h'),
+                    ),
+                    TextButton(
+                      key: const ValueKey('dive start date'),
+                      onPressed: () async {
+                        final day = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime(
+                            start.year,
+                            start.month,
+                            start.day,
+                          ),
+                          firstDate: DateTime(1990),
+                          lastDate: DateTime(2100),
+                        );
+                        if (day != null) {
+                          setState(
+                            () => start = naive(
+                              day.year,
+                              day.month,
+                              day.day,
+                              start.hour,
+                              start.minute,
+                              start.second,
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('Date…'),
+                    ),
+                    TextButton(
+                      key: const ValueKey('dive start time'),
+                      onPressed: () async {
+                        final time = await showTimePicker(
+                          context: context,
+                          initialTime: TimeOfDay(
+                            hour: start.hour,
+                            minute: start.minute,
+                          ),
+                        );
+                        if (time != null) {
+                          setState(
+                            () => start = naive(
+                              start.year,
+                              start.month,
+                              start.day,
+                              time.hour,
+                              time.minute,
+                              start.second,
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('Time…'),
+                    ),
+                  ],
+                ),
+                if (start != dive.logged)
+                  TextButton(
+                    key: const ValueKey('dive start logged'),
+                    onPressed: () => setState(() => start = dive.logged),
+                    child: const Text('Back to the computer\'s time'),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                key: const ValueKey('dive start save'),
+                onPressed: () => Navigator.pop(context, start),
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (chosen != null && chosen != dive.start) {
+      await controller.setDiveStart(index, chosen);
+    }
+  }
+
   // Every kept log deleted, once the user says so.
   Future<void> _deleteAll() async {
     final count = controller.store.files().length;
@@ -798,10 +941,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     children: [
       const Text(
         'Shearwater, Heinrichs Weikamp, Suunto, Scubapro, Mares and other '
-        'computers with Bluetooth. Put the computer in its Bluetooth '
-        'mode, look for it here and download: the dives that are not '
-        'here yet are kept with your other logs. (A Garmin is fetched '
-        'from Garmin, below.)',
+        'computers with Bluetooth.\nSet the computer in Bluetooth mode.',
         style: TextStyle(fontSize: 13),
       ),
       Wrap(
@@ -981,7 +1121,10 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
   // of the same dive, whether it counts and a way to make it count.
   Widget _dive(DiveLogsController c, int index, u.UnitSystem units) {
     final dive = c.dives[index];
-    final when = pyStrftime(dive.start, '%Y-%m-%d %H:%M');
+    // A start set by hand says so (spec §10.153).
+    final when =
+        '${pyStrftime(dive.start, '%Y-%m-%d %H:%M')}'
+        '${dive.start == dive.logged ? '' : ' (set by hand)'}';
     final shared =
         c.choices.others.length > index && c.choices.others[index].isNotEmpty;
     final lostTo = c.choices.lost[index];
@@ -1006,15 +1149,24 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
         style: const TextStyle(fontSize: 13),
       );
     }
+    // A tap sets the dive's start (a computer's clock set wrong).
+    final tappable = InkWell(
+      key: ValueKey('dive ${dive.file} ${formatNaive(dive.logged)}'),
+      onTap: c.fetching ? null : () => _setStart(index),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: line,
+      ),
+    );
     if (!shared) {
-      return line;
+      return tappable;
     }
     // Where two logs of the dive both count (two makers' logs, with
     // nothing chosen), either can be chosen.
     final alone = !c.choices.others[index].any(c.counts);
     return Row(
       children: [
-        Expanded(child: line),
+        Expanded(child: tappable),
         if (c.usedByHand(index))
           TextButton(
             key: ValueKey('unuse ${dive.file}'),

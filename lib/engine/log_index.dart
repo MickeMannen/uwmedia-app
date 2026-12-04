@@ -16,6 +16,7 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive_index.dart';
+import 'package:uwmedia_app/core/model/dive_times.dart';
 import 'package:uwmedia_app/core/parsers/fit_reader.dart';
 import 'package:uwmedia_app/core/parsers/garmin.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
@@ -110,7 +111,7 @@ class LogIndex {
 /// it stands; such an entry is not kept, the file may only have been
 /// busy).
 Map<String, dynamic> logIndexEntry(String path, TankConfig tanks) {
-  final file = parseLogFileAt(path, tanks);
+  final file = parseLogFileAt(path, tanks, asLogged: true);
   final dives = file.dives ?? const [];
   // A FIT log says the tank sensors it heard (the tank names' list, spec
   // §10.104).
@@ -146,23 +147,43 @@ Map<String, dynamic> logIndexEntry(String path, TankConfig tanks) {
   };
 }
 
-/// The dives of the log at [path] as its index [entry] has them.
-List<DiveEntry> entryDives(String path, Map<String, dynamic> entry) => [
-  for (final (i, dive) in (entry['dives'] as List<dynamic>).indexed)
-    DiveEntry(
-      path: path,
-      at: i,
-      start: parseNaive((dive as Map<String, dynamic>)['start'] as String),
-      end: parseNaive(dive['end'] as String),
-      samples: dive['samples'] as int,
-      logFormat: dive['format'] as String?,
-      manufactor: dive['maker'] as String?,
-      device: (dive['device'] as String).isEmpty
-          ? null
-          : dive['device'] as String,
-      maxDepth: (dive['max_depth'] as num?)?.toDouble(),
-    ),
-];
+/// The dives of the log at [path] as its index [entry] has them, each at
+/// the start set by hand in [times] (the index keeps the computer's).
+List<DiveEntry> entryDives(
+  String path,
+  Map<String, dynamic> entry, [
+  DiveTimes times = const DiveTimes(),
+]) {
+  final name = p.basename(path);
+  return [
+    for (final (i, dive) in (entry['dives'] as List<dynamic>).indexed)
+      _entryDive(path, i, dive as Map<String, dynamic>, times, name),
+  ];
+}
+
+DiveEntry _entryDive(
+  String path,
+  int i,
+  Map<String, dynamic> dive,
+  DiveTimes times,
+  String name,
+) {
+  final logged = parseNaive(dive['start'] as String);
+  final shift = times.shiftOf(name, logged);
+  return DiveEntry(
+    path: path,
+    at: i,
+    start: logged.add(shift),
+    end: parseNaive(dive['end'] as String).add(shift),
+    samples: dive['samples'] as int,
+    logFormat: dive['format'] as String?,
+    manufactor: dive['maker'] as String?,
+    device: (dive['device'] as String).isEmpty
+        ? null
+        : dive['device'] as String,
+    maxDepth: (dive['max_depth'] as num?)?.toDouble(),
+  );
+}
 
 /// Told as the logs not yet known are parsed: how many are done, of how
 /// many.

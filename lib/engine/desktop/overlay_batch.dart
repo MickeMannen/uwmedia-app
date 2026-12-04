@@ -27,6 +27,7 @@ import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/desktop/telemetry_run.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/layout_package.dart';
+import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
@@ -421,6 +422,7 @@ class OverlayBatch {
     if (dives.isEmpty) {
       throw FormatException('No dives found in ${p.basename(logPath)}');
     }
+    applyDiveTimes(dives, logPath);
     final dive = dives.first;
     if (dive.duration <= 0) {
       throw const FormatException('Dive duration is zero.');

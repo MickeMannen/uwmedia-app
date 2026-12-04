@@ -558,6 +558,20 @@ class Dive {
   /// `endTime − startTime` in whole seconds.
   int get duration => endTime.difference(startTime).inSeconds;
 
+  /// The dive moved in time by [by]: its start, its end and every
+  /// sample's timestamp (a computer's clock set wrong, spec §10.153).
+  void shiftTime(Duration by) {
+    if (by == Duration.zero) {
+      return;
+    }
+    startTime = startTime.add(by);
+    endTime = endTime.add(by);
+    for (final waypoint in waypoints) {
+      waypoint.timestamp = waypoint.timestamp.add(by);
+    }
+    invalidateTimestampCache();
+  }
+
   /// Call after changing the waypoints' timestamps or the list itself.
   void invalidateTimestampCache() {
     _timestampCache = null;

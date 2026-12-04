@@ -40,6 +40,7 @@ import 'package:uwmedia_app/pages/convertion/convertion_page.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_controller.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_page.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:window_manager/window_manager.dart';
 
 const _repo = String.fromEnvironment('REPO');
 const _out = String.fromEnvironment('OUT');
@@ -217,6 +218,17 @@ void main() {
   late _Look look;
 
   setUpAll(() async {
+    // The runners start the window hidden, and the app's start shows it
+    // (lib/engine/desktop/desktop_window.dart), which the test does not
+    // go through. A window not shown, or covered by another, is not
+    // drawn while the screen is on, and the first pump then waits for a
+    // frame that never comes: 15 minutes on the Mac mini's job with its
+    // display on (0.2 fixing FIX21), at once with it asleep. The window
+    // is shown and kept on top while the flows run, without focus.
+    await windowManager.ensureInitialized();
+    await windowManager.setAlwaysOnTop(true);
+    await windowManager.setVisibleOnAllWorkspaces(true);
+    await windowManager.show(inactive: true);
     expect(
       File(_clip).existsSync(),
       isTrue,

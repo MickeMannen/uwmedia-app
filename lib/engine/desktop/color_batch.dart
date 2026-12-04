@@ -236,6 +236,7 @@ LoadedDives loadDiveLogs(String folder, TankConfig tanks) {
         tanks: tanks,
       );
       if (found != null) {
+        applyDiveTimes(found, file.path);
         dives.addAll(found);
       }
     } on Object catch (e) {

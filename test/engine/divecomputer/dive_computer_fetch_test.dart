@@ -5,8 +5,8 @@
 // that is no success says.
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
@@ -112,6 +112,7 @@ class FakeDownload implements DiveDownload {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
   late LogStore store;
   late FakeRadio radio;
@@ -285,6 +286,7 @@ void main() {
       ..near = [perdix];
     c.lookForComputers();
     expect(c.looking, isTrue);
+    expect(c.computerStatus, 'Searching - keep dive computer on and close.');
     await Future<void>.delayed(Duration.zero);
     // Listed once.
     expect(c.nearby, [perdix]);
@@ -292,7 +294,18 @@ void main() {
     expect(c.looking, isFalse);
     expect(c.computerStatus, '');
 
+    // The screen kept on while it downloads, as for a run, and let go.
+    final screen = <Object?>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('uwmedia/screen');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      screen.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await c.downloadFrom(perdix);
+    expect(screen, [true, false]);
     expect(c.downloading, isFalse);
     expect(c.computerStatus, '1 dive downloaded from Perdix 2.');
     expect(changed, hasLength(1));

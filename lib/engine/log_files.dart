@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/model/dive_choice.dart';
+import 'package:uwmedia_app/core/model/dive_times.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 
 /// The dives read and the warnings, one per file that could not be read
@@ -23,8 +24,14 @@ typedef LogRead = ({List<Dive> dives, List<String> warnings});
 typedef FileDives = ({List<Dive>? dives, String? reason, String? raw});
 
 /// The dives of the log at [path], each knowing its file; [tanks] names
-/// the tank sensors.
-FileDives parseLogFileAt(String path, TankConfig tanks) {
+/// the tank sensors. Each dive at the time set for it by hand in its
+/// folder ([diveTimesFile]); with [asLogged] as the computer logged it
+/// (the logs' index, which keeps the computer's times).
+FileDives parseLogFileAt(
+  String path,
+  TankConfig tanks, {
+  bool asLogged = false,
+}) {
   final List<Dive>? found;
   try {
     found = parseLogFile(path, File(path).readAsBytesSync(), tanks: tanks);
@@ -41,8 +48,67 @@ FileDives parseLogFileAt(String path, TankConfig tanks) {
         dive.logFilename = name;
       }
     }
+    if (!asLogged) {
+      applyDiveTimes(found, path);
+    }
   }
   return (dives: found, reason: null, raw: null);
+}
+
+/// The file in a folder of logs that holds the dives' starts set by hand
+/// (spec §10.153; hidden, so no log).
+const diveTimesFile = '.dive_times.json';
+
+final _timesRead = <String, (String, DiveTimes)>{};
+
+/// The starts set by hand in [folder]; none when there is no such file.
+/// Read again only when the file changed.
+DiveTimes diveTimesIn(String folder) {
+  final file = File(p.join(folder, diveTimesFile));
+  final String mark;
+  try {
+    final stat = file.statSync();
+    if (stat.type == FileSystemEntityType.notFound) {
+      return const DiveTimes();
+    }
+    mark = '${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+  } on FileSystemException {
+    return const DiveTimes();
+  }
+  if (_timesRead[file.path] case (final was, final times) when was == mark) {
+    return times;
+  }
+  DiveTimes times;
+  try {
+    times = DiveTimes.fromJson(jsonDecode(file.readAsStringSync()));
+  } on Object {
+    times = const DiveTimes();
+  }
+  _timesRead[file.path] = (mark, times);
+  return times;
+}
+
+/// [times] kept in [folder].
+void writeDiveTimes(String folder, DiveTimes times) {
+  Directory(folder).createSync(recursive: true);
+  final target = p.join(folder, diveTimesFile);
+  File('$target.new')
+    ..writeAsStringSync(jsonEncode(times.toJson()), flush: true)
+    ..renameSync(target);
+  _timesRead.remove(target);
+}
+
+/// The [dives] of the log at [path], as the computer logged them, moved
+/// to the starts set by hand in its folder.
+void applyDiveTimes(List<Dive> dives, String path) {
+  final times = diveTimesIn(p.dirname(path));
+  if (times.isEmpty) {
+    return;
+  }
+  final name = p.basename(path);
+  for (final dive in dives) {
+    dive.shiftTime(times.shiftOf(name, dive.startTime));
+  }
 }
 
 /// What the files at [paths] gave, as [readLogs] says it: every dive, and

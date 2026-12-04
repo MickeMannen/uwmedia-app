@@ -99,5 +99,5 @@ flutter build apk --debug --target-platform "$target"
   'mkdir -p files && cp /data/local/tmp/perf_clip.mp4 files/'"
 
 flutter test integration_test/media_engine_test.dart -d "$serial" \
-  --no-uninstall \
+  --no-uninstall --dart-define=EMULATOR=true \
   --dart-define=CLIP="/data/data/$package/files/perf_clip.mp4"

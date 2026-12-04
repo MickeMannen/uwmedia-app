@@ -50,6 +50,11 @@ Future<String> _clipPath(WidgetTester tester) async {
 
 const _out = String.fromEnvironment('OUT');
 
+// On an Android emulator (tool/emu_engine_test.sh): its software HEVC
+// encoder writes no 1080p (Media3 falls back to 480x270, 0.2 fixing
+// FIX20), so the 1080p encodes of "every kind of encode" are H.264 there.
+const _emulator = bool.fromEnvironment('EMULATOR');
+
 // More clips for the fit, each optional: any sizes (a 4K one, one taken
 // upright with a rotation, one with sound an MP4 cannot hold).
 const _more = String.fromEnvironment('MORE');
@@ -502,6 +507,7 @@ void main() {
         frameWidth: clip.width,
         frameHeight: clip.height,
         bitrate: 8000000,
+        h264: _emulator,
         luts: [(seconds: 0.0, lut: _redStepLut(lutSize))],
       ),
     );
@@ -514,8 +520,18 @@ void main() {
     );
     expect(redAt, isNotNull, reason: 'the clip needs a red patch');
     expect(notRedAt, isNotNull, reason: 'the clip needs a green or blue patch');
+    // Read at the stepped picture's own scale: an encoder that cannot
+    // write the clip's size makes a smaller one (Media3's fallback; the
+    // Android emulator's software HEVC encoder wrote 480x270, which read
+    // at the clip's positions looked like a table gone wrong, 0.2 fixing
+    // FIX20). The size is the fit test's to check, not this one's.
+    debugPrint('stepped ${step.width}x${step.height}');
     for (final ((x, y), want) in [(redAt!, 255), (notRedAt!, 0)]) {
-      final (r, g, b) = _pixel(step, x, y);
+      final (r, g, b) = _pixel(
+        step,
+        x * step.width ~/ big.width,
+        y * step.height ~/ big.height,
+      );
       debugPrint(
         'source at ($x, $y) ${_pixel(big, x, y)} (small $sr $sg $sb) '
         'stepped $r $g $b',
@@ -549,6 +565,7 @@ void main() {
         frameWidth: clip.width,
         frameHeight: clip.height,
         bitrate: 8000000,
+        h264: _emulator,
         luts: [
           (seconds: 0.0, lut: _flatLut(lutSize, 255, 0, 0)),
           (seconds: 2.0, lut: _flatLut(lutSize, 0, 0, 255)),
@@ -569,7 +586,7 @@ void main() {
     debugPrint('timed $result progress $percents');
     final out = await engine.probe(timed);
     expect((out.width, out.height), (1920, 1080));
-    expect(out.mime, 'video/hevc');
+    expect(out.mime, _emulator ? 'video/avc' : 'video/hevc');
     expect(out.durationSeconds, closeTo(clip.durationSeconds, 0.2));
 
     bool red((int, int, int) c) => c.$1 > 180 && c.$2 < 70 && c.$3 < 70;
@@ -602,6 +619,7 @@ void main() {
         frameWidth: clip.width,
         frameHeight: clip.height,
         bitrate: 8000000,
+        h264: _emulator,
         part: (start: 1.0, end: 3.5),
         luts: [
           (seconds: 0.0, lut: _flatLut(lutSize, 255, 0, 0)),
@@ -645,7 +663,11 @@ void main() {
         );
     debugPrint('convert $lines ${File(small).lengthSync()} bytes');
     final converted = await engine.probe(small);
-    expect((converted.width, converted.height), (854, 480));
+    // A conversion is HEVC, which the emulator writes no wider than 512
+    // (it made 512x288 of this).
+    if (!_emulator) {
+      expect((converted.width, converted.height), (854, 480));
+    }
     final seconds = converted.durationSeconds;
     expect(File(small).lengthSync() * 8 / seconds, lessThan(4000000));
     expect(
@@ -661,6 +683,7 @@ void main() {
         output: stopped,
         frameWidth: clip.width,
         frameHeight: clip.height,
+        h264: _emulator,
         luts: [(seconds: 0.0, lut: _flatLut(lutSize, 0, 255, 0))],
       ),
     );

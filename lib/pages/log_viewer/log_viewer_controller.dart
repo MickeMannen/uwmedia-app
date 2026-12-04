@@ -72,9 +72,10 @@ Future<LogListing> _listIndexed(List<String> paths, TankConfig tanks) async {
         ? LogIndex.inFolder(folder)
         : LogIndex.cached(folder);
     final entries = await indexLogsOffThread(files, tanks, index);
+    final times = diveTimesIn(folder);
     for (final path in files) {
       final entry = entries[path]!;
-      dives.addAll(entryDives(path, entry));
+      dives.addAll(entryDives(path, entry, times));
       if (entry['warning'] case final String warning) {
         warnings.add(warning);
       }

@@ -49,6 +49,7 @@ import 'package:uwmedia_app/core/util/py_round.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
+import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/template_files.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
@@ -174,6 +175,9 @@ abstract interface class DesignerMedia {
       if ((dive.logFilename ?? '').isEmpty) {
         dive.logFilename = name;
       }
+    }
+    if (dives != null) {
+      applyDiveTimes(dives, path);
     }
     return (dives: dives, error: null);
   } on FormatException catch (e) {

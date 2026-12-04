@@ -146,6 +146,78 @@ void main() {
     skip: !canLockFiles,
   );
 
+  test('a start set by hand (spec §10.153): the list, the matching and '
+      'every read take the dive there; the log and its index stay as the '
+      'computer wrote them', () async {
+    final store = LogStore(Directory(kept));
+    final logged = naive(2026, 11, 10, 9);
+    final bytes = File(p.join(kept, 'alone.uddf')).readAsBytesSync();
+    store.setDiveTime('alone.uddf', logged, const Duration(hours: -1));
+
+    final listed = store
+        .summaries(TankConfig())
+        .dives
+        .singleWhere((d) => d.file == 'alone.uddf');
+    expect(listed.start, naive(2026, 11, 10, 8));
+    expect(listed.logged, logged);
+    // The log as it was, and the index with the computer's time.
+    expect(File(p.join(kept, 'alone.uddf')).readAsBytesSync(), bytes);
+    expect(
+      File(p.join(kept, logIndexFile)).readAsStringSync(),
+      contains('2026-11-10T09:00:00'),
+    );
+
+    // A run matches its files at the new time, and reads the dive there.
+    final cache = DiveCache();
+    Future<DiveLibrary> library() async => DiveLibrary(
+      (await loadDiveLibrary(TankConfig(), kept: kept)).dives.index,
+      TankConfig(),
+      cache: cache,
+    );
+    var dive = await (await library()).diveAt(naive(2026, 11, 10, 8, 5));
+    expect(dive!.logFilename, 'alone.uddf');
+    expect(dive.startTime, naive(2026, 11, 10, 8));
+    expect(dive.waypoints.first.timestamp.hour, 8);
+    expect(await (await library()).diveAt(naive(2026, 11, 10, 9, 30)), isNull);
+    // Color's read of a folder, and a read as logged.
+    expect(
+      loadDiveLogs(
+        kept,
+        TankConfig(),
+      ).dives.singleWhere((d) => d.logFilename == 'alone.uddf').startTime,
+      naive(2026, 11, 10, 8),
+    );
+    final path = p.join(kept, 'alone.uddf');
+    expect(
+      parseLogFileAt(
+        path,
+        TankConfig(),
+        asLogged: true,
+      ).dives!.single.startTime,
+      logged,
+    );
+
+    // Put back: the cache reads the log again, at the computer's time.
+    store.setDiveTime('alone.uddf', logged, Duration.zero);
+    expect(store.diveTimes().isEmpty, isTrue);
+    dive = await (await library()).diveAt(naive(2026, 11, 10, 9, 5));
+    expect(dive!.startTime, logged);
+    expect(
+      store
+          .summaries(TankConfig())
+          .dives
+          .singleWhere((d) => d.file == 'alone.uddf')
+          .start,
+      logged,
+    );
+
+    // The logs deleted, the time set by hand stays: a log fetched again
+    // comes at it.
+    store.setDiveTime('alone.uddf', logged, const Duration(hours: 1));
+    store.removeAll();
+    expect(store.diveTimes().shiftOf('alone.uddf', logged).inHours, 1);
+  });
+
   test('only the matched log is read in full', () async {
     final parsed = <String>[];
     final cache = DiveCache(

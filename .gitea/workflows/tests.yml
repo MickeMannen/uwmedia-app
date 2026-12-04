@@ -188,12 +188,11 @@ jobs:
         run: tool/sim_engine_test.sh
 
       # The same on an Android emulator (owner, 2026-12-03), from the SDK
-      # in ~/sdk on the Mac mini. Its colour LUT case fails on the
-      # emulator (0.2 fixing FIX20) while the phones correct their
-      # videos: kept from failing the job until that is understood.
+      # in ~/sdk on the Mac mini. Its 1080p encodes are H.264 there: the
+      # emulator's HEVC encoder writes nothing wider than 512 (0.2 fixing
+      # FIX20).
       - name: The phones' engine on an Android emulator
         if: ${{ github.event_name == 'schedule' && !cancelled() }}
-        continue-on-error: true
         run: tool/emu_engine_test.sh
 
       # The Mac App Store variant (spec §10.74: no ffmpeg, no exiftool,

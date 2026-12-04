@@ -15,6 +15,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
@@ -185,12 +186,14 @@ class DiveCache {
   }
 
   // What a file's dives depend on: its size and time (a file that is gone
-  // or cannot be looked at has a mark of its own).
+  // or cannot be looked at has a mark of its own), and the starts set by
+  // hand for its dives (spec §10.153).
   static String _fileMark(String path) {
+    final times = diveTimesIn(p.dirname(path)).markOf(p.basename(path));
     try {
       final stat = File(path).statSync();
       return '${stat.type}\t${stat.size}\t'
-          '${stat.modified.microsecondsSinceEpoch}';
+          '${stat.modified.microsecondsSinceEpoch}\t$times';
     } on FileSystemException {
       return 'gone';
     }

@@ -4,6 +4,28 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.4] - 2026-12-04
+
+### Known issues
+
+- Resize, "Share…" (iPhone): WeChat shows a shared copy as a document
+  in the chat, not as a video. Until it is fixed, send it from Photos
+  inside WeChat; the copy is saved there too. WhatsApp is not affected.
+
+### Added
+
+- Dive Logs: tap a dive to set its start, an hour either way or to a
+  date and time, for a computer whose clock was wrong (a summer time not
+  set). Photos and videos are matched at the new time, and the log
+  itself stays as the computer wrote it, so a new download keeps the
+  correction. "Back to the computer's time" undoes it.
+
+### Changed
+
+- Dive Logs, download from a dive computer over Bluetooth: the screen
+  stays on while the dives come in, so the phone no longer locks itself
+  and stops the download. Shorter texts on how to start it.
+
 ## [0.2.3] - 2026-12-03
 
 ### Known issues

@@ -12,7 +12,9 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/garmin/garmin_personal.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/dive_times.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
+import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_index.dart';
@@ -36,6 +38,10 @@ String importSummary(LogImport done) =>
 typedef DiveSummary = ({
   String file,
   DateTime start,
+
+  /// The start as the computer logged it; [start] where none was set by
+  /// hand (spec §10.153).
+  DateTime logged,
   int seconds,
   double maxDepth,
   String device,
@@ -82,7 +88,11 @@ class LogStore {
   /// (`log_index.dart`).
   LogSummaries summaries(TankConfig tanks) {
     final paths = files();
-    return _summariesOf(paths, indexLogs(paths, tanks, _index));
+    return _summariesOf(
+      paths,
+      indexLogs(paths, tanks, _index),
+      diveTimesIn(folder.path),
+    );
   }
 
   /// [summaries], the logs not yet known parsed on other isolates,
@@ -98,7 +108,7 @@ class LogStore {
       logsOnly: true,
       onProgress: onProgress,
     );
-    return _summariesOf(paths, entries);
+    return _summariesOf(paths, entries, diveTimesIn(folder.path));
   }
 
   LogIndex get _index => LogIndex.inFolder(folder.path);
@@ -106,6 +116,7 @@ class LogStore {
   static LogSummaries _summariesOf(
     List<String> paths,
     Map<String, Map<String, dynamic>> entries,
+    DiveTimes times,
   ) {
     final dives = <DiveSummary>[];
     final copies = <DiveCopy>[];
@@ -113,12 +124,13 @@ class LogStore {
     for (final path in paths) {
       final entry = entries[path]!;
       final name = p.basename(path);
-      for (final (i, found) in entryDives(path, entry).indexed) {
+      for (final (i, found) in entryDives(path, entry, times).indexed) {
         final dive =
             (entry['dives'] as List<dynamic>)[i] as Map<String, dynamic>;
         dives.add((
           file: name,
           start: found.start,
+          logged: parseNaive(dive['start'] as String),
           seconds: dive['seconds'] as int,
           maxDepth: (dive['max_depth'] as num).toDouble(),
           device: dive['device'] as String,
@@ -190,6 +202,7 @@ class LogStore {
             ? (
                 file: dive.file,
                 start: dive.start,
+                logged: dive.logged,
                 seconds: dive.seconds,
                 maxDepth: dive.maxDepth,
                 device: dive.device,
@@ -240,6 +253,14 @@ class LogStore {
 
   /// Whether a log named [name] is kept.
   bool has(String name) => File(p.join(folder.path, name)).existsSync();
+
+  /// The dives' starts set by hand (spec §10.153).
+  DiveTimes diveTimes() => diveTimesIn(folder.path);
+
+  /// The dive of [file] that the computer started at [logged] moved by
+  /// [by] (from that start: zero puts it back).
+  void setDiveTime(String file, DateTime logged, Duration by) =>
+      writeDiveTimes(folder.path, diveTimes().moved(file, logged, by));
 
   /// A log written by the app itself ([text], under [name]) kept; a log
   /// of that name is replaced.

@@ -123,9 +123,10 @@ Future<LoadedLibrary> loadDiveLibrary(
       onProgress: onProgress,
     );
     final ofDir = <DiveEntry>[];
+    final times = diveTimesIn(dir);
     for (final path in paths) {
       final entry = found[path]!;
-      ofDir.addAll(entryDives(path, entry));
+      ofDir.addAll(entryDives(path, entry, times));
       if (entry['log'] == true && !entry.containsKey('raw')) {
         logs++;
       }

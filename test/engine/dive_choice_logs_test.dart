@@ -11,6 +11,7 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
@@ -174,6 +175,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('unuse petrel.uddf')), findsOneWidget);
     expect(find.byKey(const ValueKey('use x50i.uddf')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('the page: a dive\'s start set by hand, an hour later, and '
+      'back (spec §10.153)', (tester) async {
+    tester.view.physicalSize = const Size(700, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: false),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+      dataDir: () => tmp,
+      secrets: MemorySecretStore(),
+    );
+    final folder = p.join(tmp.path, logStoreFolder);
+    Directory(p.join(tmp.path, 'kept')).renameSync(folder);
+    Future<void> wait() => tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 600)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(body: DiveLogsPage(services: services)),
+      ),
+    );
+    await wait();
+    await tester.pumpAndSettle();
+    final row = find.byKey(
+      const ValueKey('dive alone.uddf 2026-11-10T09:00:00'),
+    );
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.text('Start of the dive'), findsOneWidget);
+    expect(find.text('The computer logged 2026-11-10 09:00'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dive start later')));
+    await tester.pump();
+    expect(find.text('2026-11-10 10:00'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dive start save')));
+    await tester.pump();
+    // The list read again (a bar that moves meanwhile).
+    await wait();
+    await tester.pump();
+    await wait();
+    await tester.pumpAndSettle();
+    expect(
+      LogStore(Directory(folder))
+          .diveTimes()
+          .shiftOf('alone.uddf', naive(2026, 11, 10, 9)),
+      const Duration(hours: 1),
+    );
+    expect(
+      find.textContaining('2026-11-10 10:00 (set by hand)'),
+      findsOneWidget,
+    );
+
+    // Back to the computer's time: nothing kept for it.
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('dive start logged')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('dive start save')));
+    await tester.pump();
+    // The list read again (a bar that moves meanwhile).
+    await wait();
+    await tester.pump();
+    await wait();
+    await tester.pumpAndSettle();
+    expect(LogStore(Directory(folder)).diveTimes().isEmpty, isTrue);
+    expect(find.textContaining('(set by hand)'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
