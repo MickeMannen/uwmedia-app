@@ -70,8 +70,9 @@ UWMedia for Android is in a closed test on Google Play before it can be
 released there, and Google asks for at least 12 testers who keep it for
 14 days. To join:
 
-1. Join the group [uwmedia-testers](https://groups.google.com/g/uwmedia-testers)
-   with the Google account you use on your phone.
+1. Send an email to [contact@uwmedia.app](mailto:contact@uwmedia.app)
+   from (or naming) the Google account you use on your phone, and you
+   are added to the testers.
 2. Open [the test's page on Google Play](https://play.google.com/apps/testing/org.christersson.uwmedia),
    signed in with the same account, and press "Become a tester".
 3. Install UWMedia from Google Play, and keep it installed for at least
