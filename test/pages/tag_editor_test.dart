@@ -237,8 +237,6 @@ void main() {
     expect(c.statusText, 'Updated timezone for 3 files. Failed: 1.');
     expect(exif.writes['b.MP4'], {
       'QuickTime:CreationDate': '2026:03:14 04:30:00-05:00',
-      'QuickTime:Timezone': '-05:00',
-      'QuickTime:TimeZone': '-05:00',
       'EXIF:DateTimeOriginal': '2026:03:14 04:30:00',
       'EXIF:CreateDate': '2026:03:14 04:30:00',
     });

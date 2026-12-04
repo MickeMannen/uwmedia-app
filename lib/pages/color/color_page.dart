@@ -1093,10 +1093,18 @@ class _ColorPageState extends State<ColorPage> {
             key: const ValueKey('follow subject'),
             onPressed: _followSubject,
             icon: Icon(
-              c.subjectBox == null ? Icons.center_focus_weak : Icons.check,
+              c.hasSubject ? Icons.check : Icons.center_focus_weak,
               size: 18,
             ),
             label: const Text('Follow a subject…'),
+          ),
+        // The way to drop it again (owner on the iPhone, 2026-12-04).
+        if (c.canFollowSubject && c.hasSubject)
+          TextButton.icon(
+            key: const ValueKey('follow subject off'),
+            onPressed: c.stopFollowingSubject,
+            icon: const Icon(Icons.close, size: 18),
+            label: const Text('Stop following'),
           ),
       ],
     );

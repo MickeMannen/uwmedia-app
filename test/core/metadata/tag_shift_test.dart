@@ -42,8 +42,6 @@ void main() {
         'QuickTime:CreationDate': '2026:05:21 05:58:22+02:00',
         'QuickTime:CreateDate': '2026:05:21 03:58:22',
         'QuickTime:TrackCreateDate': '2026:05:21 03:58:22',
-        'QuickTime:Timezone': '+02:00',
-        'QuickTime:TimeZone': '+02:00',
       },
     );
   });

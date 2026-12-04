@@ -59,6 +59,35 @@ void main() {
     expect(await tools.hardwareEncoders(), isEmpty);
   });
 
+  test("Intel's encoder tried again without its low-power mode (0.2 "
+      'fixing FIX13)', () async {
+    // An ffmpeg as on the Intel PC: every hardware encoder refused, and
+    // Intel's opens only with `-low_power 0`.
+    final dir = Directory.systemTemp.createTempSync('uwmedia_qsv');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final fake = File(p.join(dir.path, 'ffmpeg'))
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'case "\$*" in\n'
+        '  *"hevc_qsv -low_power 0"*) exit 0 ;;\n'
+        '  *) echo "Low power mode is unsupported" >&2; exit 1 ;;\n'
+        'esac\n',
+      );
+    Process.runSync('chmod', ['+x', fake.path]);
+    final tools = FfmpegTools(
+      ffmpeg: fake.path,
+      ffprobe: null,
+      os: EngineOs.windows,
+    );
+    expect(await tools.hardwareEncoders(), {encoderQsvFullPower});
+    expect(await tools.encoder(hwAccel: true), encoderQsvFullPower);
+    expect(
+      await tools.encoderLine(hwAccel: true),
+      'Videos: FFmpeg with hevc_qsv (low_power 0) (opens here: hevc_qsv '
+      '(low_power 0))',
+    );
+  }, skip: Platform.isWindows ? 'a shell script stands for ffmpeg' : null);
+
   group('with ffmpeg', () {
     late Directory tmp;
     late FfmpegTools tools;

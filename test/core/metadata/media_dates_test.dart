@@ -367,7 +367,7 @@ void main() {
         } else {
           expect(
             timezoneTagsAfterCopy(meta, forcedTzMinutes: forced),
-            want,
+            want == null ? null : _withoutZoneTags(want),
             reason: '$c',
           );
         }
@@ -421,7 +421,7 @@ void main() {
             mode: c['mode'] as String,
             tzMinutes: c['minutes'] as int,
           ),
-          want == false ? isNull : want,
+          want == false ? isNull : _withoutZoneTags(want),
           reason: '$c',
         );
       }
@@ -447,3 +447,10 @@ void main() {
     });
   });
 }
+
+/// Python's answer without the two timezone tags exiftool cannot write,
+/// which the port no longer asks for (spec §10.23 f).
+Map<String, dynamic> _withoutZoneTags(Object? want) => {
+  for (final MapEntry(:key, :value) in (want! as Map<String, dynamic>).entries)
+    if (key != 'QuickTime:Timezone' && key != 'QuickTime:TimeZone') key: value,
+};

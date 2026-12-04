@@ -179,7 +179,8 @@ void main() {
       final tags = timezoneTagsAfterCopy(sony.tags, forcedTzMinutes: -210)!;
       expect(tags['QuickTime:CreationDate'], '2025:10:19 10:21:31-03:30');
       final rewrite = sony.write(tags);
-      expect(rewrite.ignored, ['QuickTime:Timezone', 'QuickTime:TimeZone']);
+      // Nothing it cannot write is asked for any more (spec §10.23 f).
+      expect(rewrite.ignored, isEmpty);
       final after = Mp4Movie.read(MemoryBytes(rewrite.apply(sony.source)));
       expect(timezoneOffsetMinutes(after.tags), -210);
       expect(localCreationDate(after.tags), naive(2025, 10, 19, 10, 21, 31));

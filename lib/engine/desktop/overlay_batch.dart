@@ -480,8 +480,6 @@ class OverlayBatch {
           'QuickTime:CreationDate': '$local+00:00',
           'QuickTime:TrackCreateDate': local,
           'QuickTime:MediaCreateDate': local,
-          'QuickTime:Timezone': '+00:00',
-          'QuickTime:TimeZone': '+00:00',
           'EXIF:DateTimeOriginal': local,
           'EXIF:CreateDate': local,
         });

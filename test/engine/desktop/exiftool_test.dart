@@ -146,9 +146,9 @@ void main() {
       expect(meta['QuickTime:Make'], 'Sony');
       expect(meta['QuickTime:Model'], 'ILCE-6700');
       expect(meta['QuickTime:Software'], 'UWMedia');
-      // exiftool has no QuickTime:Timezone to write (spec §10.23a) and
-      // says so; the rest is written.
-      expect(messages.join('\n'), contains('TimeZone'));
+      // No timezone tag is asked for, as exiftool cannot write one, so
+      // there is no warning about it (spec §10.23 f).
+      expect(messages.join('\n'), isNot(contains('TimeZone')));
 
       // Another timezone than the source's own.
       await exiftool.copyAll(source, dest, forcedTzMinutes: -210);

@@ -94,7 +94,7 @@ app.*.map.json
 /.flutter-plugins
 
 # The README's pictures (reviewed by the owner, 2026-11-19)
-!docs/images/*.jpg
+!docs/images/v0.1.x/*.jpg
 
 # Machine-local settings and notes, never in git: tool/local.env
 # (TEST_DATA_HOST for tool/test_data_sync.sh) and docs/local-ci.private.md

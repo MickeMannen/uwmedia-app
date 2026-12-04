@@ -70,11 +70,7 @@ class Exiftool {
       if (result == null) {
         throw const EngineException(exiftoolMissingMessage);
       }
-      messages.addAll(
-        const LineSplitter()
-            .convert(result.stderr)
-            .where((line) => line.trim().isNotEmpty),
-      );
+      messages.addAll(exiftoolMessages(result.stderr));
     }
 
     await step(exiftoolSoftwareArgs(dest, version, video: isVideoPath(dest)));
@@ -203,11 +199,7 @@ class Exiftool {
       if (result == null) {
         throw const EngineException(exiftoolMissingMessage);
       }
-      messages.addAll(
-        const LineSplitter()
-            .convert(result.stderr)
-            .where((line) => line.trim().isNotEmpty),
-      );
+      messages.addAll(exiftoolMessages(result.stderr));
     }
     // Last, over what was copied from the source: the app's own tags.
     messages.addAll(await writeAppTags(dest));

@@ -4,6 +4,31 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.5] - 2026-12-04
+
+### Added
+
+- Color, the log: each video a run writes is noted with its size, length
+  and bit rate beside the source's, so a problem report shows what was
+  written without asking.
+
+### Fixed
+
+- Color, Follow a subject: a subject once set can be taken away again.
+  "Stop following" beside "Follow a subject…" drops the subject and its
+  keyframes and writes the video as shot, the whole picture; before,
+  only the guide's "Start over" cleared it, and its "Cancel" undid that.
+- Windows, FFmpeg on a PC with Intel graphics: when Intel's HEVC encoder
+  refuses ffmpeg's default "low power" mode, it is tried once more
+  without it before falling back to software. Where it still refuses,
+  Windows' own engine (Settings, Video engine) is the fast choice.
+- Color, the log of a run on the system's own engine named FFmpeg's
+  encoder as if FFmpeg wrote the videos; it now names the engine.
+- Color, Overlay, Resize and Tag Editor (desktop): the log no longer
+  warns "QuickTime:TimeZone doesn't exist or isn't writable" twice after
+  every video, nor repeats exiftool's "ExtractEmbedded option may find
+  more tags" hint. The date with its time zone is written as before.
+
 ## [0.2.4] - 2026-12-04
 
 ### Known issues

@@ -111,7 +111,11 @@ class FfmpegTools {
     () async => {
       if (os == EngineOs.windows)
         for (final encoder in windowsHardwareEncoders)
-          if (await _opens(encoder)) encoder,
+          if (await _opens(encoder))
+            encoder
+          // Intel's again without its low-power mode (0.2 fixing FIX13).
+          else if (encoder == encoderQsv && await _opens(encoderQsvFullPower))
+            encoderQsvFullPower,
     },
   );
 

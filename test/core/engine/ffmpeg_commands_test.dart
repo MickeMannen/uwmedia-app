@@ -60,11 +60,33 @@ void main() {
       expect(pick({encoderQsv}), encoderQsv);
       expect(pick({encoderNvenc, encoderAmf}), encoderNvenc);
       expect(pick({}), encoderSoftware);
+      // Intel's without its low-power mode (0.2 fixing FIX13): after the
+      // others, and given to ffmpeg with the option.
+      expect(pick({encoderQsvFullPower}), encoderQsvFullPower);
+      expect(pick({encoderAmf, encoderQsvFullPower}), encoderAmf);
+      expect(videoCodecArgs(encoderQsvFullPower), [
+        '-vcodec',
+        'hevc_qsv',
+        '-low_power',
+        '0',
+      ]);
+      expect(videoCodecArgs(encoderNvenc), ['-vcodec', encoderNvenc]);
+      expect(videoCodecArgs(h264EncoderFor(encoderQsvFullPower)), [
+        '-vcodec',
+        'h264_qsv',
+        '-low_power',
+        '0',
+      ]);
+      expect(
+        encoderProbeArgs(encoderQsvFullPower),
+        containsAllInOrder(['-vcodec', 'hevc_qsv', '-low_power', '0']),
+      );
+      expect(qualityArgs(encoderQsvFullPower), qualityArgs(encoderQsv));
       expect(qualityArgs(encoderAmf), isNotEmpty);
       expect(qualityArgs(encoderQsv), isNotEmpty);
       expect(
         encoderProbeArgs(encoderAmf),
-        containsAllInOrder(['-c:v', encoderAmf]),
+        containsAllInOrder(['-vcodec', encoderAmf]),
       );
       // Elsewhere what is available changes nothing.
       expect(

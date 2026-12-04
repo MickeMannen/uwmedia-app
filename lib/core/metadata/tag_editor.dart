@@ -224,8 +224,6 @@ Map<String, String>? batchTimezoneUpdates({
   if (const ['.mp4', '.mov', '.m4v'].contains(pySuffix(path).toLowerCase())) {
     return {
       'QuickTime:CreationDate': localText + offset,
-      'QuickTime:Timezone': offset,
-      'QuickTime:TimeZone': offset,
       'EXIF:DateTimeOriginal': localText,
       'EXIF:CreateDate': localText,
     };
@@ -350,10 +348,6 @@ Map<String, String>? retimeUpdates({
           updates[tag] = utcText;
         }
       }
-    }
-    if (tzMinutes != null) {
-      updates['QuickTime:Timezone'] = tzIso(tzMinutes);
-      updates['QuickTime:TimeZone'] = tzIso(tzMinutes);
     }
   } else if (tzMinutes != null) {
     for (final tag in const [

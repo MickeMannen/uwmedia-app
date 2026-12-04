@@ -21,6 +21,7 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/engine/space_estimate.dart';
+import 'package:uwmedia_app/core/engine/written_note.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
@@ -497,9 +498,19 @@ class ColorBatch {
     Directory(outputDir).createSync(recursive: true);
     if (files.any(isVideoPath)) {
       // Which encoder, and why (0.2 fixing FIX13): read from a report.
+      // With the system's engine chosen its runs write the videos; the
+      // line said FFmpeg's encoder there (the Intel PC, 2026-12-04).
+      final ffmpegLine = await tools.ffmpeg.encoderLine(
+        hwAccel: settings.hwAccel,
+      );
       AppLog.note(
         'Color',
-        await tools.ffmpeg.encoderLine(hwAccel: settings.hwAccel),
+        native == null
+            ? ffmpegLine
+            : nativeFallback
+            ? "Videos: the system's own engine; one it cannot take: "
+                  '${ffmpegLine.replaceFirst('Videos: ', '')}'
+            : "Videos: the system's own engine",
       );
     }
 
@@ -544,6 +555,12 @@ class ColorBatch {
         );
       }
       results.add(result);
+      final written = result.path;
+      if (result.status == FileStatus.done &&
+          written != null &&
+          isVideoPath(written)) {
+        await _noteWritten(file, written);
+      }
       listener.finished(results.length, files.length, result);
     }
 
@@ -590,6 +607,34 @@ class ColorBatch {
     } on FileSystemException {
       return false;
     }
+  }
+
+  // The video written from [source] in the log: its size, length and
+  // bit rate beside the source's (owner, 2026-12-04). A value that
+  // cannot be read is left out; the run never fails for it.
+  Future<void> _noteWritten(String source, String written) async {
+    Future<T?> read<T>(Future<T> Function() ask) async {
+      try {
+        return await ask();
+      } on Object {
+        return null;
+      }
+    }
+
+    final bytes = await read(() => File(written).length());
+    if (bytes == null) {
+      return;
+    }
+    AppLog.note(
+      'Color',
+      writtenNote(
+        p.basename(written),
+        bytes: bytes,
+        seconds: await read(() => tools.ffmpeg.duration(written)),
+        bitrate: await read(() => tools.ffmpeg.bitrate(written)),
+        sourceBitrate: await read(() => tools.ffmpeg.bitrate(source)),
+      ),
+    );
   }
 
   Future<FileResult> _processFile(

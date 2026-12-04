@@ -1915,6 +1915,37 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   double _subjectSmoothness = subjectSmoothness;
   Followed _subjectFollowed = const Followed();
 
+  /// Whether a subject is set for the video shown: a box, keyframes or
+  /// what following gave.
+  bool get hasSubject =>
+      _subjectOf != null &&
+      _subjectOf == _videoPath &&
+      (_subjectBox != null ||
+          _subjectTrack.isNotEmpty ||
+          !_subjectFollowed.isEmpty);
+
+  /// Following dropped from the page (owner on the iPhone, 2026-12-04:
+  /// the stage's "Start over" is undone by its "Cancel", and nothing on
+  /// the page took it away): the subject's box, the keyframes, what
+  /// following gave, and the window they shaped; the video is written
+  /// as shot again, the whole picture.
+  void stopFollowingSubject() {
+    if (_running) {
+      return;
+    }
+    _subjectBox = null;
+    _subjectAt = null;
+    _subjectTrack = CropTrack();
+    _subjectSmoothness = subjectSmoothness;
+    _subjectFollowed = const Followed();
+    _subjectOf = null;
+    if (canShape) {
+      pictureShape = ShareShape.asShot;
+      clearCrop();
+    }
+    notifyListeners();
+  }
+
   /// The stage for the video shown, standing where the preview stands,
   /// or at the start of the part the run keeps when the preview stands
   /// at its end: nothing comes after that to follow a subject through,

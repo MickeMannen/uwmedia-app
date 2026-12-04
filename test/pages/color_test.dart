@@ -1499,6 +1499,21 @@ void main() {
     expect(made.pictureShape, ShareShape.squareCropped);
     expect(made.subjectBox, isNull);
     expect(made.subjectTrack.keyframes, track.keyframes);
+
+    // "Stop following" on the page drops it all (owner, 2026-12-04):
+    // the keyframes, and the shape back to as shot, the whole picture.
+    expect(made.hasSubject, isTrue);
+    const off = ValueKey('follow subject off');
+    await tester.ensureVisible(find.byKey(off));
+    await tester.tap(find.byKey(off));
+    await real();
+    await _settleReal(tester);
+    expect(made.hasSubject, isFalse);
+    expect(made.subjectTrack.isEmpty, isTrue);
+    expect(made.pictureShape, ShareShape.asShot);
+    expect(made.cropSize, 1);
+    expect(find.byKey(off), findsNothing);
+    expect(find.byKey(button), findsOneWidget);
   });
 
   testWidgets('Apple Photos as the source and the output (spec §10.50)', (

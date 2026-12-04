@@ -29,6 +29,31 @@ const encoderQsv = 'hevc_qsv';
 /// Python only tries NVENC).
 const windowsHardwareEncoders = [encoderNvenc, encoderAmf, encoderQsv];
 
+/// Intel's encoder with its low-power mode off (0.2 fixing FIX13, the
+/// Intel PC's report of 2026-12-04: "Low power mode is unsupported").
+/// ffmpeg asks Intel's newer runtime for that mode by default, which the
+/// older graphics do not have for HEVC; there the encoder opens with
+/// `-low_power 0`. A name of the app's own: [videoCodecArgs] gives
+/// ffmpeg the encoder and the option.
+const encoderQsvFullPower = 'hevc_qsv$_lowPowerOff';
+const _lowPowerOff = ' (low_power 0)';
+
+/// What a run may choose on Windows, in order: [windowsHardwareEncoders],
+/// then Intel's with the low-power mode off.
+const _windowsChoices = [...windowsHardwareEncoders, encoderQsvFullPower];
+
+/// `-vcodec` and [encoder] as ffmpeg takes them; an encoder of
+/// [encoderQsvFullPower]'s kind (also the H.264 one that goes with it)
+/// with `-low_power 0`.
+List<String> videoCodecArgs(String encoder) => encoder.endsWith(_lowPowerOff)
+    ? [
+        '-vcodec',
+        encoder.substring(0, encoder.length - _lowPowerOff.length),
+        '-low_power',
+        '0',
+      ]
+    : ['-vcodec', encoder];
+
 /// A clip is sampled for its colour every this many seconds.
 const sampleSeconds = 2;
 
@@ -116,7 +141,7 @@ String chooseEncoder({
     return encoderVideoToolbox;
   }
   if (os == EngineOs.windows) {
-    return windowsHardwareEncoders.where(available.contains).firstOrNull ??
+    return _windowsChoices.where(available.contains).firstOrNull ??
         encoderSoftware;
   }
   return encoderSoftware;
@@ -174,8 +199,7 @@ List<String> encoderProbeArgs(String encoder) => [
   'color=c=black:s=256x256:d=0.1',
   '-frames:v',
   '1',
-  '-c:v',
-  encoder,
+  ...videoCodecArgs(encoder),
   '-f',
   'null',
   '-',
@@ -189,7 +213,7 @@ List<String> qualityArgs(String encoder) => switch (encoder) {
   encoderVideoToolbox => ['-q:v', '65'],
   encoderNvenc => ['-rc', 'vbr', '-cq', '20', '-b:v', '0'],
   encoderAmf => ['-rc', 'cqp', '-qp_i', '20', '-qp_p', '20'],
-  encoderQsv => ['-global_quality', '20'],
+  encoderQsv || encoderQsvFullPower => ['-global_quality', '20'],
   _ => ['-crf', '18'],
 };
 
@@ -688,8 +712,7 @@ FfmpegRun processVideoArgs({
       '-i',
       input,
       if (filter != null) ...['-filter_complex', filter],
-      '-vcodec',
-      encoder,
+      ...videoCodecArgs(encoder),
       if (hasBitrate) ...[
         '-b:v',
         bitrate!,
@@ -716,6 +739,7 @@ String h264EncoderFor(String encoder) => switch (encoder) {
   encoderNvenc => 'h264_nvenc',
   encoderAmf => 'h264_amf',
   encoderQsv => 'h264_qsv',
+  encoderQsvFullPower => 'h264_qsv$_lowPowerOff',
   _ => 'libx264',
 };
 
@@ -782,8 +806,7 @@ FfmpegRun shareVideoArgs({
     input,
     '-filter_complex',
     shareFilter(frame, sourceWidth, sourceHeight),
-    '-vcodec',
-    encoder,
+    ...videoCodecArgs(encoder),
     '-b:v',
     '${frame.bitrate}',
     '-map_metadata',
@@ -996,8 +1019,7 @@ List<String> colorOutputArgs({
       ? _tagging.where((arg) => arg != '-tag:v' && arg != 'hvc1')
       : _tagging,
   ...creationTimeArgs(creationDate, tzOffsetMins),
-  '-vcodec',
-  encoder,
+  ...videoCodecArgs(encoder),
   '-pix_fmt',
   tenBit && !h264 ? 'p010le' : 'yuv420p',
   '-acodec',
@@ -1174,8 +1196,7 @@ List<String> frameSinkArgs({
       '-vendor',
       'ap10',
     ] else ...[
-      '-vcodec',
-      encoder,
+      ...videoCodecArgs(encoder),
       '-pix_fmt',
       'yuv420p',
       '-tag:v',

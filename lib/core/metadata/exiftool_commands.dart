@@ -227,3 +227,15 @@ List<List<String>> copyAllCommands({
       ?exiftoolXmpArgs(dest, meta),
   ];
 }
+
+/// The lines of exiftool's [stderr] worth a place in the log: the empty
+/// ones and the hint "The ExtractEmbedded option may find more tags in the
+/// media data" left out. That hint is exiftool's on every camera video
+/// with data in its stream (Sony's, DJI's), and the app needs none of
+/// that data (owner, 2026-12-04; spec §10.23 f).
+List<String> exiftoolMessages(String stderr) => [
+  for (final line in stderr.split(RegExp(r'\r?\n')))
+    if (line.trim().isNotEmpty &&
+        !line.contains('The ExtractEmbedded option may find more tags'))
+      line,
+];

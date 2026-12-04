@@ -297,6 +297,16 @@ void main() {
             ),
           ),
         ]);
+        // The video written: its size, length and bit rate beside the
+        // source's (owner, 2026-12-04).
+        expect(autoLog.tail().where((line) => line.contains('written')), [
+          matches(
+            RegExp(
+              r'Reef[^:]*: written \d+\.\d MB, \d+\.\d s, '
+              r'\d+\.\d Mbit/s \(the source \d+\.\d Mbit/s\)$',
+            ),
+          ),
+        ]);
         AppLog.instance = null;
         expect(File(p.join(autoOut.path, 'Fish.jpg')).existsSync(), isTrue);
 

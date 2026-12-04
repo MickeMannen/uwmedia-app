@@ -23,10 +23,17 @@ void main() {
         customTags: (c['custom_tags'] as List<dynamic>?)?.cast<String>(),
       );
       // Python reads the source's tags again between the steps; the port
-      // reads them once, before the first.
+      // reads them once, before the first. Nor does it ask for the two
+      // timezone tags exiftool cannot write (spec §10.23 f).
       final want = [
         for (final call in (c['calls'] as List<dynamic>).cast<List<dynamic>>())
-          if (!call.contains('-j')) call,
+          if (!call.contains('-j'))
+            [
+              for (final arg in call)
+                if (!'$arg'.startsWith('-QuickTime:Timezone=') &&
+                    !'$arg'.startsWith('-QuickTime:TimeZone='))
+                  arg,
+            ],
       ];
       expect(c['result'], 'ok');
       expect(commands, want, reason: c['name'] as String);
@@ -54,6 +61,19 @@ void main() {
     expect(parseExiftoolJson('[]'), isNull);
     expect(parseExiftoolJson('{"a": 1}'), isNull);
     expect(namedTags(null, ['a', 'b']), {'a': '', 'b': ''});
+  });
+
+  test('the messages logged: not the ExtractEmbedded hint', () {
+    expect(
+      exiftoolMessages(
+        'Warning: [minor] The ExtractEmbedded option may find more tags in '
+        'the media data - C:\\clips\\a.MP4\r\n'
+        '\n'
+        'Warning: Sorry, Keys:Foo is not writable\n',
+      ),
+      ['Warning: Sorry, Keys:Foo is not writable'],
+    );
+    expect(exiftoolMessages(''), isEmpty);
   });
 
   test('writes', () {

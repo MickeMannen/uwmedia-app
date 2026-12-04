@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/engine/written_note.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
@@ -157,6 +158,9 @@ class MobileColorBatch {
           unique: unique,
           listener: listener,
         );
+        if (isVideoPath(target)) {
+          await _noteWritten(file, target);
+        }
         final keep = keepSingle && files.length == 1;
         var saved = false;
         try {
@@ -195,6 +199,35 @@ class MobileColorBatch {
       listener.message(place.savedText);
     }
     return results;
+  }
+
+  // The video written from [source] in the log: its size, length and
+  // bit rate beside the source's (owner, 2026-12-04). A value that
+  // cannot be read is left out; the run never fails for it.
+  Future<void> _noteWritten(String source, String written) async {
+    try {
+      final bytes = await File(written).length();
+      ClipInfo? out;
+      ClipInfo? from;
+      try {
+        out = await engine.probe(written);
+        from = await engine.probe(source);
+      } on Object {
+        // The size alone, then.
+      }
+      AppLog.note(
+        'Color',
+        writtenNote(
+          p.basename(written),
+          bytes: bytes,
+          seconds: out?.durationSeconds,
+          bitrate: out?.bitrate,
+          sourceBitrate: from?.bitrate,
+        ),
+      );
+    } on Object {
+      // Nothing to say.
+    }
   }
 
   // The output of [source] in [outputDir]; its path.

@@ -260,11 +260,9 @@ Map<String, String>? timezoneTagsAfterCopy(
   }
   final taken = localCreationDate(meta, fileModified: fileModified);
   final offset = tzIso(minutes);
-  return {
-    'QuickTime:CreationDate': pyStrftime(taken, tagDateFormat) + offset,
-    'QuickTime:Timezone': offset,
-    'QuickTime:TimeZone': offset,
-  };
+  // Python also wrote `QuickTime:Timezone` and `QuickTime:TimeZone`,
+  // which exiftool cannot write (spec §10.23 a, f).
+  return {'QuickTime:CreationDate': pyStrftime(taken, tagDateFormat) + offset};
 }
 
 /// The camera a photo or video is from, as its tags say it (the app's

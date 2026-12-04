@@ -7,9 +7,9 @@ shot. One app for Windows, macOS, Linux, iPhone and Android.
 
 | As shot | Colour corrected | With the dive and a watermark |
 |---|---|---|
-| ![The frame as shot: blue-green](docs/images/frame-original.jpg) | ![The same frame, colour corrected](docs/images/frame-corrected.jpg) | ![Corrected, with depth, temperature and a watermark](docs/images/frame-overlay.jpg) |
+| ![The frame as shot: blue-green](docs/images/v0.1.x/frame-original.jpg) | ![The same frame, colour corrected](docs/images/v0.1.x/frame-corrected.jpg) | ![Corrected, with depth, temperature and a watermark](docs/images/v0.1.x/frame-overlay.jpg) |
 
-![The Color page on macOS](docs/images/desktop-color.jpg)
+![The Color page on macOS](docs/images/v0.1.x/desktop-color.jpg)
 
 ## What it does
 
