@@ -110,6 +110,7 @@ void main() {
   late Directory tmp;
   late ConfigStore config;
   late BatchGate gate;
+  late RunningJobs jobs;
   late FakeEngine engine;
 
   OverlayGeneratorController controller({String? keptLogsDir}) {
@@ -140,7 +141,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('uwmedia_generator_');
     config = ConfigStore(() => Directory(p.join(tmp.path, 'config')));
-    gate = BatchGate();
+    gate = BatchGate(jobs: jobs = RunningJobs());
     engine = FakeEngine();
   });
 
@@ -229,6 +230,90 @@ void main() {
     c.dispose();
   });
 
+  test('the overlay list is kept over a restart (spec §10.156)', () async {
+    final own = File(p.join(tmp.path, 'Reef cam.json'))
+      ..writeAsStringSync('{}');
+    final c = controller();
+    await c.overlaysRestored;
+    expect(c.overlays, isEmpty);
+    c
+      ..selectBrand('garmin')
+      ..picker.selectComputer('mk3i')
+      ..picker.selectPage('main');
+    await c.addOverlay();
+    c
+      ..selectBrand(layoutCustom)
+      ..customPathText = own.path;
+    await c.addOverlay();
+    c.selectBrand('generic');
+    await c.addOverlay();
+    final labels = [for (final overlay in c.overlays) overlay.label];
+    expect(labels, hasLength(3));
+    expect(labels.first, 'garmin mk3i main single tank');
+    expect(labels[1], 'Reef cam');
+    final first = c.overlays.first.layoutPath;
+    final scaled = File(first).readAsStringSync();
+    // What is kept names no working copy.
+    expect(
+      jsonEncode(config.fields()[hudOverlaysField]),
+      isNot(contains(p.basename(p.dirname(first)))),
+    );
+    c.dispose();
+
+    // The next start: the three in their order, the template pages as
+    // working copies of their own at the same size, the user's file as
+    // it is; the picker on the overlay added last.
+    var next = controller();
+    await next.overlaysRestored;
+    expect([for (final overlay in next.overlays) overlay.label], labels);
+    expect(next.overlays.first.layoutPath, isNot(first));
+    expect(File(next.overlays.first.layoutPath).readAsStringSync(), scaled);
+    expect(next.overlays[1].layoutPath, own.path);
+    expect(File(next.overlays[2].layoutPath).existsSync(), isTrue);
+    expect(next.picker.selectedBrand, 'generic');
+    final again = next.overlays.first.layoutPath;
+    next.dispose();
+
+    // The working folders swept (a day after their last change): the
+    // list comes back all the same.
+    for (final dir in tmp.listSync().whereType<Directory>()) {
+      if (p.basename(dir.path).startsWith('uwmedia_qt_hud_')) {
+        dir.deleteSync(recursive: true);
+      }
+    }
+    expect(File(again).existsSync(), isFalse);
+    next = controller();
+    await next.overlaysRestored;
+    expect([for (final overlay in next.overlays) overlay.label], labels);
+    expect(File(next.overlays.first.layoutPath).readAsStringSync(), scaled);
+
+    // One removed is not there the next time.
+    next.removeOverlayAt(0);
+    next.dispose();
+    next = controller();
+    await next.overlaysRestored;
+    expect([
+      for (final overlay in next.overlays) overlay.label,
+    ], labels.skip(1));
+    next.dispose();
+
+    // The user's file gone, a template page no longer among the
+    // templates: each is passed over, the rest stays.
+    own.deleteSync();
+    final fields = config.fields();
+    config.setField(hudOverlaysField, [
+      {
+        'label': 'gone',
+        'choice': {'brand': 'garmin', 'computer': 'mk3i', 'page': 'no_such'},
+      },
+      ...fields[hudOverlaysField] as List,
+    ]);
+    next = controller();
+    await next.overlaysRestored;
+    expect([for (final overlay in next.overlays) overlay.label], [labels[2]]);
+    next.dispose();
+  });
+
   test('the source: a folder, one file, several picked', () {
     final c = controller()..sourceText = '/media';
     expect(c.sourceSummary, '/media');
@@ -309,6 +394,38 @@ void main() {
     await c.startOrStop();
     expect(engine.folderRuns.single.logsDir, '');
     expect(engine.folderRuns.single.keptLogsDir, kept.path);
+    c.dispose();
+  });
+
+  // The app's close asks about a run and stops it (spec §10.157).
+  test('a run is a job of the app: stopped with it, over after a '
+      'failure', () async {
+    final c = controller(keptLogsDir: keptLogs())
+      ..outputText = '/out'
+      ..overlays.add((label: 'one', layoutPath: '/l/one.json'))
+      ..setSourceFiles(['/media/a.mp4', '/media/b.mp4']);
+    expect(jobs.names, isEmpty);
+    engine.hold = Completer<void>();
+    final run = c.startOrStop();
+    await pumpEventQueue();
+    expect(jobs.names, [overlayGeneratorPage]);
+    await jobs.stopAll();
+    await run;
+    expect(engine.stopped, isTrue);
+    expect(c.statusText, 'Aborted');
+    expect(jobs.names, isEmpty);
+    // Nothing runs: closing the app starts nothing.
+    await jobs.stopAll();
+    expect(c.isRunning, isFalse);
+    expect(engine.folderRuns.length, 1);
+
+    engine
+      ..stopped = false
+      ..hold = null
+      ..failing = 'one.json';
+    await c.startOrStop();
+    expect(c.statusText, startsWith('Done - 1 of 1 overlays failed'));
+    expect(jobs.names, isEmpty);
     c.dispose();
   });
 

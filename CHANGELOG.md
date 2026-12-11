@@ -4,6 +4,57 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.6] - 2026-12-11
+
+### Changed
+
+- Log Viewer and Overlay Designer: the lists of dives are newest first,
+  so the dive just made is at the top and not below every earlier one.
+
+### Fixed
+
+- Color: a photo or video of open water gets much less of the dark
+  edges and corners it got before, when a picture with nothing dark in
+  it had its slightly darker edges turned much darker by the
+  correction. Your own profiles get this too; Color Tuning's new "Black
+  Point Max" sets it.
+- Overlay Generator: the overlays you have added are still in the list
+  the next time the app is started, in the same order, a layout file of
+  your own included; before, the list was empty after every restart and
+  each overlay had to be added again.
+- Color: the overlays on the preview stay, where and as large as you put
+  them, however long the app has been closed; before, they were gone
+  when the app was started again a day or more later.
+- Color: after "Follow a subject…" the preview shows the crop window
+  where it will be in the video written, at the frame shown and while
+  it plays; before, it stood still in the preview and the subject
+  drifted out of it, though the video written was right.
+- Color: "Done" in "Follow a subject…" leaves the preview at the frame
+  you were looking at in the guide.
+- Color, "Follow a subject…": the doubtful places you marked "Looks
+  right" are still marked when the guide is opened again.
+- Color, "Follow a subject…": a single place set for the window is
+  where the window is, in the preview and in the video written; before,
+  the window went back to the middle.
+- Color: zooming or changing the shape on the page after following a
+  subject keeps the window on the subject; before, the video written
+  had the window beside it until the guide was opened again.
+- Color, "Follow a subject…": a place you corrected by touching the
+  picture no longer pulls the window back there after you mark the
+  subject again and follow it anew.
+- Color (iPhone, Mac): opening "Follow a subject…" while the preview
+  plays stops the preview; before, the two could disturb each other and
+  leave the preview at the wrong time.
+- Color: touching "Follow a subject…" twice in a row no longer opens
+  the guide twice.
+- Desktop: closing the app while something is running (Color, Resize,
+  the Overlay Generator, tags being written, a save into Photos, a
+  dive computer download, a subject being followed) asks first: "Keep
+  running" or "Stop and close". Before, the app just ended, and the
+  video tool could go on working by itself afterwards.
+- Color and Overlay Generator (desktop): Stop no longer leaves the
+  half-written video of the file it interrupted in the output folder.
+
 ## [0.2.5] - 2026-12-04
 
 ### Added

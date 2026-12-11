@@ -1524,6 +1524,23 @@ void main() {
     expect(c.logFileList.first, startsWith('reef.uddf — '));
   });
 
+  test('the dives of a folder are listed newest first', () async {
+    c = await make();
+    final folder = Directory(p.join(tmp.path, 'logs'))..createSync();
+    String at(String day) => utf8
+        .decode(_uddf())
+        .replaceFirst('2026-01-01T10:00:00', '${day}T10:00:00');
+    File(p.join(folder.path, 'a_old.uddf')).writeAsStringSync(at('2026-01-01'));
+    File(p.join(folder.path, 'b_new.uddf')).writeAsStringSync(at('2026-03-01'));
+    File(p.join(folder.path, 'c_mid.uddf')).writeAsStringSync(at('2026-02-01'));
+    await c.loadLogFolder(folder.path);
+    expect(c.logFileList.map((label) => label.split(' — ').first), [
+      'b_new.uddf',
+      'c_mid.uddf',
+      'a_old.uddf',
+    ]);
+  });
+
   test('the imported logs: loaded, and not remembered as the folder', () async {
     c = await make();
     final before = c.config.dialogDirFor(logDirField, home: c.home);

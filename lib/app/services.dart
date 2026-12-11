@@ -13,6 +13,7 @@ import 'package:uwmedia_app/core/app_paths.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/hud/sidemount_tanks.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
+import 'package:uwmedia_app/engine/app_window.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
@@ -199,10 +200,114 @@ const videoEngineLabels = {
   videoEngineNative: 'Native engine (preferred)',
 };
 
+/// What the app is doing that closing it would cut short (spec §10.157):
+/// a run of Color, the Overlay Generator or Resize, tags being written,
+/// results saved into Photos, dives downloaded from a dive computer, a
+/// subject followed. The desktop asks before it closes while there is
+/// one; a read that leaves nothing half done is not held here.
+class RunningJobs {
+  final _jobs = <Object, ({String name, Future<void> Function()? stop})>{};
+  Completer<void>? _idle;
+
+  /// Says that [name] goes on, until [end] is given what this returns.
+  /// [stop] ends it as its own Stop does, for the app that is closed.
+  Object begin(String name, {Future<void> Function()? stop}) {
+    final job = Object();
+    _jobs[job] = (name: name, stop: stop);
+    return job;
+  }
+
+  /// The job [begin] returned is over; nothing for one over already.
+  void end(Object? job) {
+    if (_jobs.remove(job) != null && _jobs.isEmpty) {
+      _idle?.complete();
+      _idle = null;
+    }
+  }
+
+  /// [work] as the job [name].
+  Future<T> during<T>(
+    String name,
+    Future<T> Function() work, {
+    Future<void> Function()? stop,
+  }) async {
+    final job = begin(name, stop: stop);
+    try {
+      return await work();
+    } finally {
+      end(job);
+    }
+  }
+
+  /// The job [name] for as long as [going] says so, asked whenever
+  /// [of] changes; what is returned ends the watch, and the job with it.
+  VoidCallback watch(
+    Listenable of,
+    bool Function() going,
+    String name, {
+    Future<void> Function()? stop,
+  }) {
+    Object? job;
+    void look() {
+      if (going() && job == null) {
+        job = begin(name, stop: stop);
+      } else if (!going() && job != null) {
+        end(job);
+        job = null;
+      }
+    }
+
+    of.addListener(look);
+    look();
+    return () {
+      of.removeListener(look);
+      end(job);
+      job = null;
+    };
+  }
+
+  bool get isEmpty => _jobs.isEmpty;
+
+  /// What goes on, each name once, in the order they began.
+  List<String> get names => {for (final job in _jobs.values) job.name}.toList();
+
+  /// Stops every job that can be stopped and waits until all of them are
+  /// over (a job without a Stop is short: tags being written), at most
+  /// [within]. A Stop that fails or does not come back holds up nothing
+  /// beyond that.
+  Future<void> stopAll({Duration within = const Duration(seconds: 5)}) async {
+    if (_jobs.isEmpty) {
+      return;
+    }
+    final idle = (_idle ??= Completer<void>()).future;
+    for (final job in _jobs.values.toList()) {
+      final stop = job.stop;
+      if (stop != null) {
+        unawaited(
+          Future.sync(stop).catchError((Object e) {
+            AppLog.note('App', '${job.name} could not be stopped: $e');
+          }),
+        );
+      }
+    }
+    await idle.timeout(within, onTimeout: () {});
+  }
+}
+
+/// What [RunningJobs] calls a run's results being saved into Photos.
+const savingIntoPhotosJob = 'Saving into Photos';
+
 /// Only one of Color, Overlay Generator and Convertion runs at a time:
 /// they would all compete for ffmpeg and the processor.
 class BatchGate extends ChangeNotifier {
+  BatchGate({this.jobs});
+
+  /// Where the batch that runs is said to be running, for the app that
+  /// is closed meanwhile; `null` in a test without it.
+  final RunningJobs? jobs;
+
   String? _owner;
+  Object? _job;
 
   /// The page whose batch is running, `null` when none is.
   String? get owner => _owner;
@@ -210,10 +315,14 @@ class BatchGate extends ChangeNotifier {
   /// Whether [page] may start a batch now.
   bool isFreeFor(String page) => _owner == null || _owner == page;
 
-  /// Takes the gate for [page]; false when another page holds it.
-  bool enter(String page) {
+  /// Takes the gate for [page]; false when another page holds it. [stop]
+  /// ends the batch as the page's Stop does.
+  bool enter(String page, {Future<void> Function()? stop}) {
     if (!isFreeFor(page)) {
       return false;
+    }
+    if (_owner == null) {
+      _job = jobs?.begin(page, stop: stop);
     }
     _owner = page;
     notifyListeners();
@@ -223,6 +332,8 @@ class BatchGate extends ChangeNotifier {
   void leave(String page) {
     if (_owner == page) {
       _owner = null;
+      jobs?.end(_job);
+      _job = null;
       notifyListeners();
     }
   }
@@ -247,7 +358,10 @@ class AppServices {
     SecretStore? secrets,
     GarminClient? garmin,
     this.diveComputers = const SystemDiveComputerRadio(),
-  }) : secrets = secrets ?? const SystemSecretStore(),
+    RunningJobs? jobs,
+    this.closing,
+  }) : jobs = jobs ?? RunningJobs(),
+       secrets = secrets ?? const SystemSecretStore(),
        garmin = garmin ?? GarminClient(),
        _toolFinder = toolFinder ?? ToolFinder.forThisMachine,
        _nativeEngine = nativeEngine ?? PlatformMediaEngine.new,
@@ -271,7 +385,15 @@ class AppServices {
   final String home;
   final ToolFinder Function() _toolFinder;
   final MobileMediaEngine Function() _nativeEngine;
-  final BatchGate batches = BatchGate();
+
+  /// What goes on that closing the app would cut short.
+  final RunningJobs jobs;
+
+  /// The desktop window's question before it closes during one of
+  /// [jobs]; the shell gives it the dialog. `null` where there is no
+  /// window to close (a phone, a test).
+  final CloseGuard? closing;
+  late final BatchGate batches = BatchGate(jobs: jobs);
 
   /// The runner's media engine when this desktop has one and the user
   /// chose it for the videos, or it is the system's default and nothing

@@ -108,13 +108,15 @@ class SubjectStage extends ChangeNotifier {
     double smoothness = subjectSmoothness,
     this.tracker,
     this._followed = const Followed(),
+    Iterable<(double, double)> right = const [],
   }) : _position = at.clamp(0.0, math.max(0.0, seconds)),
        partEnd = partEnd ?? seconds,
        _restAt = cropAt.clamp(0.0, 1.0),
        _restAtY = cropAtY.clamp(0.0, 1.0),
        _windowSize = cropSize.clamp(minCropSize, 1.0),
        _track = track ?? CropTrack(),
-       _smoothness = smoothness.clamp(0.0, 1.0);
+       _smoothness = smoothness.clamp(0.0, 1.0),
+       _right = {...right};
 
   final String path;
 
@@ -254,7 +256,12 @@ class SubjectStage extends ChangeNotifier {
   // The window's middle put on ([x], [y]) of the picture where the video
   // stands: where it rests while it has no keyframes, else a keyframe
   // here.
-  void _centreOn(double x, double y, {bool keyframe = false}) {
+  void _centreOn(
+    double x,
+    double y, {
+    bool keyframe = false,
+    bool correction = false,
+  }) {
     final now = window;
     if (now == null) {
       return;
@@ -264,7 +271,9 @@ class SubjectStage extends ChangeNotifier {
       _restAt = at;
       _restAtY = atY;
     } else {
-      _track = _track.withKeyframe(CropKeyframe(_position, at, atY));
+      _track = _track.withKeyframe(
+        CropKeyframe(_position, at, atY, correction: correction),
+      );
     }
     notifyListeners();
   }
@@ -281,9 +290,16 @@ class SubjectStage extends ChangeNotifier {
   /// from its top left) where the video stands, as far as the picture's
   /// edges allow: what a finger on the subject does. With [keyframe] that
   /// is a keyframe here also when the window has none yet; without, a
-  /// window with no keyframes rests there for the whole video.
-  void centreWindowOn(double x, double y, {bool keyframe = false}) =>
-      _centreOn(x, y, keyframe: keyframe);
+  /// window with no keyframes rests there for the whole video. With
+  /// [correction] a keyframe it sets puts right what following gave
+  /// (the guide's touch on the picture): it goes when the subject is
+  /// followed again over its time (spec §10.155).
+  void centreWindowOn(
+    double x,
+    double y, {
+    bool keyframe = false,
+    bool correction = false,
+  }) => _centreOn(x, y, keyframe: keyframe, correction: correction);
 
   /// Puts the window's middle on the subject's box.
   void centreOnSubject() {
@@ -319,6 +335,7 @@ class SubjectStage extends ChangeNotifier {
     _restAtY = atY;
     _track = CropTrack();
     _followed = const Followed();
+    _right.clear();
     notifyListeners();
   }
 
@@ -335,6 +352,7 @@ class SubjectStage extends ChangeNotifier {
     _boxAt = null;
     _track = CropTrack();
     _followed = const Followed();
+    _right.clear();
     _followError = null;
     _restAt = 0.5;
     _restAtY = 0.5;
@@ -393,6 +411,35 @@ class SubjectStage extends ChangeNotifier {
   Followed get followed => _followed;
   Followed _followed;
 
+  // The doubtful stretches found right ("Looks right" at the check, spec
+  // §10.124): kept with what was followed, by their times, so that they
+  // are still there when the stage opens again.
+  final Set<(double, double)> _right;
+
+  /// The stretches of [followed]'s doubtful ones that were found right:
+  /// never one that is no longer doubted.
+  Set<(double, double)> get right => {
+    for (final stretch in _followed.doubtful)
+      if (_right.contains(stretch)) stretch,
+  };
+
+  /// Whether the doubtful stretch number [index] was found right.
+  bool isRight(int index) =>
+      index >= 0 &&
+      index < _followed.doubtful.length &&
+      _right.contains(_followed.doubtful[index]);
+
+  /// Says whether the doubtful stretch number [index] looks right.
+  void setRight(int index, {required bool right}) {
+    if (index < 0 || index >= _followed.doubtful.length) {
+      return;
+    }
+    final stretch = _followed.doubtful[index];
+    if (right ? _right.add(stretch) : _right.remove(stretch)) {
+      notifyListeners();
+    }
+  }
+
   /// Whether a subject is being followed now.
   bool get following => _following;
   bool _following = false;
@@ -413,26 +460,25 @@ class SubjectStage extends ChangeNotifier {
   // side of the box, to the video's end or start: the followed keyframes
   // there go, as well as those within what is followed now; those on the
   // other side stay (a follow back keeps what a follow forward set).
+  // The corrections by hand (the guide's touches on the picture) on
+  // that side go with them: the subject is followed again there (spec
+  // §10.155).
   void _applyFollowed({double? from, FollowWay? way}) {
     final now = window;
     if (_followed.isEmpty || now == null) {
       return;
     }
-    bool replaced(double t) =>
-        (t >= _followed.start - cropKeyframeApart &&
-            t <= _followed.end + cropKeyframeApart) ||
-        (from != null &&
-            ((way != FollowWay.backward && t >= from) ||
-                (way != FollowWay.forward && t <= from)));
-    _track = CropTrack([
-      for (final k in _track.keyframes)
-        if (k.byHand || !replaced(k.seconds)) k,
-      ...followedKeyframes(
-        _followed.boxes,
-        windowWidth: now.width,
-        windowHeight: now.height,
-      ),
-    ]);
+    _track = trackWithFollowed(
+      _track,
+      _followed,
+      windowWidth: now.width,
+      windowHeight: now.height,
+      replaced: from == null
+          ? null
+          : (t) =>
+                (way != FollowWay.backward && t >= from) ||
+                (way != FollowWay.forward && t <= from),
+    );
   }
 
   /// How far a [follow] is, 0 to 1; `null` while none goes on (spec
@@ -558,6 +604,8 @@ class SubjectStage extends ChangeNotifier {
               lostBack ??
               (ahead == null ? _followed.lostAt : null),
         );
+        // Followed again: nothing of it looked at yet.
+        _right.clear();
         _applyFollowed(from: from, way: way);
       }
     } on EngineException catch (e) {

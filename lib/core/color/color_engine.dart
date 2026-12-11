@@ -6,7 +6,8 @@
 /// The analysis, on a copy of the frame reduced to about 200 px:
 ///
 /// 1. colour factors: how much red and blue are missing against green;
-/// 2. the black point per channel, from a histogram cut-off;
+/// 2. the black point per channel, from a histogram cut-off (and, where
+///    the profile asks for it, no higher than a share of the median);
 /// 3. grey-world factors, weighted towards the foreground;
 /// 4. a dehaze factor from the saturation histogram;
 /// 5. an exposure factor from the brightness histogram;
@@ -105,6 +106,7 @@ class ColorProfile {
     this.blueThreshold = 0.3,
     this.blueScale = 0.6,
     this.blackPointCutoff = 0.001,
+    this.blackPointMax = 0.0,
     this.gwMaskMult = 1.5,
     this.gwMaskFallback = 0.2,
     this.gwBlurRadius = 9,
@@ -145,6 +147,7 @@ class ColorProfile {
       blueThreshold: number('blue_threshold', d.blueThreshold),
       blueScale: number('blue_scale', d.blueScale),
       blackPointCutoff: number('black_point_cutoff', d.blackPointCutoff),
+      blackPointMax: number('black_point_max', d.blackPointMax),
       gwMaskMult: number('gw_mask_mult', d.gwMaskMult),
       gwMaskFallback: number('gw_mask_fallback', d.gwMaskFallback),
       gwBlurRadius: whole('gw_blur_radius', d.gwBlurRadius),
@@ -184,6 +187,7 @@ class ColorProfile {
     'blue_threshold': blueThreshold,
     'blue_scale': blueScale,
     'black_point_cutoff': blackPointCutoff,
+    'black_point_max': blackPointMax,
     'gw_mask_mult': gwMaskMult,
     'gw_mask_fallback': gwMaskFallback,
     'gw_blur_radius': gwBlurRadius,
@@ -217,6 +221,15 @@ class ColorProfile {
   final double blueThreshold;
   final double blueScale;
   final double blackPointCutoff;
+
+  /// How high a channel's black point may be, as a share of the channel's
+  /// median in the reduced frame (0 = no limit, as the Python app). A
+  /// frame with no real darks (open water) has its darkest water for a
+  /// black point, and taking that off stretches the fall of light towards
+  /// its edges into dark corners (owner, 2026-12-11; spec §10.159). A
+  /// frame with real darks has a black point far under the limit and is
+  /// corrected as before.
+  final double blackPointMax;
   final double gwMaskMult;
   final double gwMaskFallback;
   final int gwBlurRadius;
@@ -657,6 +670,19 @@ class ColorEngine {
         if (seen / n > profile.blackPointCutoff) {
           bp[c] = math.max((level - 1) / 255.0, 0.0);
           break;
+        }
+      }
+      // No higher than a share of the channel's median (spec §10.159);
+      // without a limit the black point exactly as it was (and as
+      // Python's).
+      if (profile.blackPointMax > 0.0) {
+        var below = 0;
+        for (var level = 0; level < 256; level++) {
+          below += hist[level];
+          if (below * 2 >= n) {
+            bp[c] = math.min(bp[c], profile.blackPointMax * (level / 255.0));
+            break;
+          }
         }
       }
     }

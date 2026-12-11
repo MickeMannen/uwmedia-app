@@ -4,7 +4,8 @@
 /// source and logs folder or a single log file, the output, the name
 /// pattern, the size and format, and the run, one overlay after another,
 /// with its two progress bars. The fields are kept in the settings under
-/// the Python app's names; the overlay list is not, as in Python.
+/// the Python app's names, and the overlay list with them, which Python
+/// does not keep (spec §10.156).
 library;
 
 import 'dart:async';
@@ -52,6 +53,13 @@ const hudOutputFormatField = 'hudpage_output_format';
 /// which the picker starts on (owner, 2026-11-16; Python starts at the
 /// first brand each time; spec §10.64).
 const hudOverlayChoiceField = 'hudpage_overlay_choice';
+
+/// The overlays added, in their order: each with its label and the
+/// template page it was picked from (`choice`), or the layout file of
+/// the user's own (`layout_path`); never the working copy, which is made
+/// again at the next start (spec §10.156).
+const hudOverlaysField = 'hudpage_overlay_instances';
+const _overlayCopyPrefix = 'uwmedia_qt_hud_';
 const hudSourceDirField = 'hudpage_source_dialog_dir';
 const hudOutputDirField = 'hudpage_output_dialog_dir';
 
@@ -138,7 +146,12 @@ class OverlayGeneratorController extends ChangeNotifier
   }) : timer = RunTimer(clock ?? _stopwatchClock()) {
     _restore();
     picker.restore(config.fields()[hudOverlayChoiceField]);
+    overlaysRestored = _restoreOverlays();
   }
+
+  /// Done when the overlays kept from the last time are in [overlays]
+  /// again (a template page's working copy takes a moment to make).
+  late final Future<void> overlaysRestored;
 
   /// Where the app keeps the logs imported on the Dive Logs page: the
   /// logs the runs read (spec §10.65).
@@ -169,6 +182,73 @@ class OverlayGeneratorController extends ChangeNotifier
   bool _custom = false;
   String _customPath = '';
   final List<SelectedOverlay> overlays = [];
+
+  // The template page each picked overlay came from, by its working copy.
+  final Map<String, Map<String, String>> _choices = {};
+
+  void _persistOverlays() => _remember(hudOverlaysField, [
+    for (final overlay in overlays)
+      if (_choices[overlay.layoutPath] case final choice?)
+        {'label': overlay.label, 'choice': choice}
+      else
+        {'label': overlay.label, 'layout_path': overlay.layoutPath},
+  ]);
+
+  // The kept overlays in their order: a template page's working copy
+  // made again, a layout file of the user's as it is. One whose template
+  // page or file is gone is passed over.
+  Future<void> _restoreOverlays() async {
+    final saved = config.fields()[hudOverlaysField];
+    if (saved is! List) {
+      return;
+    }
+    var at = 0;
+    var changed = false;
+    void add(Object? label, String path) {
+      // Before anything added in the meantime.
+      at = math.min(at, overlays.length);
+      overlays.insert(at++, (
+        label: label is String ? label : p.basenameWithoutExtension(path),
+        layoutPath: path,
+      ));
+    }
+
+    for (final entry in saved.whereType<Map<String, dynamic>>()) {
+      final choice = entry['choice'];
+      final path = entry['layout_path'];
+      if (choice is Map) {
+        final before = overlays.length;
+        PickedLayout? picked;
+        try {
+          picked = await picker.materializeKept(choice, _overlayCopyPrefix);
+          if (picked != null && !_disposed) {
+            _toTrueSize(picked);
+          }
+        } on FileSystemException {
+          picked = null;
+        }
+        if (_disposed) {
+          return;
+        }
+        changed = changed || overlays.length != before;
+        if (picked != null) {
+          _choices[picked.layoutPath] = {
+            for (final MapEntry(:key, :value) in choice.entries)
+              if (key is String && value is String) key: value,
+          };
+          add(entry['label'], picked.layoutPath);
+        }
+      } else if (path is String && File(path).existsSync()) {
+        add(entry['label'], path);
+      }
+    }
+    if (changed) {
+      // An overlay added or removed while the copies were made was kept
+      // without those still to come.
+      _persistOverlays();
+    }
+    notifyListeners();
+  }
 
   String get sourceText => _source;
   String get outputText => _output;
@@ -495,11 +575,12 @@ class OverlayGeneratorController extends ChangeNotifier
       }
       overlays.add((label: p.basenameWithoutExtension(path), layoutPath: path));
     } else {
-      final picked = await picker.materialize('uwmedia_qt_hud_');
+      final picked = await picker.materialize(_overlayCopyPrefix);
       if (picked == null) {
         return;
       }
       _remember(hudOverlayChoiceField, picker.choice);
+      _choices[picked.layoutPath] = picker.choice;
       _toTrueSize(picked);
       overlays.add((
         label: p
@@ -508,6 +589,7 @@ class OverlayGeneratorController extends ChangeNotifier
         layoutPath: picked.layoutPath,
       ));
     }
+    _persistOverlays();
     notifyListeners();
   }
 
@@ -542,7 +624,8 @@ class OverlayGeneratorController extends ChangeNotifier
 
   void removeOverlayAt(int index) {
     if (index >= 0 && index < overlays.length) {
-      overlays.removeAt(index);
+      _choices.remove(overlays.removeAt(index).layoutPath);
+      _persistOverlays();
       notifyListeners();
     }
   }
@@ -635,6 +718,13 @@ class OverlayGeneratorController extends ChangeNotifier
     notifyListeners();
   }
 
+  // The app is closed during the run (spec §10.157): the page's Stop.
+  Future<void> _stopForClosing() async {
+    if (_running) {
+      await startOrStop();
+    }
+  }
+
   /// Start, or Stop while a run is going.
   Future<void> startOrStop() async {
     if (_running) {
@@ -667,7 +757,7 @@ class OverlayGeneratorController extends ChangeNotifier
       );
       return;
     }
-    if (!gate.enter(overlayGeneratorPage)) {
+    if (!gate.enter(overlayGeneratorPage, stop: _stopForClosing)) {
       return;
     }
     _running = true;

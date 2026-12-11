@@ -3,6 +3,7 @@
 // was picked becomes a working folder, results go into a new album, and
 // neither is kept in the settings. On the Resize page, the Tag Editor
 // and the Overlay Generator.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -43,6 +44,9 @@ class FakePhotos implements MediaLibrary {
   final saved = <(String name, String album)>[];
   final refused = <String>{};
 
+  /// Waited for before each file is saved, when set.
+  Completer<void>? hold;
+
   @override
   Future<List<String>> pick({
     bool photos = true,
@@ -55,6 +59,7 @@ class FakePhotos implements MediaLibrary {
 
   @override
   Future<bool> saveToAlbum(String path, String album) async {
+    await hold?.future;
     if (refused.contains(p.basename(path))) {
       throw const LibraryException('refused');
     }
@@ -287,6 +292,72 @@ void main() {
     );
     expect(photos.saved.first.$2, 'Dives');
     expect(find.textContaining('Saved 2 files into the album'), findsOneWidget);
+  });
+
+  // Asked about before the desktop app closes (spec §10.157). Each of
+  // Color, the Overlay Generator and Resize wraps its own call of
+  // `saveFolderIntoPhotos` the same way, and the Tag Editor its own; the
+  // Resize page stands for them here.
+  testWidgets('Resize: saving into Photos is a job of the app, over when '
+      'it is, also when Photos refuses a file', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    photos.offered = library(['Reef.mov', 'Wreck.mov']);
+    final engine = _WritingEngine();
+    final shared = services();
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ConvertionPage(
+              services: shared,
+              engine: () async => engine,
+              photos: photos,
+            ),
+          ),
+        ),
+      );
+    });
+    await choosePlace(
+      tester,
+      find.text(chooseVideosLabel),
+      photoLibraryPlaceLabel,
+      real: true,
+    );
+    await choosePlace(tester, find.text(saveToLabel), saveToAlbumChoice);
+    await tester.enterText(find.byType(TextField), 'Dives');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('720p'));
+    await tester.pump();
+    expect(shared.jobs.names, isEmpty);
+
+    // Photos refuses one of the two, and is slow about it.
+    photos
+      ..refused.add('Wreck 720p.mp4')
+      ..hold = Completer();
+    await tester.ensureVisible(find.text('Start'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Start'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    // The run is over, its results are being saved.
+    expect(shared.batches.owner, isNull);
+    expect(shared.jobs.names, [savingIntoPhotosJob]);
+    await tester.runAsync(() async {
+      photos.hold!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect([for (final s in photos.saved) s.$1], ['Reef 720p.mp4']);
+    expect(
+      find.textContaining('not saved into Photos (refused)'),
+      findsOneWidget,
+    );
+    expect(shared.jobs.names, isEmpty);
   });
 
   testWidgets('Resize: no Photos where the system has none', (tester) async {

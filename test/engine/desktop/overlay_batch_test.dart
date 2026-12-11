@@ -264,6 +264,25 @@ void main() {
           ),
           throwsFormatException,
         );
+
+        // --- Stop while the dive is written: no half video is left ---------
+        // (spec §10.157)
+        final halfDir = dir('half');
+        final half = batch.runLog(
+          logPath: logPath,
+          output: halfDir.path,
+          layoutPath: _layout,
+          look: (format: overlayFormatHevc, size: '1080p', fullFrame: false),
+          hwAccel: false,
+        );
+        final halfEnded = expectLater(half, throwsA(isA<RunStopped>()));
+        for (var i = 0; i < 1200 && halfDir.listSync().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(halfDir.listSync(), isNotEmpty, reason: 'the writing began');
+        await batch.stop();
+        await halfEnded;
+        expect(halfDir.listSync(), isEmpty, reason: 'nothing half is left');
       });
     },
     skip: skip != null,

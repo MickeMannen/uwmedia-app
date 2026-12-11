@@ -291,6 +291,14 @@ Map<String, Map<String, Object?>> _profiles(String? text) => {
 Set<String> bundledProfileNames(String? bundled) =>
     _profiles(bundled).keys.toSet();
 
+/// Parameters the bundled profiles were given as a fix after users had
+/// saved profiles of their own (spec §10.159). A user profile that has no
+/// value for one (Color Tuning saves every parameter it knows, so the
+/// profile was saved by a version before it) takes the bundled `default`'s
+/// and so gets the fix; one that has a value, 0 for off included, keeps
+/// its own.
+const addedToBundledProfiles = ['black_point_max'];
+
 /// The bundled profiles and the user's own beside them. A bundled profile
 /// is always as it was shipped: a user profile with a bundled one's name
 /// is left out (spec §10.103; Python lets it take the bundled one's
@@ -300,15 +308,22 @@ Set<String> bundledProfileNames(String? bundled) =>
 ///
 /// An entry that is not a set of parameters (`note: text`) is left out;
 /// Python passes it on as a profile.
+///
+/// A user profile without one of [addedToBundledProfiles] takes the
+/// bundled `default`'s value of it.
 Map<String, Map<String, Object?>> mergedColorProfiles(
   String? bundled,
   String? user,
 ) {
   final shipped = _profiles(bundled);
+  final added = {
+    for (final name in addedToBundledProfiles)
+      if (shipped['default']?[name] case final Object value) name: value,
+  };
   final merged = {
     ...shipped,
     for (final MapEntry(:key, :value) in _profiles(user).entries)
-      if (!shipped.containsKey(key)) key: value,
+      if (!shipped.containsKey(key)) key: {...added, ...value},
   };
   return merged.isEmpty ? {'default': {}} : merged;
 }

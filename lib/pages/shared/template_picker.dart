@@ -201,6 +201,75 @@ class TemplatePicker extends ChangeNotifier {
     }
   }
 
+  /// The page [kept] by [choice] made a layout file again in a fresh
+  /// working folder ([materialize]), for an overlay kept over a restart
+  /// whose working copy is gone. `null` when its brand, computer or page
+  /// is no longer among the templates; a tank setup that is gone gives
+  /// way to the page's first. This picker's own choice is left as it is.
+  Future<PickedLayout?> materializeKept(Object? kept, String tempPrefix) {
+    if (kept is! Map) {
+      return Future.value();
+    }
+    final again = TemplatePicker(
+      templates,
+      tempDir: tempDir,
+      templateBytes: templateBytes,
+    )..restore(kept);
+    final found = again.choice;
+    for (final key in const ['brand', 'computer', 'page']) {
+      if (found[key] == null || found[key] != kept[key]) {
+        return Future.value();
+      }
+    }
+    return again.materialize(tempPrefix);
+  }
+
+  /// The choice a working copy named [layoutName] by [materialize]
+  /// (`brand[_computer]_page[_variant].json`) was made from, as far as
+  /// the templates still tell: `null` when none or more than one of
+  /// their pages gives that name.
+  Map<String, String>? choiceOfLayoutName(String layoutName) {
+    final wanted = p.basenameWithoutExtension(layoutName);
+    final found = <Map<String, String>>[];
+    for (final MapEntry(key: brand, value: computers)
+        in templates.brands.entries) {
+      for (final MapEntry(key: computer, value: manifest)
+          in computers.entries) {
+        final pages = manifest['pages'];
+        if (pages is! List) {
+          continue;
+        }
+        for (final page in pages.whereType<Map<String, dynamic>>()) {
+          final id = page['id'];
+          if (id is! String) {
+            continue;
+          }
+          final variants = page['variants'];
+          final setups = variants is List && variants.isNotEmpty
+              ? variants.whereType<String>().toList()
+              : const <String?>[null];
+          for (final variant in setups) {
+            final name = [
+              brand,
+              if (computers.length > 1) computer,
+              id,
+              ?variant,
+            ].join('_');
+            if (name == wanted) {
+              found.add({
+                'brand': brand,
+                'computer': computer,
+                'page': id,
+                'variant': ?variant,
+              });
+            }
+          }
+        }
+      }
+    }
+    return found.length == 1 ? found.single : null;
+  }
+
   /// The picked page's layout, its variant markers taken out, written to a
   /// fresh working folder ([tempPrefix]) as `brand[_computer]_page[_variant]
   /// .json` with its skin beside it. `null` with [error] set when there is

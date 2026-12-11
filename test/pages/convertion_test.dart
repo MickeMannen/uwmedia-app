@@ -128,6 +128,7 @@ void main() {
   late Directory tmp;
   late ConfigStore config;
   late BatchGate gate;
+  late RunningJobs jobs;
   late FakeEngine engine;
   var now = 0.0;
 
@@ -142,7 +143,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('uwmedia_convertion_');
     config = ConfigStore(() => Directory(p.join(tmp.path, 'config')));
-    gate = BatchGate();
+    gate = BatchGate(jobs: jobs = RunningJobs());
     engine = FakeEngine();
     now = 0;
   });
@@ -487,6 +488,57 @@ void main() {
     expect(c.isRunning, isFalse);
     expect(engine.calls.length, 2);
     c.dispose();
+  });
+
+  // The app's close asks about a run and stops it (spec §10.157).
+  test('a run is a job of the app: stopped with it, over after a failure, '
+      'none when the tools are missing', () async {
+    final c = controller();
+    await c.chooseSource('/v/Reef.mp4');
+    c
+      ..chooseDest('/out')
+      ..setChecked('480p', true)
+      ..setChecked('360p', true);
+    expect(jobs.names, isEmpty);
+
+    final run = c.startOrStop();
+    await pumpEventQueue();
+    expect(jobs.names, [convertionPage]);
+    await jobs.stopAll();
+    await run;
+    expect(c.statusText, 'Stopped');
+    expect(jobs.names, isEmpty);
+
+    engine.failing.add('360p');
+    final failing = c.startOrStop();
+    await pumpEventQueue();
+    expect(jobs.names, [convertionPage]);
+    engine.release.complete();
+    await pumpEventQueue();
+    engine.release.complete();
+    await failing;
+    expect(c.statusText, startsWith('Failed: 360p'));
+    expect(jobs.names, isEmpty);
+    // Nothing runs: closing the app starts nothing.
+    await jobs.stopAll();
+    expect(c.isRunning, isFalse);
+    expect(engine.calls.length, 2);
+    c.dispose();
+
+    final none = ConvertionController(
+      config: config,
+      gate: gate,
+      home: '/Users/diver',
+      engine: () async => throw const EngineException('Install FFmpeg'),
+    );
+    await none.chooseSource('/v/Reef.mp4');
+    none
+      ..chooseDest('/out')
+      ..setChecked('480p', true);
+    await none.startOrStop();
+    expect(none.statusText, 'Install FFmpeg');
+    expect(jobs.names, isEmpty);
+    none.dispose();
   });
 
   test('missing tools are said, not thrown', () async {

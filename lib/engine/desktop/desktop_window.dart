@@ -2,7 +2,8 @@
 /// the screens' work areas through `screen_retriever` (spec §13.6). The
 /// runners start the window hidden (`MainFlutterWindow.swift`,
 /// `flutter_window.cpp`, `my_application.cc`); [startDesktopWindow]
-/// places it and shows it.
+/// places it and shows it. A `closing` given to it asks before the app
+/// closes during a run (spec §10.157).
 library;
 
 import 'dart:async';
@@ -14,9 +15,21 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/app_window.dart';
+import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:window_manager/window_manager.dart';
 
 class DesktopWindowHost with WindowListener implements WindowHost {
+  DesktopWindowHost({CloseGuard? closing})
+    : _guard =
+          closing ??
+          CloseGuard(
+            running: () => const [],
+            stopJobs: () async {},
+            killTools: killAllTools,
+          );
+
+  // Asks before the app closes during a run (spec §10.157).
+  final CloseGuard _guard;
   void Function()? _changed;
   Future<void> Function()? _closing;
   AppLifecycleListener? _lifecycle;
@@ -88,14 +101,24 @@ class DesktopWindowHost with WindowListener implements WindowHost {
     _closing = closing;
     windowManager.addListener(this);
     // The close button waits for [closing] (onWindowClose); quitting the
-    // app (Cmd+Q on the Mac) asks the app instead.
+    // app (Cmd+Q on the Mac) asks the app instead. Either way the user
+    // is asked first while something runs.
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         AppLog.note('App', 'Asked to quit');
-        await _saveQuietly();
-        return AppExitResponse.exit;
+        if (await _guard.quit(save: _saveQuietly)) {
+          return AppExitResponse.exit;
+        }
+        AppLog.note('App', 'Not quit: a run goes on');
+        return AppExitResponse.cancel;
       },
     );
+    _guard.toFront = () async {
+      if (await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
+      await windowManager.focus();
+    };
     await windowManager.setPreventClose(true);
   }
 
@@ -107,32 +130,44 @@ class DesktopWindowHost with WindowListener implements WindowHost {
     }
   }
 
-  // The close button: the window's state is saved, the window is taken
-  // off the screen and the app is told to end. Hidden first, because
-  // the runners keep the window until the engine has shut down, which
-  // took more than ten seconds on Windows (spec §10.109); the log says
-  // how long each step took.
+  // The close button: the user is asked first while something runs
+  // (spec §10.157). Then the window's state is saved, the window is
+  // taken off the screen, what ran is ended and the app is told to end.
+  // Hidden first, because the runners keep the window until the engine
+  // has shut down, which took more than ten seconds on Windows (spec
+  // §10.109); the log says how long each step took.
   @override
   void onWindowClose() {
-    unawaited(() async {
-      final clock = Stopwatch()..start();
-      await _saveQuietly();
-      final saved = clock.elapsedMilliseconds;
-      try {
-        await windowManager.hide();
-      } on Object catch (e) {
-        debugPrint('Window not hidden: $e');
-      }
-      final going = AppLog.underWay();
-      AppLog.note(
-        'App',
-        'Closing: the window\'s state saved after $saved ms, the window '
-            'hidden after ${clock.elapsedMilliseconds} ms. '
-            '${going.isEmpty ? 'Nothing under way' : 'Still under way: ${going.join('; ')}'}',
-      );
-      _lifecycle?.dispose();
-      await windowManager.destroy();
-    }());
+    final clock = Stopwatch();
+    var saved = 0;
+    unawaited(
+      _guard.closeWindow(
+        save: () async {
+          clock.start();
+          await _saveQuietly();
+          saved = clock.elapsedMilliseconds;
+        },
+        hide: () async {
+          try {
+            await windowManager.hide();
+          } on Object catch (e) {
+            debugPrint('Window not hidden: $e');
+          }
+          final going = AppLog.underWay();
+          AppLog.note(
+            'App',
+            'Closing: the window\'s state saved after $saved ms, the window '
+                'hidden after ${clock.elapsedMilliseconds} ms. '
+                '${going.isEmpty ? 'Nothing under way' : 'Still under way: ${going.join('; ')}'}',
+          );
+        },
+        destroy: () async {
+          // Disposed first: on a Mac ending the app asks it once more.
+          _lifecycle?.dispose();
+          await windowManager.destroy();
+        },
+      ),
+    );
   }
 
   @override
@@ -158,9 +193,9 @@ class DesktopWindowHost with WindowListener implements WindowHost {
 /// folder), shows it and keeps the file up to date. A file that cannot
 /// be read is a first launch; one that cannot be written is left as it
 /// is.
-Future<void> startDesktopWindow(File stateFile) async {
+Future<void> startDesktopWindow(File stateFile, {CloseGuard? closing}) async {
   try {
-    await _startDesktopWindow(stateFile);
+    await _startDesktopWindow(stateFile, closing);
   } on Object catch (e) {
     // The runners start the window hidden: it is shown whatever failed.
     debugPrint('Window not placed: $e');
@@ -172,12 +207,12 @@ Future<void> startDesktopWindow(File stateFile) async {
   }
 }
 
-Future<void> _startDesktopWindow(File stateFile) async {
+Future<void> _startDesktopWindow(File stateFile, CloseGuard? closing) async {
   final clock = Stopwatch()..start();
   await windowManager.ensureInitialized();
   await windowManager.waitUntilReadyToShow();
   final keeper = WindowKeeper(
-    host: DesktopWindowHost(),
+    host: DesktopWindowHost(closing: closing),
     read: () {
       try {
         return stateFile.existsSync() ? stateFile.readAsStringSync() : null;

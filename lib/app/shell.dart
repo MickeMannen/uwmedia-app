@@ -166,6 +166,42 @@ List<AppPage> pagesFor(Capabilities capabilities) => [
     if (capabilities.desktop ? page.desktop : page.mobile) page,
 ];
 
+/// The question before the desktop app closes while [running] goes on
+/// (spec §10.157): true for "Stop and close", false to keep the app
+/// open, which is also what Escape and a click beside the dialog say.
+Future<bool> askStopAndClose(BuildContext context, List<String> running) async {
+  final what = switch (running) {
+    [final one] => one,
+    [...final first, final last] => '${first.join(', ')} and $last',
+    [] => 'A run',
+  };
+  final are = running.length > 1 ? 'are' : 'is';
+  final them = running.length > 1 ? 'them' : 'it';
+  final answer = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (context) => AlertDialog(
+      title: const Text('Still running'),
+      content: Text(
+        '$what $are still running. Closing UWMedia now stops $them, and '
+        'the file being written is not finished.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Stop and close'),
+        ),
+        FilledButton(
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Keep running'),
+        ),
+      ],
+    ),
+  );
+  return answer ?? false;
+}
+
 /// Below this width the rail gives way to a menu.
 const railMinWidth = 720.0;
 
@@ -209,10 +245,19 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     widget.openedFiles?.listen(_opened);
     widget.services.pageAsked.addListener(_pageAsked);
+    // The desktop window asks here before it closes during a run.
+    widget.services.closing?.ask = _askClose;
   }
+
+  Future<bool> _askClose(List<String> running) async =>
+      mounted && await askStopAndClose(context, running);
 
   @override
   void dispose() {
+    final closing = widget.services.closing;
+    if (closing?.ask == _askClose) {
+      closing?.ask = null;
+    }
     widget.services.pageAsked.removeListener(_pageAsked);
     super.dispose();
   }

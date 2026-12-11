@@ -11,7 +11,13 @@ library;
 
 /// Where the window is at one time.
 class CropKeyframe {
-  const CropKeyframe(this.seconds, this.at, this.atY, {this.byHand = true});
+  const CropKeyframe(
+    this.seconds,
+    this.at,
+    this.atY, {
+    this.byHand = true,
+    this.correction = false,
+  });
 
   /// The time in the video.
   final double seconds;
@@ -24,20 +30,27 @@ class CropKeyframe {
   /// Set by the user, not by following a subject.
   final bool byHand;
 
+  /// Set by hand to put right what following gave (a touch on the picture
+  /// in the guide, spec §10.155): it goes when the subject is followed
+  /// again over its time, where a keyframe set by hand otherwise stays.
+  final bool correction;
+
   @override
   bool operator ==(Object other) =>
       other is CropKeyframe &&
       other.seconds == seconds &&
       other.at == at &&
       other.atY == atY &&
-      other.byHand == byHand;
+      other.byHand == byHand &&
+      other.correction == correction;
 
   @override
-  int get hashCode => Object.hash(seconds, at, atY, byHand);
+  int get hashCode => Object.hash(seconds, at, atY, byHand, correction);
 
   @override
   String toString() =>
-      'CropKeyframe($seconds, $at, $atY${byHand ? '' : ', followed'})';
+      'CropKeyframe($seconds, $at, $atY${byHand ? '' : ', followed'}'
+      '${correction ? ', a correction' : ''})';
 }
 
 /// Two keyframes closer than this are one: a second one set there takes
@@ -76,7 +89,13 @@ class CropTrack {
   /// negative): the times counted from another start.
   CropTrack shifted(double by) => CropTrack([
     for (final k in keyframes)
-      CropKeyframe(k.seconds + by, k.at, k.atY, byHand: k.byHand),
+      CropKeyframe(
+        k.seconds + by,
+        k.at,
+        k.atY,
+        byHand: k.byHand,
+        correction: k.correction,
+      ),
   ]);
 
   /// Whether the window is in more than one place.

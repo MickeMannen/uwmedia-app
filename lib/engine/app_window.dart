@@ -122,3 +122,125 @@ class WindowKeeper {
     }
   }
 }
+
+/// What is asked of the user before the window closes during a run.
+typedef CloseQuestion = Future<bool> Function(List<String> running);
+
+/// The close of the desktop app while something runs (spec §10.157): the
+/// user is asked first, and "Stop and close" ends what runs and the
+/// tools it started before the app goes. With nothing running the window
+/// goes at once, as before (spec §10.109). The window and the app's
+/// jobs are behind functions, so that this is tested without them; the
+/// desktop's host (`lib/engine/desktop/desktop_window.dart`) calls
+/// [closeWindow] for the close button and [quit] when the system asks
+/// the app to end.
+class CloseGuard {
+  CloseGuard({
+    required this.running,
+    required this.stopJobs,
+    required this.killTools,
+  });
+
+  /// The names of what runs now; empty when nothing does.
+  final List<String> Function() running;
+
+  /// Ends what runs as its own Stop does, and waits for it (not for
+  /// ever).
+  final Future<void> Function() stopJobs;
+
+  /// Ends every tool still going, with what it started (spec §10.2).
+  final Future<void> Function() killTools;
+
+  /// Asks the user, given what runs: true for "Stop and close", false to
+  /// keep the app open. The app's shell sets it while it is on screen;
+  /// without one nothing can be asked and the app closes.
+  CloseQuestion? ask;
+
+  /// Brings the window where the question is seen (a minimised window
+  /// closed from the taskbar); the window's host sets it.
+  Future<void> Function()? toFront;
+
+  bool _asking = false;
+  bool _going = false;
+
+  /// Whether the app may go now. False while the question is on the
+  /// screen already: a second close then is not a second question, and
+  /// not an answer to the first.
+  Future<bool> _agreed() async {
+    if (_going) {
+      return true;
+    }
+    if (_asking) {
+      return false;
+    }
+    final names = running();
+    final ask = this.ask;
+    if (names.isNotEmpty && ask != null) {
+      _asking = true;
+      try {
+        try {
+          await toFront?.call();
+        } on Object {
+          // Asked where the window is.
+        }
+        if (!await ask(names)) {
+          return false;
+        }
+      } finally {
+        _asking = false;
+      }
+    }
+    _going = true;
+    return true;
+  }
+
+  // What runs is stopped, then the tools that are left: a tool nothing
+  // waits for any more (a picture being read) is ended too. Whatever
+  // fails, the app still goes.
+  Future<void> _end() async {
+    try {
+      await stopJobs();
+    } on Object {
+      // The tools are ended below all the same.
+    }
+    try {
+      await killTools();
+    } on Object {
+      // Nothing more to do about it.
+    }
+  }
+
+  /// The close button: when the user agrees (asked only during a run),
+  /// [save] keeps the window's state, [hide] takes the window off the
+  /// screen, what runs is ended and [destroy] ends the app. False when
+  /// the app stays open, with nothing saved or changed.
+  Future<bool> closeWindow({
+    required Future<void> Function() save,
+    required Future<void> Function() hide,
+    required Future<void> Function() destroy,
+  }) async {
+    if (_going || !await _agreed()) {
+      return false;
+    }
+    await save();
+    await hide();
+    await _end();
+    await destroy();
+    return true;
+  }
+
+  /// The system asks the app to end (Cmd+Q, the Dock's Quit): whether it
+  /// may. When it may, [save] has kept the window's state and what ran
+  /// is ended.
+  Future<bool> quit({required Future<void> Function() save}) async {
+    final first = !_going;
+    if (!await _agreed()) {
+      return false;
+    }
+    if (first) {
+      await save();
+      await _end();
+    }
+    return true;
+  }
+}

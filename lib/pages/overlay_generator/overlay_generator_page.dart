@@ -264,16 +264,21 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
     }
     setState(() => _savingPhotos = true);
     unawaited(
-      saveFolderIntoPhotos(
-        library,
-        out,
-        album: keptResultAlbum(widget.services.config),
-      ).then((lines) {
-        if (mounted) {
-          setState(() => _savingPhotos = false);
-          lines.forEach(c.message);
-        }
-      }),
+      widget.services.jobs
+          .during(
+            savingIntoPhotosJob,
+            () => saveFolderIntoPhotos(
+              library,
+              out,
+              album: keptResultAlbum(widget.services.config),
+            ),
+          )
+          .then((lines) {
+            if (mounted) {
+              setState(() => _savingPhotos = false);
+              lines.forEach(c.message);
+            }
+          }),
     );
   }
 

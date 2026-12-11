@@ -624,16 +624,21 @@ class _ColorPageState extends State<ColorPage> {
     c.forgetWritten();
     setState(() => _savingPhotos = true);
     unawaited(
-      saveFolderIntoPhotos(
-        library,
-        out,
-        album: keptResultAlbum(widget.services.config),
-      ).then((lines) {
-        if (mounted) {
-          setState(() => _savingPhotos = false);
-          lines.forEach(c.message);
-        }
-      }),
+      widget.services.jobs
+          .during(
+            savingIntoPhotosJob,
+            () => saveFolderIntoPhotos(
+              library,
+              out,
+              album: keptResultAlbum(widget.services.config),
+            ),
+          )
+          .then((lines) {
+            if (mounted) {
+              setState(() => _savingPhotos = false);
+              lines.forEach(c.message);
+            }
+          }),
     );
   }
 
@@ -1206,23 +1211,49 @@ class _ColorPageState extends State<ColorPage> {
     }
   }
 
+  // Whether the stage is being opened or is open: a second touch of the
+  // button while the first one's stage is made opens no second stage
+  // over it.
+  bool _stageOpen = false;
+
   Future<void> _followSubject() async {
-    final c = controller!;
-    final stage = await c.openSubjectStage();
-    if (stage == null) {
+    if (_stageOpen) {
       return;
     }
-    if (!mounted) {
-      stage.dispose();
-      return;
+    _stageOpen = true;
+    try {
+      final c = controller!;
+      final stage = await c.openSubjectStage();
+      if (stage == null) {
+        return;
+      }
+      if (!mounted) {
+        stage.dispose();
+        return;
+      }
+      // Following is a job of the app while it lasts (spec §10.157).
+      final unwatch = widget.services.jobs.watch(
+        stage,
+        () => stage.following,
+        'Following a subject',
+        stop: () async => stage.stopFollowing(),
+      );
+      final bool? keep;
+      try {
+        keep = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) =>
+              Dialog.fullscreen(child: SubjectStagePage(stage: stage)),
+        );
+      } finally {
+        unwatch();
+      }
+      // "Cancel" leaves the page as it was.
+      c.closeSubjectStage(stage, keep: keep ?? true);
+    } finally {
+      _stageOpen = false;
     }
-    final keep = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => Dialog.fullscreen(child: SubjectStagePage(stage: stage)),
-    );
-    // "Cancel" leaves the page as it was.
-    c.closeSubjectStage(stage, keep: keep ?? true);
   }
 
   // How far the picture is zoomed in, and the way back. On a computer

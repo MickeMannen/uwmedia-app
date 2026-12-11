@@ -36,6 +36,8 @@ void main() {
         // After the balance (spec §10.134).
         ['red_push', 'Red Push', -0.4, 0.4, 0.0, false],
         ['blue_push', 'Blue Push', -0.4, 0.4, 0.0, false],
+        // The black point's limit (spec §10.159).
+        ['black_point_max', 'Black Point Max', 0.0, 1.0, 0.0, false],
       ],
     );
     expect(colorSliderScale, reference['slider_scale']);
@@ -56,6 +58,6 @@ void main() {
     final fromTable = ColorProfile.fromMap(values);
     const builtIn = ColorProfile();
     expect(fromTable.toMap(), builtIn.toMap());
-    expect(colorParamsByKey.length, 30);
+    expect(colorParamsByKey.length, 31);
   });
 }

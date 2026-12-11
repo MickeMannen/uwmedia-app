@@ -3,6 +3,8 @@
 // shown, shown also when placing fails, saved a moment after the last
 // change and at once on closing, a maximised window keeping the frame it
 // had before, a minimised or full-screen one changing nothing.
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
@@ -180,5 +182,159 @@ void main() {
       await host.closing!();
       expect(decodeWindowState(kept!), state, reason: '$mode');
     }
+  });
+
+  // The close of the app during a run (`CloseGuard`, spec §10.157) on
+  // the same made-up window: what the close button and the system's
+  // "quit" do, in their order.
+  group('closing during a run', () {
+    late List<String> did;
+    late List<String> running;
+    late List<List<String>> asked;
+    Completer<bool>? answer;
+    late CloseGuard guard;
+
+    Future<void> Function() step(String name) =>
+        () async => did.add(name);
+
+    // The close button as the desktop's host presses it: the keeper's
+    // save, then the window hidden and destroyed.
+    Future<bool> close() => guard.closeWindow(
+      save: () async {
+        did.add('save');
+        await host.closing!();
+      },
+      hide: step('hide'),
+      destroy: step('destroy'),
+    );
+
+    Future<bool> quit() => guard.quit(
+      save: () async {
+        did.add('save');
+        await host.closing!();
+      },
+    );
+
+    setUp(() async {
+      did = [];
+      running = [];
+      asked = [];
+      answer = null;
+      guard =
+          CloseGuard(
+              running: () => running,
+              stopJobs: step('stop'),
+              killTools: step('kill'),
+            )
+            ..ask = (names) {
+              asked.add(names);
+              did.add('ask');
+              return (answer = Completer<bool>()).future;
+            }
+            ..toFront = step('front');
+      await keeper().start();
+    });
+
+    test('nothing running: no question, the window goes at once', () async {
+      expect(await close(), isTrue);
+      expect(asked, isEmpty);
+      expect(did, ['save', 'hide', 'stop', 'kill', 'destroy']);
+      expect(writes, 1);
+    });
+
+    test('"Keep running": nothing saved, the window kept as before', () {
+      fakeAsync((async) {
+        running = ['Color', 'Tag Editor'];
+        bool? closed;
+        close().then((value) => closed = value);
+        async.flushMicrotasks();
+        expect(asked, [
+          ['Color', 'Tag Editor'],
+        ]);
+        expect(did, ['front', 'ask'], reason: 'asked before anything else');
+        answer!.complete(false);
+        async.flushMicrotasks();
+        expect(closed, isFalse);
+        expect(did, ['front', 'ask']);
+        expect(writes, 0);
+        // The keeper is not closing: a later move is still saved.
+        host.frame = const WindowRect(300, 200, 1400, 900);
+        host.changed!();
+        async.elapse(const Duration(seconds: 1));
+        expect(writes, 1);
+        expect(
+          decodeWindowState(kept!)!.bounds,
+          const WindowRect(300, 200, 1400, 900),
+        );
+      });
+    });
+
+    test('"Stop and close": saved, hidden, the jobs stopped, the tools '
+        'ended, then destroyed', () async {
+      running = ['Resize'];
+      final closing = close();
+      await pumpEventQueue();
+      answer!.complete(true);
+      expect(await closing, isTrue);
+      expect(did, [
+        'front', 'ask', 'save', 'hide', 'stop', 'kill', 'destroy', //
+      ]);
+      expect(writes, 1);
+    });
+
+    test('a second close while the question is open is ignored', () async {
+      running = ['Color'];
+      final first = close();
+      await pumpEventQueue();
+      expect(await close(), isFalse);
+      expect(await quit(), isFalse);
+      expect(asked.length, 1, reason: 'not asked again');
+      expect(did, ['front', 'ask']);
+      answer!.complete(true);
+      expect(await first, isTrue);
+      expect(did.last, 'destroy');
+      // Going already: the button does nothing more, and the system's
+      // question as the app ends (a Mac's) is answered without asking.
+      did.clear();
+      expect(await close(), isFalse);
+      expect(await quit(), isTrue);
+      expect(did, isEmpty);
+      expect(asked.length, 1);
+    });
+
+    test('asked to quit: cancelled by "Keep running", asked again the '
+        'next time', () async {
+      running = ['Overlay Generator'];
+      var quitting = quit();
+      await pumpEventQueue();
+      answer!.complete(false);
+      expect(await quitting, isFalse);
+      expect(did, ['front', 'ask']);
+      expect(writes, 0);
+
+      quitting = quit();
+      await pumpEventQueue();
+      expect(asked.length, 2);
+      answer!.complete(true);
+      expect(await quitting, isTrue);
+      expect(did, ['front', 'ask', 'front', 'ask', 'save', 'stop', 'kill']);
+    });
+
+    test('asked to quit with nothing running: saved and gone', () async {
+      expect(await quit(), isTrue);
+      expect(asked, isEmpty);
+      expect(did, ['save', 'stop', 'kill']);
+    });
+
+    test('nobody to ask, or a Stop that fails: the app still goes', () async {
+      running = ['Color'];
+      guard = CloseGuard(
+        running: () => running,
+        stopJobs: () async => throw StateError('no'),
+        killTools: () async => throw StateError('no'),
+      );
+      expect(await close(), isTrue);
+      expect(did, ['save', 'hide', 'destroy']);
+    });
   });
 }

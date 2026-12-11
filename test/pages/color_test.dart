@@ -21,6 +21,9 @@ import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/crop/crop_track.dart' show CropKeyframe;
+import 'package:uwmedia_app/core/crop/subject_follow.dart'
+    show TrackedBox, followedKeyframes;
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
@@ -32,10 +35,17 @@ import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/core/watermark/watermark.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
+import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
+    show EngineException;
+import 'package:uwmedia_app/engine/mobile_engine.dart' show SubjectTracker;
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
+import 'package:uwmedia_app/pages/color/subject_stage.dart'
+    show subjectSmoothness;
+import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
+    show SubjectStagePage;
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
@@ -83,6 +93,10 @@ class FakeEngine implements ColorPageEngine {
   @override
   Future<(int, int)> dimensions(String path) async => (1280, 720);
 
+  /// Whether a frame's red goes from none at its left edge to all at its
+  /// right one: what is cut out of it says where it was cut.
+  bool ramp = false;
+
   @override
   Future<RgbImage?> frameAt(
     String path,
@@ -91,7 +105,15 @@ class FakeEngine implements ColorPageEngine {
     int height,
   ) async {
     frames.add(seconds);
-    return RgbImage(width, height, Uint8List(width * height * 3));
+    final rgb = Uint8List(width * height * 3);
+    if (ramp) {
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          rgb[(y * width + x) * 3] = (x * 255 / (width - 1)).round();
+        }
+      }
+    }
+    return RgbImage(width, height, rgb);
   }
 
   @override
@@ -119,6 +141,86 @@ class FakeEngine implements ColorPageEngine {
 
   @override
   Future<void> stop() async => stopped = true;
+}
+
+/// A tracker that waits for [hold] and then gives [boxes], or fails
+/// when it has none.
+class _HeldTracker implements SubjectTracker {
+  Completer<void> hold = Completer();
+  List<TrackedBox>? boxes;
+  int stops = 0;
+
+  @override
+  Future<({List<TrackedBox> boxes, double? lost, bool stopped})> track(
+    String path, {
+    required double start,
+    required ({double x, double y, double width, double height}) box,
+    double? end,
+    bool backward = false,
+    void Function(double fraction)? onProgress,
+  }) async {
+    await hold.future;
+    final boxes = this.boxes;
+    if (boxes == null) {
+      throw const EngineException('The subject could not be followed');
+    }
+    return (
+      boxes: backward ? const <TrackedBox>[] : boxes,
+      lost: null,
+      stopped: false,
+    );
+  }
+
+  @override
+  Future<void> stopTracking() async {
+    stops++;
+    if (!hold.isCompleted) {
+      hold.complete();
+    }
+  }
+}
+
+/// A subject going right, with a jump on the way: followed with two
+/// stretches to doubt.
+class _JumpTracker implements SubjectTracker {
+  @override
+  Future<({List<TrackedBox> boxes, double? lost, bool stopped})> track(
+    String path, {
+    required double start,
+    required ({double x, double y, double width, double height}) box,
+    double? end,
+    bool backward = false,
+    void Function(double fraction)? onProgress,
+  }) async => (
+    boxes: backward
+        ? const <TrackedBox>[]
+        : [
+            for (var i = 0; i <= 300; i++)
+              TrackedBox(
+                start + i / 50,
+                0.2 +
+                    0.2 * i / 300 +
+                    (i >= 100 ? 0.15 : 0) +
+                    (i >= 200 ? 0.15 : 0),
+                0.4,
+                0.1,
+                0.2,
+                confidence: 0.9,
+              ),
+          ],
+    lost: null,
+    stopped: false,
+  );
+
+  @override
+  Future<void> stopTracking() async {}
+}
+
+/// Where the picture [image] was cut out of a frame of [FakeEngine.ramp]:
+/// its left edge, as a share of the frame's width.
+Future<double> _leftOf(ui.Image image) async {
+  final data = (await image.toByteData())!;
+  return data.getUint8(0) / 255;
 }
 
 /// Waits until [done] (at most five seconds). The preview is reshaped
@@ -167,6 +269,7 @@ void main() {
   late Directory tmp;
   late ConfigStore config;
   late BatchGate gate;
+  late RunningJobs jobs;
   late FakeEngine engine;
   late String media;
   late String logs;
@@ -177,7 +280,9 @@ void main() {
     WatermarkStore? watermarks,
     bool compareOffered = false,
     Future<int?> Function(String dir)? freeSpace,
+    SubjectTracker? tracker,
   }) => ColorController(
+    subjectTracker: tracker,
     compareOffered: compareOffered,
     freeSpace: freeSpace,
     correct: correct,
@@ -201,7 +306,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('uwmedia_color_page_');
     config = ConfigStore(() => Directory(p.join(tmp.path, 'config')));
-    gate = BatchGate();
+    gate = BatchGate(jobs: jobs = RunningJobs());
     engine = FakeEngine();
     media = (Directory(p.join(tmp.path, 'media'))..createSync()).path;
     logs = (Directory(p.join(tmp.path, 'logs'))..createSync()).path;
@@ -505,6 +610,103 @@ void main() {
     });
   });
 
+  test('the overlays are kept though their working copies are swept '
+      '(spec §10.156)', () async {
+    final c = controller();
+    c.picker
+      ..selectBrand('garmin')
+      ..selectComputer('mk3i')
+      ..selectPage('main');
+    expect(await c.addPickedOverlay(), isTrue);
+    c.picker.selectBrand('generic');
+    expect(await c.addPickedOverlay(), isTrue);
+    c.overlays.first
+      ..x = 0.25
+      ..y = 0.5
+      ..scale = 1.75;
+    // Kept as a removal keeps the list.
+    expect(await c.addPickedOverlay(), isTrue);
+    await c.removeOverlayAt(2);
+    final labels = [for (final overlay in c.overlays) overlay.label];
+    final paths = [for (final overlay in c.overlays) overlay.layoutPath];
+    final second = (
+      x: c.overlays[1].x,
+      y: c.overlays[1].y,
+      s: c.overlays[1].scale,
+    );
+    final copy = File(paths.first).readAsStringSync();
+    c.dispose();
+
+    // The copies still there: the same files, at once.
+    var next = controller();
+    expect([for (final overlay in next.overlays) overlay.layoutPath], paths);
+    next.dispose();
+
+    // Swept (a day after their last change): made again from the
+    // template pages, in their order, placed and sized as they were.
+    void sweep() =>
+        Directory(p.join(tmp.path, 'work')).deleteSync(recursive: true);
+    sweep();
+    next = controller();
+    await next.overlaysRestored;
+    expect([for (final overlay in next.overlays) overlay.label], labels);
+    expect(next.overlays.first.layoutPath, isNot(paths.first));
+    expect(File(next.overlays.first.layoutPath).readAsStringSync(), copy);
+    expect(
+      p.basename(next.overlays.first.layoutPath),
+      'garmin_mk3i_main_single_tank.json',
+    );
+    expect(next.overlays.first.x, 0.25);
+    expect(next.overlays.first.y, 0.5);
+    expect(next.overlays.first.scale, 1.75);
+    expect(next.overlays[1].x, second.x);
+    expect(next.overlays[1].y, second.y);
+    expect(next.overlays[1].scale, second.s);
+    // The new copies are the ones kept.
+    final kept = config.fields()[overlaysField] as List;
+    expect(
+      [for (final entry in kept) (entry as Map)['layout_path']],
+      [for (final overlay in next.overlays) overlay.layoutPath],
+    );
+    next.dispose();
+
+    // A list as 0.2.5 kept it (the copy's path, no template page): read
+    // as it is while the copies are there, and made again from what the
+    // copy's name tells when they are swept; a copy of no known page is
+    // passed over.
+    final old = [
+      for (final entry in kept)
+        {...entry as Map<String, dynamic>}..remove('choice'),
+      {
+        'layout_path': p.join(
+          tmp.path,
+          'work',
+          'uwmedia_qt_color_overlay_x',
+          'no_such_page.json',
+        ),
+        'label': 'gone',
+        'x': 0.0,
+        'y': 0.0,
+        'scale': 1.0,
+      },
+    ];
+    config.setField(overlaysField, old);
+    next = controller();
+    expect(
+      [for (final overlay in next.overlays) overlay.layoutPath],
+      [for (final entry in old.take(2)) entry['layout_path']],
+    );
+    next.dispose();
+    sweep();
+    next = controller();
+    await next.overlaysRestored;
+    expect([for (final overlay in next.overlays) overlay.label], labels);
+    expect(File(next.overlays.first.layoutPath).readAsStringSync(), copy);
+    expect(next.overlays.first.scale, 1.75);
+    expect(next.overlays.first.x, 0.25);
+    next.dispose();
+  });
+
   testWidgets('an overlay: picked, placed, moved, resized, kept', (
     tester,
   ) async {
@@ -710,6 +912,286 @@ void main() {
       expect(c.outputSizeChoice!.track, isNull);
       expect(c.outputSizeChoice!.motionFor(1280, 720), isNull);
       c.dispose();
+    });
+  });
+
+  testWidgets('a subject followed: the preview has the window where its way '
+      'has it at the frame shown (spec §10.122 (f))', (tester) async {
+    await tester.runAsync(() async {
+      engine.ramp = true;
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      // A square window, in the middle at one second and further right
+      // at five.
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(1);
+      stage.addKeyframe();
+      await stage.seek(5);
+      stage.moveWindow(0.2, 0);
+      c.closeSubjectStage(stage);
+      expect(c.subjectTrack.moves, isTrue);
+
+      // The left edge of what is shown, against the window's at
+      // [seconds] of its way: the room it has (a square of 720 in 1280)
+      // times its place then, as the run cuts it.
+      double want(double seconds) {
+        final (at, _) = c.subjectTrack.placeAt(
+          seconds,
+          smoothness: subjectSmoothness,
+        )!;
+        return (1 - 720 / 1280) * at;
+      }
+
+      Future<double> shown() async {
+        final copy = c.previewImage!.clone();
+        try {
+          return await _leftOf(copy);
+        } finally {
+          copy.dispose();
+        }
+      }
+
+      Future<void> shows(double wanted) async {
+        var got = double.nan;
+        for (var i = 0; i < 300; i++) {
+          got = await shown();
+          if ((got - wanted).abs() < 0.01) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(got, closeTo(wanted, 0.01));
+      }
+
+      expect(want(5) - want(1), closeTo(0.2, 0.001));
+      // "Done" leaves the page where the stage stood: the window is
+      // where the subject is there, not where it rests.
+      await shows(want(5));
+      expect(c.scrubSeconds, closeTo(5, 0.02));
+      // The slider moved: the window moves along its way.
+      await c.scrubToSeconds(1);
+      await shows(want(1));
+      await c.scrubToSeconds(3);
+      expect(want(3), greaterThan(want(1) + 0.05));
+      await shows(want(3));
+      // What the run is given is the same way.
+      expect(c.outputSizeChoice!.track, c.subjectTrack);
+
+      // Played on the page: each frame cut where the window is at its
+      // time. (Without the correction: a frame played is corrected by
+      // its own analysis, which here would change the red that says
+      // where it was cut.)
+      c.colorChecked = false;
+      await c.scrubToSeconds(1);
+      final going = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(c.playing, isTrue);
+      final at = c.scrubSeconds;
+      final got = await shown();
+      expect(at, greaterThan(1.5));
+      expect(got, closeTo(want(at), 0.015));
+      expect(got, greaterThan(want(1) + 0.005));
+      await c.pausePlay();
+      await going;
+      await shows(want(c.scrubSeconds));
+
+      // The zoom changed on the page: shown again, still on its way.
+      await c.scrubToSeconds(5);
+      await shows(want(5));
+
+      // "Stop following": the whole picture again.
+      c.stopFollowingSubject();
+      await shows(0);
+      c.dispose();
+    });
+  });
+
+  testWidgets('one place set on the stage: the window stands there, as '
+      'shown and as written (spec §10.155)', (tester) async {
+    await tester.runAsync(() async {
+      engine.ramp = true;
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(2);
+      // Right of the middle, as a keyframe: the step that places the
+      // window where nothing follows.
+      stage.centreWindowOn(0.7, 0.5, keyframe: true);
+      expect(stage.track.keyframes, hasLength(1));
+      c.closeSubjectStage(stage);
+      final place = c.subjectTrack.keyframes.single;
+      expect(place.at, greaterThan(0.9));
+      expect(c.subjectTrack.moves, isFalse);
+      // Where the window rests is as it was.
+      expect(c.cropAt, 0.5);
+
+      // Written there: a window that stands still, in the keyframe's
+      // place.
+      final size = c.outputSizeChoice!;
+      expect(size.track, isNull);
+      expect(size.motionFor(1280, 720), isNull);
+      expect(size.pictureCut.at, place.at);
+      expect(size.pictureCut.cropOf(1280, 720)!.x, (560 * place.at).round());
+      c.outputSize = whatsAppSizeLabel;
+      expect(c.outputSizeChoice!.share!.cropAt, place.at);
+      expect(c.outputSizeChoice!.track, isNull);
+
+      // Shown there, wherever the video stands.
+      final want = (1 - 720 / 1280) * place.at;
+      Future<void> shows() async {
+        var got = double.nan;
+        for (var i = 0; i < 300; i++) {
+          final copy = c.previewImage!.clone();
+          got = await _leftOf(copy);
+          copy.dispose();
+          if ((got - want).abs() < 0.01) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(got, closeTo(want, 0.01));
+      }
+
+      await shows();
+      await c.scrubToSeconds(8);
+      await shows();
+      c.dispose();
+    });
+  });
+
+  testWidgets('the zoom or the shape changed on the page: the followed '
+      'keyframes are made again (spec §10.123 (c))', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(
+        correct: (job) async => job.$2,
+        tracker: _JumpTracker(),
+      );
+      await c.setSource(clip);
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(2);
+      stage.setBox(const ui.Rect.fromLTRB(0.2, 0.4, 0.3, 0.6));
+      await stage.follow();
+      // One by hand, before what was followed.
+      await stage.seek(1);
+      stage.addKeyframe();
+      final boxes = stage.followed.boxes;
+      c.closeSubjectStage(stage);
+      final before = c.subjectTrack;
+      // Taken as the stage had them.
+      expect(before.keyframes, stage.track.keyframes);
+      final byHand = before.keyframes.where((k) => k.byHand).toList();
+      expect(byHand, hasLength(1));
+
+      // The followed keyframes for a window of [shape] and [size].
+      List<CropKeyframe> followedFor(ShareShape shape, double size) {
+        final crop = shapeCrop(shape, 1280, 720, size: size)!;
+        return followedKeyframes(
+          boxes,
+          windowWidth: crop.width / 1280,
+          windowHeight: crop.height / 720,
+        );
+      }
+
+      List<CropKeyframe> followedNow() =>
+          c.subjectTrack.keyframes.where((k) => !k.byHand).toList();
+      expect(followedNow(), followedFor(ShareShape.squareCropped, 1));
+
+      // Zoomed in on the page: a smaller window has more room, and the
+      // same place in it is no longer on the subject.
+      c.zoomCrop(1.25);
+      expect(c.cropSize, closeTo(0.8, 1e-9));
+      expect(followedNow(), followedFor(ShareShape.squareCropped, c.cropSize));
+      expect(followedNow(), isNot(before.keyframes.where((k) => !k.byHand)));
+      expect(c.subjectTrack.keyframes.where((k) => k.byHand), byHand);
+      // The run is given them.
+      expect(c.outputSizeChoice!.track, c.subjectTrack);
+      // As the stage makes them for that window.
+      final again = (await c.openSubjectStage())!;
+      final taken = again.track.keyframes;
+      again.setWindowSize(again.windowSize);
+      expect(again.track.keyframes, taken);
+      c.closeSubjectStage(again);
+      expect(c.subjectTrack.keyframes, taken);
+
+      // Moved only: nothing is made again.
+      final same = c.subjectTrack;
+      c.setCrop(at: 0.3);
+      expect(identical(c.subjectTrack, same), isTrue);
+
+      // Another shape: the largest window of it, and its keyframes.
+      c.pictureShape = ShareShape.portraitCropped;
+      expect(followedNow(), followedFor(ShareShape.portraitCropped, 1));
+      expect(c.subjectTrack.keyframes.where((k) => k.byHand), byHand);
+      c.dispose();
+    });
+  });
+
+  testWidgets('the stage opened while the preview plays: the playing '
+      'stops', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      final going = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(c.playing, isTrue);
+      final stage = (await c.openSubjectStage())!;
+      expect(c.playing, isFalse);
+      await going;
+      // Nothing more is read for the page while the stage is open.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final read = engine.frames.length;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(engine.frames.length, read);
+      // It stands where the playing stopped.
+      expect(stage.position, closeTo(c.scrubSeconds, 1e-9));
+      c
+        ..closeSubjectStage(stage, keep: false)
+        ..dispose();
+    });
+  });
+
+  testWidgets('the doubtful places found right are kept with what was '
+      'followed', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(
+        correct: (job) async => job.$2,
+        tracker: _JumpTracker(),
+      );
+      await c.setSource(clip);
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(2);
+      stage.setBox(const ui.Rect.fromLTRB(0.2, 0.4, 0.3, 0.6));
+      await stage.follow();
+      expect(stage.followed.doubtful, hasLength(2));
+      expect(stage.right, isEmpty);
+      stage.setRight(1, right: true);
+      expect(stage.right, {stage.followed.doubtful[1]});
+      final doubtful = stage.followed.doubtful;
+      c.closeSubjectStage(stage);
+
+      // Opened again: still found right. Cancelled: what was ticked
+      // there is not taken.
+      final again = (await c.openSubjectStage())!;
+      expect(again.followed.doubtful, doubtful);
+      expect((again.isRight(0), again.isRight(1)), (false, true));
+      again.setRight(0, right: true);
+      c.closeSubjectStage(again, keep: false);
+      final third = (await c.openSubjectStage())!;
+      expect((third.isRight(0), third.isRight(1)), (false, true));
+      c.closeSubjectStage(third);
+
+      // "Stop following" drops them with the rest.
+      c.stopFollowingSubject();
+      final fresh = (await c.openSubjectStage())!;
+      expect(fresh.followed.isEmpty, isTrue);
+      expect(fresh.right, isEmpty);
+      c
+        ..closeSubjectStage(fresh, keep: false)
+        ..dispose();
     });
   });
 
@@ -1341,6 +1823,52 @@ void main() {
     c.dispose();
   });
 
+  // The app's close asks about a run and stops it (spec §10.157).
+  test('a run is a job of the app: stopped with it, over after an '
+      'error', () async {
+    final found = Completer<ColorPageEngine>();
+    ColorController page(Future<ColorPageEngine> Function() engine) =>
+        ColorController(
+          config: config,
+          gate: gate,
+          home: '/Users/diver',
+          engine: engine,
+          profiles: profiles,
+          templates: TemplateTree(),
+          tempDir: (prefix) => tmp.createTempSync(prefix),
+          clock: () => 0,
+        );
+    final c = page(() => found.future);
+    final preview = c.setSource(media);
+    c.setOutput(p.join(tmp.path, 'out'));
+    expect(jobs.names, isEmpty);
+    final run = c.startOrStop();
+    expect(jobs.names, [colorPage]);
+    final closing = jobs.stopAll();
+    expect(c.statusText, 'Stopping…');
+    found.complete(engine);
+    await closing;
+    await run;
+    expect(engine.stopped, isTrue);
+    expect(c.statusText, 'Stopped');
+    expect(jobs.names, isEmpty);
+    await preview;
+    // Nothing runs: closing the app starts nothing.
+    await jobs.stopAll();
+    expect(c.isRunning, isFalse);
+    expect(engine.ran, isNull);
+    c.dispose();
+
+    final none = page(() async => throw const FormatException('No FFmpeg'));
+    await none.setSource(media);
+    none.setOutput(p.join(tmp.path, 'out'));
+    await none.startOrStop();
+    expect(none.isRunning, isFalse);
+    expect(none.statusText, isNot('Stopped'));
+    expect(jobs.names, isEmpty);
+    none.dispose();
+  });
+
   test('Stop while the tools are still being found', () async {
     final found = Completer<ColorPageEngine>();
     final c = ColorController(
@@ -1388,6 +1916,106 @@ void main() {
       expect(engine.frames.sublist(asked), [2.0, 2.8]);
       c.dispose();
     });
+  });
+
+  // Asked about before the desktop app closes (spec §10.157).
+  testWidgets('"Follow a subject…": following is a job of the app, over '
+      'when it is, also when it fails, and stopped with the app', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> real([int ms = 300]) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(Duration(milliseconds: ms)),
+      );
+      await tester.pump();
+    }
+
+    config.updateSettings({
+      'fields': {sourceField: media, outputField: '/out'},
+    });
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: config,
+      home: '/Users/diver',
+      tempDir: (prefix) => tmp.createTempSync(prefix),
+    );
+    final tracker = _HeldTracker();
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: services,
+              setup: (_) async => made = controller(
+                correct: (job) async => job.$2,
+                tracker: tracker,
+              ),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    await tester.runAsync(() => made.setSource(clip));
+    await _settleReal(tester);
+    const button = ValueKey('follow subject');
+    await tester.ensureVisible(find.byKey(button));
+    await tester.tap(find.byKey(button));
+    await real();
+    await real();
+    expect(find.byType(SubjectStagePage), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('guided shape squareCropped')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('guided next')));
+    await tester.pump();
+    // The subject marked: a box drawn on the picture.
+    final picture = tester.getRect(
+      find.byKey(const ValueKey('subject picture')),
+    );
+    await tester.dragFrom(
+      picture.center - Offset(picture.width * 0.1, picture.height * 0.1),
+      Offset(picture.width * 0.2, picture.height * 0.2),
+    );
+    await real(50);
+    // The stage open with nothing followed yet is no job.
+    expect(services.jobs.names, isEmpty);
+
+    // "Follow it", and the tracker fails.
+    expect(find.text('Follow it'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('guided next')));
+    await real(50);
+    expect(services.jobs.names, ['Following a subject']);
+    await tester.runAsync(() async {
+      tracker.hold.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pump();
+    expect(services.jobs.names, isEmpty);
+    expect(
+      find.textContaining('The subject could not be followed'),
+      findsOneWidget,
+    );
+
+    // Again, and the app is closed meanwhile: the tracker is stopped.
+    tracker
+      ..hold = Completer()
+      ..boxes = [
+        for (var i = 0; i <= 50; i++)
+          TrackedBox(i / 25, 0.4, 0.4, 0.2, 0.2, confidence: 0.9),
+      ];
+    await tester.tap(find.byKey(const ValueKey('guided next')));
+    await real(50);
+    expect(services.jobs.names, ['Following a subject']);
+    await tester.runAsync(() => services.jobs.stopAll());
+    await tester.pump();
+    expect(tracker.stops, 1);
+    expect(services.jobs.names, isEmpty);
   });
 
   testWidgets('"Follow a subject…": the stage over the page, and back', (
@@ -1441,8 +2069,12 @@ void main() {
     expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
     await tester.ensureVisible(find.byKey(button));
     await tester.tap(find.byKey(button));
+    // Touched again while the stage is being made: one stage, not a
+    // second one over it.
+    tester.widget<OutlinedButton>(find.byKey(button)).onPressed!();
     await real();
     await real();
+    expect(find.byType(SubjectStagePage), findsOneWidget);
     expect(find.text('Follow a subject · Abyss.MP4'), findsOneWidget);
     // The guided flow (spec §10.124): the shape first.
     expect(find.text('Choose the shape of the video'), findsOneWidget);

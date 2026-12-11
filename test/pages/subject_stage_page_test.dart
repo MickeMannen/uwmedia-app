@@ -569,6 +569,120 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('opened again: the places found right, and a touch that '
+      'corrects', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    picture = (await tester.runAsync(
+      () => createTestImage(width: 16, height: 9),
+    ))!;
+    const followed = Followed(
+      boxes: [
+        TrackedBox(1, 0.4, 0.4, 0.1, 0.1),
+        TrackedBox(5, 0.5, 0.4, 0.1, 0.1),
+      ],
+      doubtful: [(1.0, 1.5), (3.0, 3.5)],
+    );
+    SubjectStage made(Iterable<(double, double)> right, CropTrack track) =>
+        SubjectStage(
+          path: '/m/Abyss.MP4',
+          fps: 50,
+          seconds: 65,
+          width: 3840,
+          height: 2160,
+          stillWidth: 1920,
+          frameAt: (seconds, w, h) async => null,
+          player: null,
+          lookOf: (frame) async => null,
+          imageOf: (frame, look) async => picture.clone(),
+          shapes: const [ShareShape.asShot, ShareShape.squareCropped],
+          shape: ShareShape.squareCropped,
+          followed: followed,
+          track: track,
+          right: right,
+          tracker: _Tracker(),
+        );
+    Finder key(String name) => find.byKey(ValueKey(name));
+    bool ticked(int i) =>
+        tester.widget<FilterChip>(key('guided right $i')).selected;
+
+    // As the Color page hands it back: one of the two found right before.
+    final first = made(
+      const [(1.0, 1.5)],
+      CropTrack(const [
+        CropKeyframe(1, 0.3, 0.5, byHand: false),
+        CropKeyframe(5, 0.6, 0.5, byHand: false),
+      ]),
+    );
+    addTearDown(first.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: SubjectStagePage(stage: first),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Check where it may be wrong'), findsOneWidget);
+    expect((ticked(0), ticked(1)), (true, false));
+    await tester.tap(key('guided right 1'));
+    await tester.pump();
+    expect((ticked(0), ticked(1)), (true, true));
+    expect(first.right, hasLength(2));
+    await tester.tap(key('guided right 0'));
+    await tester.pump();
+    expect(first.right, {(3.0, 3.5)});
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(
+      find.textContaining('1 of 2 doubtful places found right'),
+      findsOneWidget,
+    );
+
+    // Back at the check, a touch on the picture puts the window right
+    // there: a keyframe by hand that goes when the subject is followed
+    // again (spec §10.155).
+    await tester.tap(key('guided back'));
+    await tester.pump();
+    final shown = tester.getRect(key('subject picture'));
+    await tester.tapAt(shown.center + Offset(shown.width * 0.1, 0));
+    await tester.pump();
+    final set = first.track.keyframes.where((k) => k.byHand).toList();
+    expect(set, hasLength(1));
+    expect(set.single.correction, isTrue);
+    // In the fine-tuning the same touch sets a keyframe that stays.
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    await tester.tap(key('guided fine'));
+    await tester.pump();
+    final fine = tester.getRect(key('subject picture'));
+    await tester.tapAt(fine.center + Offset(fine.width * 0.15, 0));
+    await tester.pump();
+    final kept = first.track.keyframes.where((k) => k.byHand).toList();
+    expect(kept, hasLength(1));
+    expect(kept.single.correction, isFalse);
+
+    // Opened again with what the first one had: the same is found right,
+    // on the check and in what the last step says.
+    final second = made(first.right, first.track);
+    addTearDown(second.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: SubjectStagePage(key: UniqueKey(), stage: second),
+      ),
+    );
+    await tester.pump();
+    expect((ticked(0), ticked(1)), (false, true));
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(
+      find.textContaining('1 of 2 doubtful places found right'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a phone: the picture on top, the steps as tabs', (tester) async {
     final s = await pump(tester, const Size(390, 844));
     expect(find.text('Follow a subject'), findsOneWidget);

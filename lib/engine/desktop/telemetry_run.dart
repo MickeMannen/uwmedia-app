@@ -216,6 +216,7 @@ class TelemetryRun {
       } on ProcessException catch (e) {
         throw EngineException('FFmpeg could not be started', output: '$e');
       }
+      trackTool(process);
       unawaited(process.stdout.drain<void>().catchError((Object _) {}));
       errors = process.stderr.transform(systemEncoding.decoder).join();
       final running = process;

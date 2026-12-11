@@ -322,18 +322,23 @@ class _ConvertionPageState extends State<ConvertionPage> {
     }
     setState(() => _savingPhotos = true);
     unawaited(
-      saveFolderIntoPhotos(
-        library,
-        out,
-        album: keptResultAlbum(widget.services.config),
-      ).then((lines) {
-        if (mounted) {
-          setState(() => _savingPhotos = false);
-          if (lines.isNotEmpty) {
-            say(lines.join('\n'));
-          }
-        }
-      }),
+      widget.services.jobs
+          .during(
+            savingIntoPhotosJob,
+            () => saveFolderIntoPhotos(
+              library,
+              out,
+              album: keptResultAlbum(widget.services.config),
+            ),
+          )
+          .then((lines) {
+            if (mounted) {
+              setState(() => _savingPhotos = false);
+              if (lines.isNotEmpty) {
+                say(lines.join('\n'));
+              }
+            }
+          }),
     );
   }
 

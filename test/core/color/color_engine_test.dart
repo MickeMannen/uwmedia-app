@@ -473,4 +473,154 @@ void main() {
       containsPair('red_push', 0.2),
     );
   });
+
+  group('the black point no higher than a share of the median (spec '
+      '§10.159)', () {
+    // Open water: bright blue that falls off towards the edges, nothing
+    // dark in it. With [dark], a patch of real darks as well.
+    RgbImage water({bool dark = false}) {
+      const w = 96;
+      const h = 64;
+      final rgb = Uint8List(w * h * 3);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final dx = (x - w / 2) / (w / 2);
+          final dy = (y - h / 2) / (h / 2);
+          final light = 1.0 - 0.35 * (dx * dx + dy * dy) / 2.0;
+          final i = (y * w + x) * 3;
+          if (dark && x < 12 && y < 12) {
+            rgb[i] = 2;
+            rgb[i + 1] = 6;
+            rgb[i + 2] = 9;
+          } else {
+            rgb[i] = 0;
+            rgb[i + 1] = (150 * light).round();
+            rgb[i + 2] = (210 * light).round();
+          }
+        }
+      }
+      return RgbImage(w, h, rgb);
+    }
+
+    ColorProfile limited(double share) =>
+        ColorProfile.fromMap({'black_point_max': share});
+
+    // The median of a channel in linear light, as the engine's histogram
+    // has it: the level of the middle pixel.
+    double median(RgbImage frame, int c) {
+      final engine = ColorEngine(const ColorProfile());
+      final levels = [
+        for (var i = c; i < frame.rgb.length; i += 3)
+          (engine.lutLinear[frame.rgb[i]] * 255.0).truncate(),
+      ]..sort();
+      return levels[(levels.length - 1) ~/ 2] / 255.0;
+    }
+
+    // The mean luma of a block of 8 by 8 pixels of [rgb] (96 wide).
+    double luma(Uint8List rgb, int x0, int y0) {
+      var sum = 0.0;
+      for (var y = y0; y < y0 + 8; y++) {
+        for (var x = x0; x < x0 + 8; x++) {
+          final i = (y * 96 + x) * 3;
+          sum += 0.2126 * rgb[i] + 0.7152 * rgb[i + 1] + 0.0722 * rgb[i + 2];
+        }
+      }
+      return sum / 64;
+    }
+
+    test('no limit, or a limit of 0: the numbers as they were', () {
+      const plain = ColorProfile();
+      expect(plain.blackPointMax, 0.0);
+      for (final frame in [water(), water(dark: true), ..._frames.values]) {
+        expect(
+          ColorEngine(limited(0)).analyze(frame).filter,
+          ColorEngine(plain).analyze(frame).filter,
+        );
+      }
+      // And for the fixture's own profiles, which have no such value.
+      for (final c in cases) {
+        final profile =
+            (_reference['profiles'] as Map<String, dynamic>)[c['profile']]
+                as Map<String, dynamic>;
+        expect(profile.keys, isNot(contains('black_point_max')));
+        expect(
+          ColorEngine(ColorProfile.fromMap({...profile, 'black_point_max': 0}))
+              .analyze(_frames[c['picture']]!)
+              .filter,
+          c['filter'],
+        );
+      }
+    });
+
+    test('a frame with no darks: a lower black point, a smaller stretch '
+        'from the centre to the corner', () {
+      final frame = water();
+      final engine = ColorEngine(const ColorProfile());
+      final before = engine.analyze(frame);
+      final after = ColorEngine(limited(0.3)).analyze(frame);
+      // Green and blue (red is green's, restored): the darkest water was
+      // the black point, over half of the median; now 0.3 of it.
+      for (final (c, was, now) in [
+        (1, before.bp.$2, after.bp.$2),
+        (2, before.bp.$3, after.bp.$3),
+      ]) {
+        final m = median(frame, c);
+        expect(was, greaterThan(0.5 * m), reason: 'channel $c');
+        expect(now, closeTo(0.3 * m, 1e-12), reason: 'channel $c');
+      }
+      // The picture: the corner is not as far under the centre.
+      final old = engine.correct(frame.rgb, before.filter);
+      final fixed = engine.correct(frame.rgb, after.filter);
+      final shot = luma(frame.rgb, 44, 28) - luma(frame.rgb, 0, 0);
+      final stretched = luma(old, 44, 28) - luma(old, 0, 0);
+      final held = luma(fixed, 44, 28) - luma(fixed, 0, 0);
+      expect(stretched, greaterThan(2 * shot));
+      expect(held, lessThan(0.75 * stretched));
+      expect(luma(fixed, 0, 0), greaterThan(luma(old, 0, 0) + 10));
+      // A lower limit holds it further, a limit above the black point
+      // changes nothing.
+      final lower = ColorEngine(limited(0.15)).analyze(frame);
+      expect(lower.bp.$2, lessThan(after.bp.$2));
+      expect(ColorEngine(limited(0.9)).analyze(frame).filter, before.filter);
+    });
+
+    test('a frame with real darks is corrected as before', () {
+      final frame = water(dark: true);
+      final before = ColorEngine(const ColorProfile()).analyze(frame);
+      expect(before.bp.$2, lessThan(0.05 * median(frame, 1)));
+      expect(ColorEngine(limited(0.3)).analyze(frame).filter, before.filter);
+    });
+
+    test('kept with the profile, and set in the bundled ones', () {
+      expect(
+        ColorProfile.fromMap(const ColorProfile(blackPointMax: 0.3).toMap())
+            .blackPointMax,
+        0.3,
+      );
+      final text = File('assets/color.yaml').readAsStringSync();
+      final bundled = mergedColorProfiles(text, null);
+      for (final name in ['default', 'vivid', 'punchy']) {
+        expect(bundled[name]!['black_point_max'], 0.3, reason: name);
+      }
+    });
+
+    test('a user profile saved before it takes the bundled default\'s; one '
+        'with a value of its own keeps it', () {
+      const bundled = 'default:\n  black_point_max: 0.3\n  darkness: -0.26\n';
+      final merged = mergedColorProfiles(
+        bundled,
+        'mine:\n  darkness: 0.1\n'
+        'off:\n  black_point_max: 0.0\n'
+        'empty:\n',
+      );
+      expect(merged['mine'], {'black_point_max': 0.3, 'darkness': 0.1});
+      expect(merged['off'], {'black_point_max': 0.0});
+      expect(merged['empty'], {'black_point_max': 0.3});
+      // Bundled profiles without it (a build before this): nothing added.
+      expect(mergedColorProfiles('default:\n  darkness: 0.0\n', 'mine:\n'), {
+        'default': {'darkness': 0.0},
+        'mine': <String, Object?>{},
+      });
+    });
+  });
 }

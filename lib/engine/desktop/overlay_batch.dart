@@ -24,6 +24,7 @@ import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
+import 'package:uwmedia_app/engine/desktop/stopped_output.dart';
 import 'package:uwmedia_app/engine/desktop/telemetry_run.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/layout_package.dart';
@@ -311,6 +312,8 @@ class OverlayBatch {
       return (file: name, status: FileStatus.skipped, error: null, path: null);
     }
     final targetPath = target.path;
+    // What a Stop leaves of it is removed (spec §10.157).
+    final begun = StoppedOutput(targetPath);
     final dive = await manager.diveAt(creationDate);
     if (manager.isNotEmpty && dive == null) {
       listener.message('Warning: No matching dive log found for $name.');
@@ -376,10 +379,14 @@ class OverlayBatch {
           return (file: name, status: FileStatus.done, error: null, path: null);
         }
       }
+    } on RunStopped {
+      begun.remove();
+      rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped) {
+      begun.remove();
       throw const RunStopped();
     }
     // A PNG sequence is a folder: nothing to tag.
@@ -448,6 +455,8 @@ class OverlayBatch {
             ),
           );
     }
+    // What a Stop leaves of it is removed (spec §10.157).
+    final begun = StoppedOutput(target);
     final control = RunControl();
     _running.add(control);
     try {
@@ -464,10 +473,14 @@ class OverlayBatch {
         onProgress: onProgress,
         control: control,
       );
+    } on RunStopped {
+      begun.remove();
+      rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped || _stopped) {
+      begun.remove();
       throw const RunStopped();
     }
     if (!FileSystemEntity.isDirectorySync(target)) {

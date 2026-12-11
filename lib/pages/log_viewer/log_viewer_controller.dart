@@ -243,12 +243,12 @@ class LogViewerController extends ChangeNotifier {
         if (!_dives.any((known) => same(known, dive))) dive,
     ];
     final skipped = read.dives.length - added.length;
-    // Python sorts stably by start: earlier ones first, the list's order
-    // between equals.
+    // Newest first (spec §10.158; Python had the earliest first), the
+    // list's order between equals.
     final all = [..._dives, ...added];
     final order = [for (var i = 0; i < all.length; i++) i]
       ..sort((a, b) {
-        final byStart = all[a].start.compareTo(all[b].start);
+        final byStart = all[b].start.compareTo(all[a].start);
         return byStart != 0 ? byStart : a.compareTo(b);
       });
     _dives = [for (final i in order) all[i]];

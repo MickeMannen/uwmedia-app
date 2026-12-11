@@ -69,6 +69,7 @@ class _TagEditorPageState extends State<TagEditorPage> {
           (await widget.services.desktopTools()).exiftool,
         ),
     systemOffset: widget.systemOffset ?? DateTime.now().timeZoneOffset,
+    jobs: widget.services.jobs,
   );
   final Map<String, TextEditingController> _fields = {
     for (final g in tagGuide) g.tag: TextEditingController(),
@@ -170,7 +171,10 @@ class _TagEditorPageState extends State<TagEditorPage> {
       return;
     }
     setState(() => _saving = true);
-    final lines = await saveFolderIntoPhotos(_photos!, dir);
+    final lines = await widget.services.jobs.during(
+      savingIntoPhotosJob,
+      () => saveFolderIntoPhotos(_photos!, dir),
+    );
     if (!mounted) {
       return;
     }

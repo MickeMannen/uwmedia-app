@@ -3331,7 +3331,14 @@ class DesignerController extends ChangeNotifier {
     final choices = <String, DiveEntry>{};
     final seen = <String, int>{};
     String two(int v) => '$v'.padLeft(2, '0');
-    for (final dive in _dives.index.dives.values) {
+    // Newest first (spec §10.158), the index's order between equals.
+    final all = _dives.index.dives.values.toList();
+    final order = [for (var i = 0; i < all.length; i++) i]
+      ..sort((a, b) {
+        final byStart = all[b].start.compareTo(all[a].start);
+        return byStart != 0 ? byStart : a.compareTo(b);
+      });
+    for (final dive in [for (final i in order) all[i]]) {
       final name = dive.logFilename.isEmpty ? 'Unknown log' : dive.logFilename;
       final t = dive.start;
       final when =

@@ -619,6 +619,13 @@ class ConvertionController extends ChangeNotifier {
   Map<String, String> get sendable => Map.unmodifiable(_sendable);
   final _sendable = <String, String>{};
 
+  // The app is closed during the run (spec §10.157): the page's Stop.
+  Future<void> _stopForClosing() async {
+    if (isRunning) {
+      await startOrStop();
+    }
+  }
+
   /// Start, or Stop while a run is going.
   Future<void> startOrStop() async {
     final running = _control;
@@ -649,7 +656,7 @@ class ConvertionController extends ChangeNotifier {
       _setStatus(nothingToRunText);
       return;
     }
-    if (!gate.enter(convertionPage)) {
+    if (!gate.enter(convertionPage, stop: _stopForClosing)) {
       return;
     }
     final control = RunControl();

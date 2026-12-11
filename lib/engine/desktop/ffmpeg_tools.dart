@@ -304,7 +304,7 @@ class FfmpegTools {
   Stream<RgbImage> _frames(List<String> args, int width, int height) async* {
     final Process process;
     try {
-      process = await Process.start(ffmpeg, args);
+      process = trackTool(await Process.start(ffmpeg, args));
     } on ProcessException {
       return;
     }

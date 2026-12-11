@@ -24,6 +24,8 @@ import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 
+import '../helpers/wait.dart';
+
 final Map<String, dynamic> _sources =
     (jsonDecode(
           utf8.decode(
@@ -422,8 +424,9 @@ void main() {
       await tester.tap(find.text('Import logs…'));
       await Future<void>.delayed(const Duration(milliseconds: 500));
     });
-    await tester.pumpAndSettle();
+    // Two logs take longer than the pause on the Windows runner.
     final deleteAll = find.byKey(const ValueKey('delete all logs'));
+    await pumpUntilFound(tester, deleteAll);
     await tester.ensureVisible(deleteAll);
     await tester.tap(deleteAll);
     await tester.pumpAndSettle();

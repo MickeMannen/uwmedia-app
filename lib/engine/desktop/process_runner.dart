@@ -42,7 +42,7 @@ Future<RunResult?> _runCapture(
 }) async {
   final Process process;
   try {
-    process = await Process.start(executable, args);
+    process = trackTool(await Process.start(executable, args));
   } on ProcessException {
     return null;
   }
@@ -75,7 +75,7 @@ Future<Uint8List?> runForBytes(String executable, List<String> args) =>
 Future<Uint8List?> _runForBytes(String executable, List<String> args) async {
   final Process process;
   try {
-    process = await Process.start(executable, args);
+    process = trackTool(await Process.start(executable, args));
   } on ProcessException {
     return null;
   }
@@ -133,6 +133,44 @@ Future<void> killTree(Process process) async {
   }
 }
 
+// The tools started and not yet ended.
+final _liveTools = <Process>{};
+
+/// Keeps [process] among the tools that are going until it ends, for
+/// [killAllTools]. Every tool the app starts is passed through here.
+Process trackTool(Process process) {
+  _liveTools.add(process);
+  unawaited(
+    process.exitCode
+        .then<void>((_) {}, onError: (Object _) {})
+        .whenComplete(() => _liveTools.remove(process)),
+  );
+  return process;
+}
+
+/// How many tools are going now.
+int get liveToolCount => _liveTools.length;
+
+/// Ends every tool that is still going, each with what it started
+/// ([killTree]): the app is closing (spec §10.157) and nothing may be
+/// left running behind it. Waits for them at most [within].
+Future<void> killAllTools({
+  Duration within = const Duration(seconds: 5),
+}) async {
+  final tools = _liveTools.toList();
+  if (tools.isEmpty) {
+    return;
+  }
+  AppLog.note(
+    'App',
+    'Closing: ${tools.length} tool${tools.length == 1 ? '' : 's'} ended',
+  );
+  await Future.wait([
+    for (final tool in tools)
+      killTree(tool).catchError((Object _) {}).then((_) => tool.exitCode),
+  ]).timeout(within, onTimeout: () => const []);
+}
+
 /// A tool that is running: its error stream a line at a time (ffmpeg
 /// reports its progress there), and a way to stop it.
 class ToolRun {
@@ -141,7 +179,7 @@ class ToolRun {
   /// Starts [executable]. Throws a [ProcessException] when it cannot be
   /// started.
   static Future<ToolRun> start(String executable, List<String> args) async {
-    final process = await Process.start(executable, args);
+    final process = trackTool(await Process.start(executable, args));
     // Under way until it ends; the pages write what a long run did.
     unawaited(
       AppLog.timed(

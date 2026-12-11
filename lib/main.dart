@@ -13,7 +13,9 @@ import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
+import 'package:uwmedia_app/engine/app_window.dart';
 import 'package:uwmedia_app/engine/desktop/desktop_window.dart';
+import 'package:uwmedia_app/engine/desktop/process_runner.dart';
 import 'package:uwmedia_app/engine/file_picks.dart';
 import 'package:uwmedia_app/engine/log_index.dart';
 import 'package:uwmedia_app/engine/opened_files.dart';
@@ -40,12 +42,23 @@ Future<void> main() async {
         .catchError((Object _) {}),
   );
   final capabilities = Capabilities.ofPlatform();
+  // What runs, and on the desktop the question before the app closes
+  // during it (spec §10.157).
+  final jobs = RunningJobs();
+  final closing = capabilities.desktop
+      ? CloseGuard(
+          running: () => jobs.names,
+          stopJobs: jobs.stopAll,
+          killTools: killAllTools,
+        )
+      : null;
   if (capabilities.desktop) {
     // Hidden until placed where the last run left it (spec §13.6); shown
     // also when that fails.
     unawaited(
       startDesktopWindow(
         File(p.join(userConfigDir().path, windowStateFilename)),
+        closing: closing,
       ),
     );
   }
@@ -77,6 +90,8 @@ Future<void> main() async {
           : const {},
     ),
     home: home,
+    jobs: jobs,
+    closing: closing,
   );
   AppLog.note('App', 'Ready to draw after ${clock.elapsedMilliseconds} ms');
   runApp(UwmediaApp(services: services));

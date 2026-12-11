@@ -426,6 +426,71 @@ void main() {
     );
   });
 
+  // Asked about before the desktop app closes (spec §10.157).
+  testWidgets('tags being written are a job of the app, over when the '
+      'write is, also one that fails', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: config,
+      home: '/Users/diver',
+    );
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: TagEditorPage(
+              services: services,
+              pickFolder: (_) async => media.path,
+              engine: () async => exif,
+              systemOffset: const Duration(hours: 2),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text(chooseMediaLabel));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, folderPlaceLabel));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    // Reading a folder and its tags is no job.
+    expect(services.jobs.names, isEmpty);
+
+    Future<void> shiftAll() async {
+      await tester.ensureVisible(find.text('Shift All Files'));
+      await tester.enterText(find.byKey(const ValueKey('shift-hours')), '-2');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shift All Files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Yes'));
+    }
+
+    // A write that is held: the job is there until it ends.
+    final held = exif.slow['A.jpg'] = Completer();
+    await shiftAll();
+    await tester.pump();
+    await tester.pump();
+    expect(services.jobs.names, ['Tag Editor']);
+    held.complete();
+    exif.slow.clear();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Shifted 4 files'), findsOneWidget);
+    expect(services.jobs.names, isEmpty);
+
+    // Writes that fail: over all the same.
+    exif.refusing.addAll(['A.jpg', 'b.MP4', 'DJI_20260521065822_0001_D.MP4']);
+    await shiftAll();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not write 3'), findsOneWidget);
+    expect(services.jobs.names, isEmpty);
+  });
+
   test(
     'with the real exiftool: a write and a batch timezone',
     () async {

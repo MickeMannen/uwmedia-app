@@ -5,6 +5,7 @@ default:
   blue_threshold: 0.3
   blue_scale: 0.6
   black_point_cutoff: 0.001
+  black_point_max: 0.3
   gw_mask_mult: 1.5
   gw_mask_fallback: 0.2
   gw_blur_radius: 9
@@ -32,6 +33,7 @@ vivid:
   blue_threshold: 0.3
   blue_scale: 0.6
   black_point_cutoff: 0.001
+  black_point_max: 0.3
   gw_mask_mult: 1.5
   gw_mask_fallback: 0.2
   gw_blur_radius: 9
@@ -61,6 +63,7 @@ punchy:
   blue_threshold: 0.3
   blue_scale: 0.6
   black_point_cutoff: 0.001
+  black_point_max: 0.3
   gw_mask_mult: 1.5
   gw_mask_fallback: 0.2
   gw_blur_radius: 9

@@ -225,6 +225,46 @@ List<CropKeyframe> followedKeyframes(
   ];
 }
 
+/// The [track] with its followed keyframes made again from what
+/// [followed] has, for a window of [windowWidth] by [windowHeight]
+/// (fractions of the picture): what a change of the window's shape or
+/// size asks for, so that the window stays on the subject (spec §10.123
+/// (c)). The keyframes set by hand stay, and so do followed ones outside
+/// what was followed; with [replaced], the followed ones and the
+/// corrections ([CropKeyframe.correction]) at the times it says go too:
+/// the subject followed again there.
+CropTrack trackWithFollowed(
+  CropTrack track,
+  Followed followed, {
+  required double windowWidth,
+  required double windowHeight,
+  bool Function(double seconds)? replaced,
+}) {
+  if (followed.isEmpty) {
+    return track;
+  }
+  bool within(double t) =>
+      t >= followed.start - cropKeyframeApart &&
+      t <= followed.end + cropKeyframeApart;
+  bool goes(CropKeyframe k) {
+    final again = replaced != null && replaced(k.seconds);
+    if (k.byHand) {
+      return k.correction && again;
+    }
+    return within(k.seconds) || again;
+  }
+
+  return CropTrack([
+    for (final k in track.keyframes)
+      if (!goes(k)) k,
+    ...followedKeyframes(
+      followed.boxes,
+      windowWidth: windowWidth,
+      windowHeight: windowHeight,
+    ),
+  ]);
+}
+
 /// Why a stretch is doubted.
 enum FollowDoubt {
   /// The tracker gave up there.

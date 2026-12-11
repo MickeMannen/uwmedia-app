@@ -76,10 +76,6 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
   int _step = 0;
   bool _fine = false;
 
-  // The doubtful stretches found right, of what following gave last.
-  final _right = <int>{};
-  Followed? _rightOf;
-
   SubjectStage get stage => widget.stage;
 
   // The picture drawn: the page's own hold on the stage's, so that it is
@@ -155,11 +151,14 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
 
   // [tool] says what a finger on the picture does: it draws the subject's
   // box, or it puts the window's middle where it is (with [keyframe] as a
-  // keyframe at this time, the fine-tuning by hand).
+  // keyframe at this time, the fine-tuning by hand). With [correction]
+  // a keyframe it sets puts right what was followed (the guide's steps),
+  // and goes when the subject is followed again there (spec §10.155).
   Widget _picture(
     BoxConstraints constraints,
     SubjectTool tool, {
     bool keyframe = false,
+    bool correction = false,
   }) {
     final window = stage.window;
     final cut = stage.asCropped && window != null;
@@ -200,7 +199,12 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                     stage.pause();
                   }
                   final at = fraction(d.localPosition);
-                  stage.centreWindowOn(at.dx, at.dy, keyframe: keyframe);
+                  stage.centreWindowOn(
+                    at.dx,
+                    at.dy,
+                    keyframe: keyframe,
+                    correction: correction,
+                  );
                 },
           onPanStart: cut
               ? null
@@ -232,6 +236,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                       at.dx.clamp(0.0, 1.0),
                       at.dy.clamp(0.0, 1.0),
                       keyframe: keyframe,
+                      correction: correction,
                     );
                   }
                 },
@@ -1069,11 +1074,6 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
 
   Widget _checkStep() {
     final followed = stage.followed;
-    if (!identical(_rightOf, followed)) {
-      // Followed again: nothing of it looked at yet.
-      _rightOf = followed;
-      _right.clear();
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
@@ -1081,11 +1081,11 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         for (final (i, stretch) in followed.doubtful.indexed)
           DecoratedBox(
             decoration: BoxDecoration(
-              color: _right.contains(i)
+              color: stage.isRight(i)
                   ? cardBackground
                   : const Color(0xFF3A2A16),
               border: Border.all(
-                color: _right.contains(i) ? cardBorder : _doubtColor,
+                color: stage.isRight(i) ? cardBorder : _doubtColor,
               ),
               borderRadius: BorderRadius.circular(8),
             ),
@@ -1125,9 +1125,8 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                   child: FilterChip(
                     key: ValueKey('guided right $i'),
                     label: const Text('Looks right'),
-                    selected: _right.contains(i),
-                    onSelected: (on) =>
-                        setState(() => on ? _right.add(i) : _right.remove(i)),
+                    selected: stage.isRight(i),
+                    onSelected: (on) => stage.setRight(i, right: on),
                   ),
                 ),
               ],
@@ -1166,7 +1165,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       else
         'The window placed by hand',
       if (followed.doubtful.isNotEmpty)
-        '${_right.length} of ${followed.doubtful.length} doubtful '
+        '${stage.right.length} of ${followed.doubtful.length} doubtful '
             '${followed.doubtful.length == 1 ? 'place' : 'places'} found '
             'right',
       if (byHand > 0) '$byHand ${byHand == 1 ? 'place' : 'places'} set by hand',
@@ -1336,7 +1335,6 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       }
     }
     stage.startOver();
-    _right.clear();
     _go(0);
   }
 
@@ -1361,8 +1359,12 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                   children: [
                     Expanded(
                       child: LayoutBuilder(
-                        builder: (_, c) =>
-                            _picture(c, _stepTool, keyframe: _placing),
+                        builder: (_, c) => _picture(
+                          c,
+                          _stepTool,
+                          keyframe: _placing,
+                          correction: !_placing,
+                        ),
                       ),
                     ),
                     if (_step > 0) _scrub(),
@@ -1419,7 +1421,12 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         child: AspectRatio(
           aspectRatio: stage.width / stage.height,
           child: LayoutBuilder(
-            builder: (_, c) => _picture(c, _stepTool, keyframe: _placing),
+            builder: (_, c) => _picture(
+              c,
+              _stepTool,
+              keyframe: _placing,
+              correction: !_placing,
+            ),
           ),
         ),
       ),

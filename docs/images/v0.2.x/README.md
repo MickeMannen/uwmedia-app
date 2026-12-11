@@ -12,12 +12,13 @@ dive log matched from Garmin, and the dive computers over Bluetooth.
 
 | # | Shows | App Store, iPhone | App Store, Mac | Google Play |
 |---|---|---|---|---|
-| 1 | Color: photos and videos, dive log matched, preview | `iphone-1-color` | `mac-1-color` | `play-phone-1-color` |
-| 2 | Color: a part of the video, the clock offset | `iphone-2-part` | | `play-phone-2-part` |
-| 3 | Follow a subject: the shape of the video | `iphone-3-follow-shape` | `mac-2-follow-shape` | `play-phone-3-follow-shape` |
-| 4 | Follow a subject: the check, or what will be written | `iphone-4-follow-result` | `mac-3-follow-check` | `play-phone-4-follow-result` |
-| 5 | Dive Logs: the list, Fetch from Garmin | `iphone-5-dive-logs` | | `play-phone-5-dive-logs` |
-| 6 | Dive Logs: dive computers over Bluetooth, Garmin | `iphone-6-dive-computers` | | `play-phone-6-dive-computers` |
+| 1 | Color: dive log matched, the preview with dive-computer overlays and a watermark | `iphone-1-color` | `mac-1-color` | `play-phone-1-color` |
+| 2 | Color: a portrait 9:16 cut of a photo, with the overlays and a watermark | `iphone-2-portrait` | | `play-phone-2-portrait` |
+| 3 | Color: a part of the video, the clock offset | `iphone-3-part` | | `play-phone-3-part` |
+| 4 | Follow a subject: the shape of the video | `iphone-4-follow-shape` | `mac-2-follow-shape` | `play-phone-4-follow-shape` |
+| 5 | Follow a subject: the check, or what will be written | `iphone-5-follow-result` | `mac-3-follow-check` | `play-phone-5-follow-result` |
+| 6 | Dive Logs: the list, Fetch from Garmin | `iphone-6-dive-logs` | | `play-phone-6-dive-logs` |
+| 7 | Dive Logs: dive computers over Bluetooth, Garmin | `iphone-7-dive-computers` | | `play-phone-7-dive-computers` |
 
 ## The folders
 

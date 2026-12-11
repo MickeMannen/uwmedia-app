@@ -114,6 +114,9 @@ const offsetSecondsField = 'color_offset_seconds';
 const filenameFormatField = 'filename_format_select';
 const overlaysField = 'color_overlay_instances';
 
+// The working folders of the overlays' copies.
+const _overlayCopyPrefix = 'uwmedia_qt_color_overlay_';
+
 /// The files picked one by one as the source (several: one is kept as
 /// the source itself).
 const sourceFilesField = 'color_source_files';
@@ -163,12 +166,15 @@ abstract interface class ColorPageEngine {
 }
 
 /// One overlay on the page: its layout file (a working copy), the label
-/// the list shows, and where the user put it.
+/// the list shows, where the user put it, and the template page it was
+/// picked from ([TemplatePicker.choice]), which the copy is made from
+/// again when it is gone (spec §10.156).
 class PlacedOverlay {
   PlacedOverlay({
     required this.id,
     required this.layoutPath,
     required this.label,
+    this.choice,
     this.x = 0,
     this.y = 0,
     this.scale = 1,
@@ -177,6 +183,7 @@ class PlacedOverlay {
   final int id;
   final String layoutPath;
   final String label;
+  final Map<String, String>? choice;
   double x;
   double y;
   double scale;
@@ -460,28 +467,95 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
     final saved = fields[overlaysField];
     if (saved is List) {
-      for (final entry in saved.whereType<Map<String, dynamic>>()) {
-        final path = entry['layout_path'];
-        if (path is! String || !File(path).existsSync()) {
-          // A layout no longer there is passed over.
-          continue;
+      final kept = saved.whereType<Map<String, dynamic>>().toList();
+      // A working copy that is gone (the working folders are swept a day
+      // after their last change) is made again from its template page,
+      // which takes a moment: the list is then filled in its order as
+      // the copies come (spec §10.156).
+      if (kept.any((e) => !_copyThere(e) && _keptChoice(e) != null)) {
+        overlaysRestored = _remakeOverlays(kept);
+        return;
+      }
+      for (final entry in kept) {
+        if (_copyThere(entry)) {
+          overlays.add(_keptOverlay(entry, entry['layout_path'] as String));
         }
-        overlays.add(
-          PlacedOverlay(
-            id: _nextId++,
-            layoutPath: path,
-            label: entry['label'] is String
-                ? entry['label'] as String
-                : p.basenameWithoutExtension(path),
-            x: entry['x'] is num ? (entry['x'] as num).toDouble() : 0,
-            y: entry['y'] is num ? (entry['y'] as num).toDouble() : 0,
-            scale: entry['scale'] is num
-                ? (entry['scale'] as num).toDouble()
-                : 1,
-          ),
-        );
+        // A layout no longer there, of no known template page, is passed
+        // over.
       }
     }
+  }
+
+  /// Done when the overlays kept from the last time are all in
+  /// [overlays]: at once, unless a working copy had to be made again.
+  Future<void> overlaysRestored = Future.value();
+
+  static bool _copyThere(Map<String, dynamic> entry) {
+    final path = entry['layout_path'];
+    return path is String && File(path).existsSync();
+  }
+
+  // The template page of a kept overlay: as kept with it, or, for a list
+  // kept by 0.2.5 (the working copy's path alone), told from the copy's
+  // name.
+  Map<String, String>? _keptChoice(Map<String, dynamic> entry) {
+    final kept = entry['choice'];
+    if (kept is Map) {
+      return {
+        for (final MapEntry(:key, :value) in kept.entries)
+          if (key is String && value is String) key: value,
+      };
+    }
+    final path = entry['layout_path'];
+    return path is String &&
+            p.basename(p.dirname(path)).startsWith(_overlayCopyPrefix)
+        ? picker.choiceOfLayoutName(path)
+        : null;
+  }
+
+  PlacedOverlay _keptOverlay(Map<String, dynamic> entry, String path) =>
+      PlacedOverlay(
+        id: _nextId++,
+        layoutPath: path,
+        label: entry['label'] is String
+            ? entry['label'] as String
+            : p.basenameWithoutExtension(path),
+        choice: _keptChoice(entry),
+        x: entry['x'] is num ? (entry['x'] as num).toDouble() : 0,
+        y: entry['y'] is num ? (entry['y'] as num).toDouble() : 0,
+        scale: entry['scale'] is num ? (entry['scale'] as num).toDouble() : 1,
+      );
+
+  // The kept overlays in their order, each working copy that is gone
+  // made again; one whose template page is gone too is passed over. The
+  // new copies' paths are kept.
+  Future<void> _remakeOverlays(List<Map<String, dynamic>> kept) async {
+    var at = 0;
+    for (final entry in kept) {
+      String? path;
+      if (_copyThere(entry)) {
+        path = entry['layout_path'] as String;
+      } else {
+        try {
+          path = (await picker.materializeKept(
+            _keptChoice(entry),
+            _overlayCopyPrefix,
+          ))?.layoutPath;
+        } on FileSystemException {
+          path = null;
+        }
+        if (_disposed) {
+          return;
+        }
+      }
+      if (path != null) {
+        // Before anything added in the meantime.
+        at = math.min(at, overlays.length);
+        overlays.insert(at++, _keptOverlay(entry, path));
+      }
+    }
+    _persistOverlays();
+    await _compose();
   }
 
   void _persistOverlays() => _remember(overlaysField, [
@@ -489,6 +563,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       {
         'layout_path': o.layoutPath,
         'label': o.label,
+        'choice': ?o.choice,
         'x': o.x,
         'y': o.y,
         'scale': o.scale,
@@ -1091,7 +1166,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         );
         if (rgb != null) {
           grabbed = rgb;
-          final shaped = _shaped(rgb);
+          // Where the window is at this frame, when it follows a subject
+          // set for this video before.
+          final shaped = _shaped(rgb, seconds: index / fps, path: file);
           viewW = shaped.width.toDouble();
           viewH = shaped.height.toDouble();
           frame = await _imageOf(shaped);
@@ -1143,6 +1220,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
     _videoPath = video;
     _grabbed = grabbed;
+    _grabbedAt = scrub.$3 / fps;
     _fps = fps;
     if (frame != null) {
       _viewW = viewW;
@@ -1268,13 +1346,14 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         if (rgb == null || ticket != _previewTicket || _disposed) {
           continue;
         }
-        final shaped = _shaped(rgb);
+        final shaped = _shaped(rgb, seconds: want / _fps);
         final image = await _imageOf(shaped);
         if (ticket != _previewTicket || _disposed) {
           image.dispose();
           continue;
         }
         _grabbed = rgb;
+        _grabbedAt = want / _fps;
         _viewW = shaped.width.toDouble();
         _viewH = shaped.height.toDouble();
         _setFrame(image);
@@ -1377,7 +1456,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         if (ticket != _playTicket || _disposed || at > until) {
           break;
         }
-        final shaped = _shaped(frame);
+        final shaped = _shaped(frame, seconds: at);
         if (first) {
           look = await _subjectLook(shaped);
           lookAt = at;
@@ -1830,8 +1909,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   double _cropAtY = 0.5;
   double _cropSize = 1;
 
-  // The video frame as it was grabbed, before the crop.
+  // The video frame as it was grabbed, before the crop, and its time in
+  // the video.
   RgbImage? _grabbed;
+  double _grabbedAt = 0;
 
   /// The sizes a run can write its videos in: their own, the Resize
   /// page's resolutions, and its copies for sharing. A size says nothing
@@ -1885,6 +1966,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _shape = value;
     // Another shape's window is another window: the largest again.
     _cropSize = 1;
+    _remakeFollowed();
     notifyListeners();
     unawaited(_reshape());
   }
@@ -1915,6 +1997,44 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   double _subjectSmoothness = subjectSmoothness;
   Followed _subjectFollowed = const Followed();
 
+  // The doubtful stretches of [_subjectFollowed] found right on the stage.
+  Set<(double, double)> _subjectRight = const {};
+
+  // The size of the video the subject was followed in, as the stage had
+  // it (upright).
+  (int, int)? _subjectFrame;
+
+  // Whether the window's shape and size are being taken from the stage,
+  // whose keyframes are already made for them.
+  bool _takingStage = false;
+
+  // The window got another shape or size on the page: the followed
+  // keyframes are made again from the subject's boxes, as the stage does
+  // it, so that the window stays on the subject (spec §10.123 (c)).
+  // Those set by hand stay.
+  void _remakeFollowed() {
+    final frame = _subjectFrame;
+    if (_takingStage ||
+        frame == null ||
+        _subjectFollowed.isEmpty ||
+        _subjectOf == null ||
+        _subjectOf != _videoPath) {
+      return;
+    }
+    final (w, h) = frame;
+    final crop = shapeCrop(_shape, w, h, size: _cropSize);
+    if (crop == null) {
+      // The whole picture is kept: no window to move.
+      return;
+    }
+    _subjectTrack = trackWithFollowed(
+      _subjectTrack,
+      _subjectFollowed,
+      windowWidth: crop.width / w,
+      windowHeight: crop.height / h,
+    );
+  }
+
   /// Whether a subject is set for the video shown: a box, keyframes or
   /// what following gave.
   bool get hasSubject =>
@@ -1938,12 +2058,16 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _subjectTrack = CropTrack();
     _subjectSmoothness = subjectSmoothness;
     _subjectFollowed = const Followed();
+    _subjectRight = const {};
+    _subjectFrame = null;
     _subjectOf = null;
     if (canShape) {
       pictureShape = ShareShape.asShot;
       clearCrop();
     }
     notifyListeners();
+    // The window stands still again, also where nothing else changed.
+    unawaited(_reshape());
   }
 
   /// The stage for the video shown, standing where the preview stands,
@@ -1959,9 +2083,12 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       return null;
     }
     try {
+      // A preview that plays stops: the stage plays the video itself, and
+      // the Apple engine reads one video at a time for playing.
+      await pausePlay();
       final tools = await engine();
       final (w, h) = await tools.dimensions(path);
-      if (w <= 0 || h <= 0 || _disposed) {
+      if (w <= 0 || h <= 0 || _disposed || path != _videoPath) {
         return null;
       }
       final same = _subjectOf == path;
@@ -1995,6 +2122,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         smoothness: same ? _subjectSmoothness : subjectSmoothness,
         tracker: subjectTracker,
         followed: same ? _subjectFollowed : const Followed(),
+        right: same ? _subjectRight : const {},
       );
     } on Exception catch (e) {
       _status = _reason(e);
@@ -2017,23 +2145,43 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _subjectTrack = stage.track;
     _subjectSmoothness = stage.smoothness;
     _subjectFollowed = stage.followed;
+    _subjectRight = stage.right;
+    _subjectFrame = (stage.width, stage.height);
     // A follow still going ends with the stage.
     stage.stopFollowing();
     _subjectOf = stage.box == null && stage.track.isEmpty ? null : stage.path;
     // The window is the page's own: its shape, size and resting place.
     final shape = stage.shape;
     final (at, atY, size) = (stage.restAt, stage.restAtY, stage.windowSize);
+    // Where the stage stood: the page goes there too.
+    final stood = stage.position;
+    final path = stage.path;
     stage.dispose();
     if (!_disposed && !_running && canShape) {
-      if (_shape != ShareShape.portraitBars || shape != ShareShape.asShot) {
-        pictureShape = shape;
-      }
-      if (canCrop) {
-        setCrop(at: at, atY: atY, size: size);
+      // The stage's keyframes are for this window already.
+      _takingStage = true;
+      try {
+        if (_shape != ShareShape.portraitBars || shape != ShareShape.asShot) {
+          pictureShape = shape;
+        }
+        if (canCrop) {
+          setCrop(at: at, atY: atY, size: size);
+        }
+      } finally {
+        _takingStage = false;
       }
     }
     if (!_disposed) {
       notifyListeners();
+      if (!_running && _scrubEnabled && path == _videoPath) {
+        // The frame the stage was left at, with the window where its way
+        // has it there.
+        unawaited(scrubToSeconds(stood));
+      } else {
+        // The window's way may be another, also where its shape, size
+        // and resting place are as they were.
+        unawaited(_reshape());
+      }
     }
   }
 
@@ -2121,9 +2269,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (x == _cropAt && y == _cropAtY && share == _cropSize) {
       return;
     }
+    final resized = share != _cropSize;
     _cropAt = x;
     _cropAtY = y;
     _cropSize = share;
+    if (resized) {
+      _remakeFollowed();
+    }
     notifyListeners();
     unawaited(_reshape());
   }
@@ -2159,51 +2311,108 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       ? PictureCut(shape: _shape, at: _cropAt, atY: _cropAtY, size: _cropSize)
       : const PictureCut();
 
-  ShareCopy _copy(ShareSize size) => ShareCopy(
-    size,
-    _cut.shape,
-    cropAt: _cut.at,
-    cropAtY: _cut.atY,
-    cropSize: _cut.size,
-  );
+  // The window's way through the one video it was set for on the subject
+  // stage; `null` when there is none for what the run takes.
+  CropTrack? get _subjectWay =>
+      _sourceCount == 1 &&
+          _videoPath != null &&
+          _subjectOf == _videoPath &&
+          _subjectTrack.isNotEmpty
+      ? _subjectTrack
+      : null;
+
+  // The part kept as the run is given it: the window where it rests, or,
+  // when its keyframes all have it in one place, in that place (a single
+  // "place set" on the stage is where the window stands; spec §10.155).
+  // A window that moves is given as where it rests, with its way.
+  PictureCut get _cutWritten {
+    final cut = _cut;
+    final way = _subjectWay;
+    if (way == null || way.moves) {
+      return cut;
+    }
+    final place = way.keyframes.first;
+    return PictureCut(
+      shape: cut.shape,
+      at: place.at,
+      atY: place.atY,
+      size: cut.size,
+    );
+  }
+
+  ShareCopy _copy(ShareSize size) {
+    final cut = _cutWritten;
+    return ShareCopy(
+      size,
+      cut.shape,
+      cropAt: cut.at,
+      cropAtY: cut.atY,
+      cropSize: cut.size,
+    );
+  }
 
   /// The run's output size; `null` for the videos as they are.
   OutputSize? get outputSizeChoice {
     // The window's way through the one video it was set for (spec
     // §10.122). Asked for by the run after it has begun, so not by
     // [canFollowSubject], which is false while a run goes.
-    final way =
-        _sourceCount == 1 &&
-            _videoPath != null &&
-            _subjectOf == _videoPath &&
-            _subjectTrack.moves
-        ? _subjectTrack
-        : null;
+    final way = (_subjectWay?.moves ?? false) ? _subjectTrack : null;
+    final cut = _cutWritten;
     final smooth = _subjectSmoothness;
     OutputSize share(ShareSize size) =>
         OutputSize.share(_copy(size), track: way, smoothness: smooth);
     return switch (_outputSize) {
       originalSizeLabel =>
-        _cut.whole
+        cut.whole
             ? null
-            : OutputSize.original(_cut, track: way, smoothness: smooth),
+            : OutputSize.original(cut, track: way, smoothness: smooth),
       whatsAppSizeLabel => share(shareWhatsApp),
       weChatSizeLabel => share(shareWeChat),
       instagramSizeLabel => share(shareInstagram),
       final name => OutputSize.resolution(
         name,
-        cut: _cut,
+        cut: cut,
         track: way,
         smoothness: smooth,
       ),
     };
   }
 
+  // The part kept of the frame at [seconds] of the video [path] (the one
+  // shown when not said): the window where its way has it at that time
+  // when it has one (the same asking as [_subjectWay]'s, which the run
+  // is given by, so that the preview shows what is written; spec
+  // §10.122 (f), §10.155), else where it rests.
+  PictureCut _cutAt(double seconds, {String? path}) {
+    final cut = _cut;
+    final video = path ?? _videoPath;
+    if (_sourceCount != 1 ||
+        video == null ||
+        _subjectOf != video ||
+        _subjectTrack.isEmpty) {
+      return cut;
+    }
+    final place = _subjectTrack.placeAt(
+      seconds,
+      smoothness: _subjectSmoothness,
+    );
+    return place == null
+        ? cut
+        : PictureCut(
+            shape: cut.shape,
+            at: place.$1,
+            atY: place.$2,
+            size: cut.size,
+          );
+  }
+
   // The grabbed frame as the run leaves it: the part inside the window
   // when one is cut out, so that the overlays are placed on what the run
-  // will write.
-  RgbImage _shaped(RgbImage rgb) {
-    final crop = _cut.cropOf(rgb.width, rgb.height);
+  // will write. With [seconds], the frame's time in the video, the window
+  // is where it is then.
+  RgbImage _shaped(RgbImage rgb, {double? seconds, String? path}) {
+    final cut = seconds == null ? _cut : _cutAt(seconds, path: path);
+    final crop = cut.cropOf(rgb.width, rgb.height);
     if (crop == null) {
       return rgb;
     }
@@ -2236,7 +2445,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           return;
         }
         final ticket = _previewTicket;
-        final shaped = _shaped(grabbed);
+        final shaped = _shaped(grabbed, seconds: _grabbedAt);
         final image = await _imageOf(shaped);
         if (ticket != _previewTicket ||
             _disposed ||
@@ -2726,7 +2935,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// preview. False with the picker's error set when there is no layout
   /// for the choice.
   Future<bool> addPickedOverlay() async {
-    final picked = await picker.materialize('uwmedia_qt_color_overlay_');
+    final picked = await picker.materialize(_overlayCopyPrefix);
     if (picked == null) {
       return false;
     }
@@ -2759,6 +2968,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         label:
             '${manifest['manufacturer'] ?? picked.brand} '
             '${manifest['model'] ?? picked.computer} - ${picked.page['name']}',
+        choice: picker.choice,
         y: math.max(0, 1 - seedH),
         scale: scale,
       ),
@@ -2943,6 +3153,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     notifyListeners();
   }
 
+  // The app is closed during the run (spec §10.157): the page's Stop.
+  Future<void> _stopForClosing() async {
+    if (_running) {
+      await startOrStop();
+    }
+  }
+
   /// Start, or Stop while a run is going.
   Future<void> startOrStop() async {
     if (_running) {
@@ -2957,7 +3174,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       );
       return;
     }
-    if (!gate.enter(colorPage)) {
+    if (!gate.enter(colorPage, stop: _stopForClosing)) {
       return;
     }
     _stopPlaying();

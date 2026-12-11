@@ -651,6 +651,36 @@ void main() {
         await batch.stop();
         await expectLater(going, throwsA(isA<RunStopped>()));
 
+        // --- Stop while ffmpeg writes: no half video is left (§10.157) ------
+        final long = p.join(dir('long').path, 'long.mp4');
+        final made = await Process.run(ffmpegPath, [
+          '-y', '-v', 'error', '-f', 'lavfi', //
+          '-i', 'testsrc2=s=1280x720:r=30:d=60',
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', //
+          long,
+        ]);
+        expect(made.exitCode, 0, reason: '${made.stderr}');
+        final halfDir = dir('half');
+        final half = batch.run(
+          ColorBatchSettings(
+            source: long,
+            output: halfDir.path,
+            colorProfile: settings.colorProfile,
+            hwAccel: false,
+          ),
+          Heard(),
+        );
+        // Listened to from the start: it ends with the Stop.
+        final halfEnded = expectLater(half, throwsA(isA<RunStopped>()));
+        // Until the video is being written.
+        for (var i = 0; i < 1200 && halfDir.listSync().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(halfDir.listSync(), isNotEmpty, reason: 'the writing began');
+        await batch.stop();
+        await halfEnded;
+        expect(halfDir.listSync(), isEmpty, reason: 'nothing half is left');
+
         // --- what the run cannot start with ---------------------------------
         expect(
           () => batch.run(

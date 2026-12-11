@@ -165,9 +165,10 @@ void main() {
     expect(c.message, 'Added 3 dives.');
     expect(c.files, ['first.fit', 'later.FIT', 'Second.fit']);
     expect(c.warnings.single, startsWith('broken.fit:'));
-    expect(c.rows.map((r) => r.file), ['first.fit', 'Second.fit', 'later.FIT']);
+    // Newest first.
+    expect(c.rows.map((r) => r.file), ['later.FIT', 'Second.fit', 'first.fit']);
     expect(c.currentRow, 0);
-    expect(c.selected!.file, 'first.fit');
+    expect(c.selected!.file, 'later.FIT');
     expect(c.selected!.format, isNotEmpty);
     expect(c.dialogFolder, logs.path);
 
@@ -255,6 +256,8 @@ void main() {
   test('Merge: the candidates, the copy, the errors', () async {
     final c = controller();
     await c.addFolder(logs.path);
+    // The newest dive is selected first; the earliest has one to merge with.
+    c.select(c.rows.indexWhere((r) => r.file == 'first.fit'));
     expect(c.canMerge, isTrue);
     expect(c.mergeCandidateLabels.single, contains('Second.fit'));
     expect(
@@ -321,12 +324,17 @@ void main() {
     expect(find.text('DIVES (3)'), findsOneWidget);
     expect(find.text('Added 3 dives.'), findsOneWidget);
     expect(find.byType(ProfileChart), findsOneWidget);
-    expect(find.textContaining('first.fit ·'), findsOneWidget);
+    // Newest first: the list opens on the latest dive.
+    expect(find.textContaining('later.FIT ·'), findsOneWidget);
 
     await tester.tap(find.text('Second.fit').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('Second.fit ·'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('later.FIT ·'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(find.textContaining('first.fit ·'), findsOneWidget);
 

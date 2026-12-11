@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/metadata/tag_editor.dart';
@@ -73,6 +74,7 @@ class TagEditorController extends ChangeNotifier {
     required this.home,
     required this.engine,
     required Duration systemOffset,
+    this.jobs,
   }) {
     final local = localTzOffsetString(systemOffset);
     tzOptions = [if (!tzOffsets.contains(local)) local, ...tzOffsets];
@@ -84,6 +86,11 @@ class TagEditorController extends ChangeNotifier {
 
   /// exiftool; throws when it is missing.
   final Future<TagEditorEngine> Function() engine;
+
+  /// Where tags being written are said to be, for the app that is closed
+  /// meanwhile (spec §10.157).
+  final RunningJobs? jobs;
+  Object? _job;
 
   /// The offsets offered, the system's own first when the list lacks it.
   late final List<String> tzOptions;
@@ -150,9 +157,23 @@ class TagEditorController extends ChangeNotifier {
   // says which files the Tag Editor changed or could not.
   static void _log(String text) => AppLog.note('Tag Editor', text);
 
+  // Busy is tags being written: a job of the app while it lasts.
+  void _setBusy(bool busy) {
+    if (busy == _busy) {
+      return;
+    }
+    _busy = busy;
+    if (busy) {
+      _job = jobs?.begin('Tag Editor');
+    } else {
+      jobs?.end(_job);
+      _job = null;
+    }
+  }
+
   void _setStatus(String text, {bool busy = false}) {
     _status = text;
-    _busy = busy;
+    _setBusy(busy);
     notifyListeners();
   }
 
@@ -299,7 +320,7 @@ class TagEditorController extends ChangeNotifier {
       _setStatus('No changes detected to update.');
       return;
     }
-    _busy = true;
+    _setBusy(true);
     notifyListeners();
     try {
       await (await engine()).setTags(current, updates);
@@ -573,6 +594,7 @@ class TagEditorController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    jobs?.end(_job);
     super.dispose();
   }
 

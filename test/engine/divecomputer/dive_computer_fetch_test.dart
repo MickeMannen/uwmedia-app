@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/app/services.dart';
+import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/engine/divecomputer/ble_link.dart';
 import 'package:uwmedia_app/engine/divecomputer/dive_computer_download.dart';
@@ -258,6 +260,64 @@ void main() {
     ]).run(perdix);
     expect(done.unread, 1);
     expect(done.kept, isEmpty);
+  });
+
+  // Asked about before the desktop app closes (spec §10.157). The
+  // page's controller as the page makes it, with the app's jobs.
+  test('the Dive Logs page: a download is a job of the app, over when it '
+      'is, also one that fails, and stopped with the app', () async {
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+    );
+    var end = ok;
+    var dives = [dive('2026-11-09T13:00:00', '0b')];
+    final during = <List<String>>[];
+    FakeDownload? going;
+    final c = DiveLogsController(
+      store: store,
+      tanks: TankConfig.new,
+      radio: radio,
+      jobs: services.jobs,
+      download: ({required model, required name, required write, fingerprint}) {
+        during.add(services.jobs.names);
+        return going = FakeDownload(dives, end, fingerprint);
+      },
+    );
+    expect(services.jobs.names, isEmpty);
+    await c.downloadFrom(perdix);
+    expect(during, [
+      ['Dive computer download'],
+    ]);
+    expect(c.computerStatus, '1 dive downloaded from Perdix 2.');
+    expect(services.jobs.names, isEmpty);
+
+    // One that fails.
+    end = const DcDone(-7, 0, 'timeout');
+    await c.downloadFrom(perdix);
+    expect(during.length, 2);
+    expect(c.downloading, isFalse);
+    expect(c.computerStatus, contains('stopped answering'));
+    expect(services.jobs.names, isEmpty);
+
+    // The app closed meanwhile: the download is told to stop.
+    end = ok;
+    dives = [
+      dive('2026-11-11T13:00:00', '0d'),
+      dive('2026-11-10T13:00:00', '0c'),
+    ];
+    final download = c.downloadFrom(perdix);
+    // Until the dives are coming.
+    while (during.length < 3) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(services.jobs.names, ['Dive computer download']);
+    await services.jobs.stopAll();
+    await download;
+    expect(going!.cancelled, isTrue);
+    expect(services.jobs.names, isEmpty);
+    c.dispose();
   });
 
   test('the Dive Logs page: a look around, then a download', () async {

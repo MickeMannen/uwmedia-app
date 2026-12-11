@@ -2,7 +2,7 @@
 /// them (Python `utils/color_params.py` `PARAM_GROUPS`): the groups, and
 /// per parameter its `color.yaml` key, label, range, default and whether it
 /// is a whole number. The last group, [lookGroupTitle], is this app's own
-/// (spec §10.101).
+/// (spec §10.101, §10.134, §10.159).
 library;
 
 import 'package:uwmedia_app/core/util/py_round.dart';
@@ -300,6 +300,16 @@ const List<(String, List<ColorParam>)> colorParamGroups = [
         label: 'Blue Push',
         min: -redBluePush,
         max: redBluePush,
+        defaultValue: 0.0,
+        isInt: false,
+      ),
+      // The black point at most this share of a channel's median (spec
+      // §10.159); 0 is no limit.
+      (
+        key: 'black_point_max',
+        label: 'Black Point Max',
+        min: 0.0,
+        max: 1.0,
         defaultValue: 0.0,
         isInt: false,
       ),

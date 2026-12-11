@@ -106,6 +106,7 @@ class Exiftool {
     } on ProcessException {
       return null;
     }
+    trackTool(process);
     final out = process.stdout.transform(utf8.decoder).join();
     final err = process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))

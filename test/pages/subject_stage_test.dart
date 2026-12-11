@@ -735,6 +735,133 @@ void main() {
     });
   });
 
+  testWidgets('followed again: the corrections by hand go, the keyframes '
+      'by hand stay (spec §10.155)', (tester) async {
+    await tester.runAsync(() async {
+      final tracker = FakeTracker();
+      final s = SubjectStage(
+        path: '/m/Abyss.MP4',
+        fps: 50,
+        seconds: 10,
+        width: 3840,
+        height: 2160,
+        stillWidth: 1920,
+        frameAt: (seconds, w, h) async => RgbImage(w, h, Uint8List(w * h * 3)),
+        player: null,
+        lookOf: (frame) async => null,
+        imageOf: (frame, look) => createTestImage(width: 4, height: 2),
+        shapes: const [ShareShape.asShot, ShareShape.squareCropped],
+        shape: ShareShape.squareCropped,
+        tracker: tracker,
+      );
+      await s.seek(2);
+      s.setBox(const ui.Rect.fromLTRB(0.3, 0.4, 0.4, 0.6));
+      // The subject goes right between 2 and 8 seconds, and jumps at 6.
+      tracker.boxes = [
+        for (var i = 0; i <= 300; i++)
+          TrackedBox(
+            2 + i / 50,
+            0.3 + 0.3 * i / 300 + (i >= 200 ? 0.15 : 0),
+            0.4,
+            0.1,
+            0.2,
+            confidence: 0.9,
+          ),
+      ];
+      await s.follow();
+      expect(s.followed.doubtful, hasLength(1));
+      s.setRight(0, right: true);
+      expect(s.right, hasLength(1));
+
+      // Put right by a touch in the guide at 4 seconds and at 1, before
+      // the box; a keyframe by hand at 6.
+      await s.seek(4);
+      s.centreWindowOn(0.8, 0.5, correction: true);
+      await s.seek(6);
+      s.centreWindowOn(0.2, 0.5, keyframe: true);
+      await s.seek(1);
+      s.centreWindowOn(0.5, 0.5, correction: true);
+      List<double> byHand() => [
+        for (final k in s.track.keyframes)
+          if (k.byHand) k.seconds,
+      ];
+      List<double> corrections() => [
+        for (final k in s.track.keyframes)
+          if (k.correction) k.seconds,
+      ];
+      expect(byHand(), [1, 4, 6]);
+      expect(corrections(), [1, 4]);
+
+      // Another size of the window: what was followed is the same, and
+      // so are the corrections of it.
+      s.setWindowSize(0.8);
+      expect(byHand(), [1, 4, 6]);
+
+      // Followed forward again from the box: the correction after it
+      // goes, the one before it and the keyframe by hand stay; nothing of
+      // it is looked at yet.
+      await s.seek(2);
+      await s.follow();
+      expect(byHand(), [1, 6]);
+      expect(corrections(), [1]);
+      expect(s.right, isEmpty);
+
+      // From another box, both ways: no correction is left.
+      await s.seek(3);
+      s.setBox(const ui.Rect.fromLTRB(0.3, 0.4, 0.4, 0.6));
+      await s.follow(way: FollowWay.both);
+      expect(byHand(), [6]);
+      expect(corrections(), isEmpty);
+      expect(s.track.keyframes.where((k) => !k.byHand), isNotEmpty);
+      s.dispose();
+    });
+  });
+
+  test('the doubtful places found right: by their times, none that is no '
+      'longer doubted', () {
+    final s = SubjectStage(
+      path: '/m/Abyss.MP4',
+      fps: 50,
+      seconds: 10,
+      width: 3840,
+      height: 2160,
+      stillWidth: 1920,
+      frameAt: (seconds, w, h) async => null,
+      player: null,
+      lookOf: (frame) async => null,
+      imageOf: (frame, look) => createTestImage(width: 4, height: 2),
+      shapes: const [ShareShape.asShot, ShareShape.squareCropped],
+      shape: ShareShape.squareCropped,
+      followed: const Followed(
+        boxes: [
+          TrackedBox(1, 0.4, 0.4, 0.1, 0.1),
+          TrackedBox(5, 0.4, 0.4, 0.1, 0.1),
+        ],
+        doubtful: [(1.0, 1.5), (3.0, 3.5)],
+      ),
+      // One of them, and one of an earlier following.
+      right: const [(1.0, 1.5), (8.0, 8.5)],
+    );
+    var told = 0;
+    s.addListener(() => told++);
+    expect(s.right, {(1.0, 1.5)});
+    expect((s.isRight(0), s.isRight(1), s.isRight(2)), (true, false, false));
+    s.setRight(1, right: true);
+    expect(s.right, {(1.0, 1.5), (3.0, 3.5)});
+    expect(told, 1);
+    // Said again, or of a stretch there is not: nothing changes.
+    s
+      ..setRight(1, right: true)
+      ..setRight(5, right: true);
+    expect(told, 1);
+    s.setRight(0, right: false);
+    expect(s.right, {(3.0, 3.5)});
+    // The keyframes cleared: nothing followed, nothing found right.
+    s.clearKeyframes();
+    expect(s.right, isEmpty);
+    s.dispose();
+  });
+
   test('what the stage says while it follows', () {
     expect(followingText(null), 'Following the subject…');
     expect(followingText(0), 'Following the subject…');

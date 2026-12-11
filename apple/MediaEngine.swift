@@ -223,19 +223,24 @@ final class MediaEngine {
       }
       Task.detached {
         do {
-          try await self.playOpen(
+          // The reading's number: what asks for its frames and ends it
+          // says it, so that a reading opened after it is not taken for
+          // it.
+          let session = try await self.playOpen(
             path,
             from: (args["start"] as? NSNumber)?.doubleValue ?? 0,
             fps: (args["fps"] as? NSNumber)?.doubleValue ?? 25,
             width: width, height: height)
-          reply(nil)
+          reply(session)
         } catch { fail(error) }
       }
     case "playNext":
-      playQueue.async { reply(self.playNext()) }
+      let session = (args["session"] as? NSNumber)?.intValue
+      playQueue.async { reply(self.playNext(session)) }
     case "playClose":
+      let session = (args["session"] as? NSNumber)?.intValue
       playQueue.async {
-        self.playClose()
+        self.playClose(session)
         reply(nil)
       }
     case "cancel":
@@ -359,8 +364,11 @@ final class MediaEngine {
   private var playDue = 0.0
   private var playSize = (width: 0, height: 0)
 
+  // Counts the readings opened: the one open is the last.
+  private var playSession = 0
+
   private func playOpen(_ path: String, from: Double, fps: Double, width: Int, height: Int)
-    async throws
+    async throws -> Int
   {
     let asset = AVURLAsset(url: URL(fileURLWithPath: path))
     guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -396,7 +404,7 @@ final class MediaEngine {
     guard reader.startReading() else {
       throw reader.error ?? EngineError(description: "The video cannot be read")
     }
-    playQueue.sync {
+    return playQueue.sync { () -> Int in
       playReader?.cancelReading()
       playReader = reader
       playOutput = output
@@ -404,12 +412,17 @@ final class MediaEngine {
       playStep = fps > 0 ? 1 / fps : 0.04
       playDue = from
       playSize = (width, height)
+      playSession += 1
+      return playSession
     }
   }
 
   // The next frame to show, as RGB with its time; `nil` at the video's
-  // end. Frames between two that are due are passed over.
-  private func playNext() -> [String: Any]? {
+  // end. Frames between two that are due are passed over. Asked for the
+  // reading number [session] when another one is open by now, there is
+  // none: that reading has ended.
+  private func playNext(_ session: Int? = nil) -> [String: Any]? {
+    if let session, session != playSession { return nil }
     guard let output = playOutput else { return nil }
     while let sample = output.copyNextSampleBuffer() {
       let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
@@ -450,7 +463,10 @@ final class MediaEngine {
     return nil
   }
 
-  private func playClose() {
+  // Ends the reading; with [session], only when it is the one open (a
+  // reading that ends late leaves the one opened after it alone).
+  private func playClose(_ session: Int? = nil) {
+    if let session, session != playSession { return }
     playReader?.cancelReading()
     playReader = nil
     playOutput = nil

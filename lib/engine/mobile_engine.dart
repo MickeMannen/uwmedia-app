@@ -371,8 +371,12 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
     int width,
     int height,
   ) async* {
+    // The reading's number, said with each asking: the engine reads one
+    // video at a time, and a reading opened after this one is not this
+    // one's to take frames from or to end.
+    int? session;
     try {
-      await _channel.invokeMethod<void>('playOpen', {
+      session = await _channel.invokeMethod<int>('playOpen', {
         'path': path,
         'start': seconds,
         'fps': fps,
@@ -382,6 +386,7 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
       for (;;) {
         final map = await _channel.invokeMapMethod<Object?, Object?>(
           'playNext',
+          {'session': ?session},
         );
         final rgb = map?['rgb'];
         if (map == null || rgb is! Uint8List) {
@@ -397,7 +402,7 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
       return;
     } finally {
       try {
-        await _channel.invokeMethod<void>('playClose');
+        await _channel.invokeMethod<void>('playClose', {'session': ?session});
       } on PlatformException {
         // Nothing was open.
       }

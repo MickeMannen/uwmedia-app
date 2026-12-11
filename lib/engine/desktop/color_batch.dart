@@ -36,6 +36,7 @@ import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/overlay_run.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
+import 'package:uwmedia_app/engine/desktop/stopped_output.dart';
 import 'package:uwmedia_app/engine/desktop/wipe_run.dart';
 import 'package:uwmedia_app/engine/dive_cache.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
@@ -723,6 +724,8 @@ class ColorBatch {
       return (file: name, status: FileStatus.skipped, error: null, path: null);
     }
     final targetPath = target.path;
+    // What a Stop leaves of it is removed (spec §10.157).
+    final begun = StoppedOutput(targetPath);
     Directory(p.dirname(targetPath)).createSync(recursive: true);
 
     final tzOffsetMins = timezoneOffsetMinutes(meta);
@@ -994,10 +997,14 @@ class ColorBatch {
         File(source).copySync(targetPath);
         await _copyMetadata(source, targetPath, listener);
       }
+    } on RunStopped {
+      begun.remove();
+      rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped) {
+      begun.remove();
       throw const RunStopped();
     }
     return (file: name, status: FileStatus.done, error: null, path: targetPath);

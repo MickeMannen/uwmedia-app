@@ -56,6 +56,7 @@ class DiveLogsController extends ChangeNotifier {
     GarminClient? garmin,
     this.radio,
     this.download,
+    this.jobs,
   }) : secrets = secrets ?? MemorySecretStore(),
        garmin = garmin ?? GarminClient();
 
@@ -64,6 +65,10 @@ class DiveLogsController extends ChangeNotifier {
 
   /// A test's own download in place of libdivecomputer's.
   final DownloadMaker? download;
+
+  /// Where a download that goes on is said to be, for the app that is
+  /// closed meanwhile (spec §10.157).
+  final RunningJobs? jobs;
 
   final SecretStore secrets;
   final GarminClient garmin;
@@ -361,6 +366,10 @@ class DiveLogsController extends ChangeNotifier {
       store: store,
       download: download,
     );
+    final job = jobs?.begin(
+      'Dive computer download',
+      stop: () async => stopDownload(),
+    );
     // The screen kept on, as for a run: a phone that locks itself stops
     // the download (on an iPhone the app is then put aside).
     final done = await withScreenOn(
@@ -376,6 +385,7 @@ class DiveLogsController extends ChangeNotifier {
       ),
       onStop: () async => stopDownload(),
     );
+    jobs?.end(job);
     _fetch = null;
     downloading = false;
     computerStatus = done.summary(computer.name);
@@ -636,6 +646,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     secrets: widget.services.secrets,
     garmin: widget.services.garmin,
     radio: widget.services.diveComputers,
+    jobs: widget.services.jobs,
   );
 
   final _garminKey = TextEditingController();

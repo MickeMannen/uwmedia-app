@@ -243,15 +243,21 @@ void main() {
   group('color.yaml, parity with Python', () {
     final color = reference['color'] as Map<String, dynamic>;
 
-    test('the bundled file is the Python app\'s as far as its default; its '
-        'vivid and subtle are not bundled (spec §10.101, §10.119)', () {
+    test('the bundled file is the Python app\'s as far as its default, but '
+        'for the black point\'s limit; its vivid and subtle are not bundled '
+        '(spec §10.101, §10.119, §10.159)', () {
       final ours = File('assets/color.yaml').readAsStringSync();
       final pythons = color['bundled'] as String;
-      // default, to the letter.
+      // default, to the letter, but for the one line of the app's own:
+      // the limit of the black point (owner, 2026-12-11, spec §10.159).
       expect(pythons, contains('\nvivid:\n'));
       expect(pythons, contains('\nsubtle:\n'));
+      const limit = '  black_point_max: 0.3\n';
+      final ourDefault = ours.substring(0, ours.indexOf('\nvivid:\n'));
+      expect(limit.allMatches(ourDefault).length, 1);
+      expect(pythons, isNot(contains('black_point_max')));
       expect(
-        ours.substring(0, ours.indexOf('\nvivid:\n')),
+        ourDefault.replaceFirst(limit, ''),
         pythons.substring(0, pythons.indexOf('\nvivid:\n')),
       );
       // The app's vivid is its own since the owner's choices of
