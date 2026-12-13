@@ -40,7 +40,7 @@ class TagEditorLitePage extends StatefulWidget {
   final ResultFolders folders;
 
   /// The library's albums by name, for "Save to…".
-  final Future<List<String>> Function() albums;
+  final Future<List<PhotoAlbum>> Function() albums;
 
   @override
   State<TagEditorLitePage> createState() => _TagEditorLitePageState();

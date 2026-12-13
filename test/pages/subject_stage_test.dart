@@ -656,6 +656,18 @@ void main() {
       // Back to the part's start, on to its end: not to the video's.
       expect(tracker.ways, [true, false]);
       expect(tracker.ends, [3.0, 7.0]);
+      // The line and the frame steps stay within the part too (owner,
+      // 2026-12-13; spec §10.160 d).
+      await s.seek(1);
+      expect(s.position, 3);
+      await s.step(-1);
+      expect(s.position, 3);
+      await s.seek(9.5);
+      expect(s.position, 7);
+      await s.step(1);
+      expect(s.position, 7);
+      await s.seek(5);
+      expect(s.position, 5);
       s.dispose();
     });
   });

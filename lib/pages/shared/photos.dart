@@ -141,6 +141,7 @@ Future<List<String>> saveFolderIntoPhotos(
   MediaLibrary library,
   String folder, {
   String? album,
+  String? albumId,
   DateTime Function() now = naiveNow,
 }) async {
   final files = mediaIn(folder);
@@ -152,7 +153,7 @@ Future<List<String>> saveFolderIntoPhotos(
   final problems = <String>[];
   for (final file in files) {
     try {
-      await library.saveToAlbum(file, album);
+      await library.saveToAlbum(file, album, albumId: albumId);
       saved++;
     } on Exception catch (e) {
       problems.add('${p.basename(file)}: not saved into Photos ($e)');

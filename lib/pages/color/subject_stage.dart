@@ -653,7 +653,15 @@ class SubjectStage extends ChangeNotifier {
   /// dragged the frames are read one at a time, the latest asked for next.
   Future<void> seek(double to) async {
     _stopPlaying();
-    _position = to.clamp(0.0, math.max(0.0, seconds));
+    // Within the part the run keeps, as the Color page's own line holds
+    // it (owner, 2026-12-13: the guide's line went outside the part, and
+    // showed there what is never written; spec §10.160 d).
+    final last = math.max(0.0, seconds);
+    final first = math.min(math.max(0.0, partStart), last);
+    _position = math.min(
+      math.max(to, first),
+      math.max(first, math.min(partEnd, last)),
+    );
     _seekWanted = _position;
     notifyListeners();
     if (_seeking) {

@@ -4,6 +4,30 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.7] - 2026-12-14
+
+### Added
+
+- Color (desktop): the space bar plays and stops the preview while you
+  work in the Live preview card (the picture, the player's line, the
+  part to write). The same in "Follow a subject…", on every step.
+
+### Changed
+
+- "Save to…", "An album in Photos…" (Mac, iPad, iPhone): the albums are
+  listed under the folders they lie in in Photos, as "Diving" with its
+  albums in it; a folder opens with a click or a tap. Of two albums
+  with the same name in different folders, the one you choose is the
+  one the files go into.
+
+### Fixed
+
+- Color, "Follow a subject…": going back to the subject you marked and
+  forward again no longer follows it once more; the step's way on is
+  "Next", and "Follow again" is there for when you want it.
+- Color, "Follow a subject…": the player's line and the frame steps stay
+  within the part of the video you chose to write, as on the Color page.
+
 ## [0.2.6] - 2026-12-11
 
 ### Changed

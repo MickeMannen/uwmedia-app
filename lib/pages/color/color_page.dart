@@ -631,6 +631,7 @@ class _ColorPageState extends State<ColorPage> {
               library,
               out,
               album: keptResultAlbum(widget.services.config),
+              albumId: keptResultAlbumId(widget.services.config),
             ),
           )
           .then((lines) {
@@ -687,6 +688,33 @@ class _ColorPageState extends State<ColorPage> {
         }
       },
     );
+  }
+
+  // The space bar's place on a computer: the card of the preview, the
+  // player's line and the part (owner, 2026-12-11). A press in the card
+  // gives it the keys, unless something in it has them already.
+  final _playKeys = FocusNode(debugLabel: 'the live preview');
+
+  void _playKeysWanted() {
+    if (widget.services.capabilities.desktop && !_playKeys.hasFocus) {
+      _playKeys.requestFocus();
+    }
+  }
+
+  // Space plays and stops, also with a button of the card in focus (it
+  // is not pressed by it then); a field that is typed in keeps it.
+  KeyEventResult _playKey(FocusNode node, KeyEvent event) {
+    final c = controller;
+    if (c == null ||
+        event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space ||
+        !widget.services.capabilities.desktop ||
+        !(c.canPlay || c.playing) ||
+        FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(c.togglePlay());
+    return KeyEventResult.handled;
   }
 
   // The arrow keys' place on a computer: the part's ends (0.2 fixing
@@ -746,6 +774,7 @@ class _ColorPageState extends State<ColorPage> {
     _hold?.cancel();
     controller?.dispose();
     _partKeys.dispose();
+    _playKeys.dispose();
     _diveTime.dispose();
     super.dispose();
   }
@@ -1426,128 +1455,143 @@ class _ColorPageState extends State<ColorPage> {
       children: [
         // The heading is the card's own, so the card starts level with
         // the first one beside it (owner, 2026-11-16).
-        SectionCard(
-          title: 'Live preview',
-          children: [
-            _pictureRow(),
-            // The card's own width, inside its padding: the column's would
-            // squeeze the picture into the card while the box and the
-            // pointer kept the column's scale (owner, 2026-11-19).
-            LayoutBuilder(builder: (context, inner) => _preview(inner)),
-            if (c.canCrop) ..._zoomRow(),
-            Row(
+        // On a computer the space bar plays and stops while one works
+        // in this card (owner, 2026-12-11).
+        Focus(
+          focusNode: _playKeys,
+          onKeyEvent: _playKey,
+          child: Listener(
+            onPointerDown: (_) => _playKeysWanted(),
+            child: SectionCard(
+              title: 'Live preview',
               children: [
-                if (c.canPlay || c.playing)
-                  IconButton(
-                    key: const ValueKey('preview play'),
-                    icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-                    tooltip: c.playing
-                        ? 'Pause'
-                        : 'Play with the colour correction (the overlays '
-                              'show again when it stops)',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: c.togglePlay,
-                  ),
-                Expanded(
-                  child: c.showsVideo
-                      // A video: one line for where it stands and for the
-                      // part the run keeps (owner, 2026-11-29; spec
-                      // §10.126). It shows the whole video until a part
-                      // is set, then the part with a margin around it,
-                      // so that ten seconds of a long video can be set
-                      // finely.
-                      ? VideoTimeline(
-                          key: const ValueKey('video timeline'),
-                          seconds: c.videoSeconds,
-                          position: c.scrubSeconds,
-                          from: c.partFrom,
-                          until: c.partUntil,
-                          partStart: c.trimmed ? c.part.start : null,
-                          partEnd: c.trimmed ? c.part.end : null,
-                          enabled: c.scrubEnabled && !c.isRunning,
-                          onSeek: c.scrubToSeconds,
-                          onPart: c.canTrim ? c.setPart : null,
-                          // The line's stretch moves only when the finger
-                          // is off it.
-                          onPartEnd: c.settlePartView,
-                        )
-                      // Several photos: the slider goes through them.
-                      : Slider(
-                          key: const ValueKey('scrub'),
-                          min: c.scrubFrom.toDouble(),
-                          max: math
-                              .max(c.scrubUntil, c.scrubFrom + 1)
-                              .toDouble(),
-                          value: c.scrubValue
-                              .clamp(
-                                c.scrubFrom,
-                                math.max(c.scrubUntil, c.scrubFrom + 1),
-                              )
-                              .toDouble(),
-                          onChanged: c.scrubEnabled && !c.isRunning
-                              ? (v) => c.scrubTo(v.round())
-                              : null,
-                        ),
-                ),
-                Text(c.scrubTimeText),
-              ],
-            ),
-            // The part of the video to write (spec §10.71, §10.75): a
-            // long video, ten seconds of it to share.
-            if (c.canTrim) ...[
-              Focus(
-                focusNode: _partKeys,
-                onKeyEvent: _partKey,
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
+                _pictureRow(),
+                // The card's own width, inside its padding: the column's would
+                // squeeze the picture into the card while the box and the
+                // pointer kept the column's scale (owner, 2026-11-19).
+                LayoutBuilder(builder: (context, inner) => _preview(inner)),
+                if (c.canCrop) ..._zoomRow(),
+                Row(
                   children: [
-                    // Each end of the part with its time and its own
-                    // buttons (0.2 fixing FIX9: the handles alone were
-                    // too coarse): a second earlier or later, a frame when
-                    // held, and "here" for the frame shown. Always there,
-                    // off where there is no room: neither the line's
-                    // width nor the page's height changes when a part is
-                    // set (owner, 2026-11-29: the page jumped).
-                    _partEnd(c, start: true),
-                    _partEnd(c, start: false),
-                    MutedText(
-                      c.trimmed
-                          ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
-                          : 'The whole video',
-                      size: 12,
+                    if (c.canPlay || c.playing)
+                      IconButton(
+                        key: const ValueKey('preview play'),
+                        icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
+                        tooltip: c.playing
+                            ? 'Pause'
+                            : 'Play with the colour correction (the overlays '
+                                  'show again when it stops)'
+                                  '${widget.services.capabilities.desktop ? '. The space bar plays and stops.' : ''}',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: c.togglePlay,
+                      ),
+                    Expanded(
+                      child: c.showsVideo
+                          // A video: one line for where it stands and for the
+                          // part the run keeps (owner, 2026-11-29; spec
+                          // §10.126). It shows the whole video until a part
+                          // is set, then the part with a margin around it,
+                          // so that ten seconds of a long video can be set
+                          // finely.
+                          ? VideoTimeline(
+                              key: const ValueKey('video timeline'),
+                              seconds: c.videoSeconds,
+                              position: c.scrubSeconds,
+                              from: c.partFrom,
+                              until: c.partUntil,
+                              partStart: c.trimmed ? c.part.start : null,
+                              partEnd: c.trimmed ? c.part.end : null,
+                              enabled: c.scrubEnabled && !c.isRunning,
+                              onSeek: c.scrubToSeconds,
+                              onPart: c.canTrim ? c.setPart : null,
+                              // The line's stretch moves only when the finger
+                              // is off it.
+                              onPartEnd: c.settlePartView,
+                            )
+                          // Several photos: the slider goes through them.
+                          : Slider(
+                              key: const ValueKey('scrub'),
+                              min: c.scrubFrom.toDouble(),
+                              max: math
+                                  .max(c.scrubUntil, c.scrubFrom + 1)
+                                  .toDouble(),
+                              value: c.scrubValue
+                                  .clamp(
+                                    c.scrubFrom,
+                                    math.max(c.scrubUntil, c.scrubFrom + 1),
+                                  )
+                                  .toDouble(),
+                              onChanged: c.scrubEnabled && !c.isRunning
+                                  ? (v) => c.scrubTo(v.round())
+                                  : null,
+                            ),
                     ),
-                    IconButton(
-                      key: const ValueKey('whole video'),
-                      icon: const Icon(Icons.settings_backup_restore, size: 18),
-                      tooltip: 'The whole video again',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: !c.trimmed || c.isRunning ? null : c.clearPart,
-                    ),
+                    Text(c.scrubTimeText),
                   ],
                 ),
-              ),
-            ],
-            if (c.previewImage != null)
-              const MutedText(
-                'Press and hold the picture to see the original.',
-                size: 11,
-              ),
-            MutedText(
-              dive == null && c.divesLoading
-                  ? c.divesLoadingText
-                  : dive == null
-                  ? taken == null
-                        ? 'No dive matched to this file'
-                        // The time the logs were searched for: a camera
-                        // clock off by hours shows here.
-                        : 'No dive matched to this file (its time with '
-                              'the offset: '
-                              '${pyStrftime(taken, '%Y-%m-%d %H:%M:%S')})'
-                  : 'Dive of ${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')}',
+                // The part of the video to write (spec §10.71, §10.75): a
+                // long video, ten seconds of it to share.
+                if (c.canTrim) ...[
+                  Focus(
+                    focusNode: _partKeys,
+                    onKeyEvent: _partKey,
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 4,
+                      children: [
+                        // Each end of the part with its time and its own
+                        // buttons (0.2 fixing FIX9: the handles alone were
+                        // too coarse): a second earlier or later, a frame when
+                        // held, and "here" for the frame shown. Always there,
+                        // off where there is no room: neither the line's
+                        // width nor the page's height changes when a part is
+                        // set (owner, 2026-11-29: the page jumped).
+                        _partEnd(c, start: true),
+                        _partEnd(c, start: false),
+                        MutedText(
+                          c.trimmed
+                              ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
+                              : 'The whole video',
+                          size: 12,
+                        ),
+                        IconButton(
+                          key: const ValueKey('whole video'),
+                          icon: const Icon(
+                            Icons.settings_backup_restore,
+                            size: 18,
+                          ),
+                          tooltip: 'The whole video again',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: !c.trimmed || c.isRunning
+                              ? null
+                              : c.clearPart,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (c.previewImage != null)
+                  const MutedText(
+                    'Press and hold the picture to see the original.',
+                    size: 11,
+                  ),
+                MutedText(
+                  dive == null && c.divesLoading
+                      ? c.divesLoadingText
+                      : dive == null
+                      ? taken == null
+                            ? 'No dive matched to this file'
+                            // The time the logs were searched for: a camera
+                            // clock off by hours shows here.
+                            : 'No dive matched to this file (its time with '
+                                  'the offset: '
+                                  '${pyStrftime(taken, '%Y-%m-%d %H:%M:%S')})'
+                      : 'Dive of ${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')}',
+                ),
+                _offsetRow(),
+              ],
             ),
-            _offsetRow(),
-          ],
+          ),
         ),
         SectionCard(
           title: 'Overlays',

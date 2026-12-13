@@ -33,7 +33,11 @@ abstract interface class MediaLibrary {
   /// (made when there is none of that name). False when it went into the
   /// library but into no album: iOS lets an app with access to chosen
   /// photos only, or to add only, have no album.
-  Future<bool> saveToAlbum(String path, String album);
+  /// With [albumId], Apple's own name for one album, the file goes into
+  /// that album while it is there, whatever others have its name (spec
+  /// §10.161); [album] is then what it is called, and the album made
+  /// when that one is gone.
+  Future<bool> saveToAlbum(String path, String album, {String? albumId});
 }
 
 /// Shows the file at [path], one a run just saved, in the system's own
@@ -123,10 +127,15 @@ class PlatformMediaLibrary implements MediaLibrary {
   }
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async =>
+  Future<bool> saveToAlbum(
+    String path,
+    String album, {
+    String? albumId,
+  }) async =>
       await _channel.invokeMethod<bool>('saveToAlbum', {
         'path': path,
         'album': album,
+        'albumId': ?albumId,
       }) ??
       true;
 }

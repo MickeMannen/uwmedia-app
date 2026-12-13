@@ -2,10 +2,10 @@
 // spec §10.120 and §10.121): the three steps beside the picture on a wide
 // window and as tabs on a phone, the player's controls, the timeline, and
 // what a drag on the picture does.
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
@@ -414,6 +414,17 @@ void main() {
     await tester.pump();
     expect(s.asCropped, isFalse);
     expect(find.text('Check where it may be wrong'), findsOneWidget);
+    // Back once more, to the subject as marked: it is followed already,
+    // so the way on is Next, and following anew is a choice beside it.
+    await tester.tap(key('guided back'));
+    await tester.pump();
+    expect(find.text('Follow it'), findsNothing);
+    expect(find.text('Follow again'), findsOneWidget);
+    final followedBefore = s.followed;
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(find.text('Check where it may be wrong'), findsOneWidget);
+    expect(identical(s.followed, followedBefore), isTrue);
     await tester.tap(key('guided next'));
     await tester.pump();
     await tester.tap(key('guided fine'));
@@ -431,6 +442,37 @@ void main() {
     await tester.pump();
     expect(find.text('Mark the subject'), findsOneWidget);
     expect(s.box, isNull);
+  });
+
+  testWidgets('the space bar plays and stops, on a step and in the '
+      'fine-tuning', (tester) async {
+    final s = await pump(tester, const Size(1400, 900), fine: false);
+    await tester.tap(key('guided next'));
+    await tester.pump();
+    expect(s.playing, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(s.playing, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(tester);
+    // What the playing still waited for.
+    await tester.pump(const Duration(seconds: 1));
+    await real(tester);
+    expect(s.playing, isFalse);
+    // A button pressed has the focus: the space bar still plays, and
+    // does not press the button again.
+    await tester.tap(key('guided fine'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(s.playing, isTrue);
+    expect(key('guided fine'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(tester);
+    // What the playing still waited for.
+    await tester.pump(const Duration(seconds: 1));
+    await real(tester);
+    expect(s.playing, isFalse);
   });
 
   testWidgets('the guided flow without a tracker, and on a phone', (

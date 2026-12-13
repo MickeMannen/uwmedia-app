@@ -38,6 +38,9 @@ class _Folders implements ResultFolders {
 class _Library implements MediaLibrary {
   final saved = <(String, String)>[];
 
+  /// Which album each save named, where it did.
+  final ids = <String?>[];
+
   @override
   Future<List<String>> pick({
     bool photos = true,
@@ -46,8 +49,9 @@ class _Library implements MediaLibrary {
   }) async => const [];
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async {
+  Future<bool> saveToAlbum(String path, String album, {String? albumId}) async {
     saved.add((path, album));
+    ids.add(albumId);
     return true;
   }
 }
@@ -73,7 +77,13 @@ void main() {
           key: UniqueKey(),
           config: config,
           folders: folders,
-          albums: () async => const ['Bonaire', 'Red Sea'],
+          albums: () async => const [
+            PhotoAlbum('Bonaire'),
+            PhotoAlbum('Red Sea'),
+            PhotoAlbum('2026 Sipadan Dec', folders: ['Diving']),
+            PhotoAlbum('Best', folders: ['Diving', '2025'], id: 'best-25'),
+            PhotoAlbum('Best', folders: ['Diving', '2026'], id: 'best-26'),
+          ],
           enabled: enabled,
         ),
       ),
@@ -137,6 +147,52 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(keptResultAlbum(config), 'Lembeh');
+
+    // An album in a folder of Photos: under its folder, shown when the
+    // folder is opened; the folders come before the albums.
+    await choose(tester, saveToAlbumChoice);
+    expect(find.text('2026 Sipadan Dec'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Diving')).dy,
+      lessThan(tester.getTopLeft(find.text('Bonaire')).dy),
+    );
+    await tester.tap(find.text('Diving'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('2026 Sipadan Dec')).dx,
+      greaterThan(tester.getTopLeft(find.text('Bonaire')).dx),
+    );
+    await tester.tap(find.text('2026 Sipadan Dec'));
+    await tester.pumpAndSettle();
+    expect(keptResultAlbum(config), '2026 Sipadan Dec');
+    // Chosen again: its folder is open from the start.
+    await choose(tester, saveToAlbumChoice);
+    expect(find.text('2026 Sipadan Dec'), findsNWidgets(2));
+    // Two albums of one name, in two folders: the one tapped is the one
+    // kept, and the one a save names (spec §10.161).
+    await tester.tap(find.text('2026'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Best'));
+    await tester.pumpAndSettle();
+    expect(keptResultAlbum(config), 'Best');
+    expect(keptResultAlbumId(config), 'best-26');
+    final named = _Library();
+    await keptSavePlace(config, folders, named)!.save('/work/b.mp4');
+    expect(named.saved, [('/work/b.mp4', 'Best')]);
+    expect(named.ids, ['best-26']);
+    // Chosen again: that one's folder is open, the other's is not.
+    await choose(tester, saveToAlbumChoice);
+    expect(find.widgetWithText(ListTile, 'Best'), findsOneWidget);
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Best')).selected,
+      isTrue,
+    );
+    // A name typed is an album by its name alone again.
+    await tester.enterText(find.byType(TextField), 'Lembeh');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(keptResultAlbum(config), 'Lembeh');
+    expect(keptResultAlbumId(config), isNull);
 
     // Cancelled, or left empty: as it was.
     await choose(tester, saveToAlbumChoice);

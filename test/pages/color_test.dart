@@ -2018,6 +2018,73 @@ void main() {
     expect(services.jobs.names, isEmpty);
   });
 
+  testWidgets('on a computer the space bar plays and stops, once the '
+      'preview\'s card was pressed', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> real([int ms = 300]) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(Duration(milliseconds: ms)),
+      );
+      await tester.pump();
+    }
+
+    config.updateSettings({
+      'fields': {sourceField: media, outputField: '/out'},
+    });
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+              ),
+              setup: (_) async =>
+                  made = controller(correct: (job) async => job.$2),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    await tester.runAsync(() => made.setSource(clip));
+    await _settleReal(tester);
+    const play = ValueKey('preview play');
+    await tester.ensureVisible(find.byKey(play));
+    await tester.pump();
+
+    // Nothing of the card pressed yet: the key is not the player's.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(100);
+    expect(made.playing, isFalse);
+
+    // The player's line pressed: space plays, and space stops.
+    await tester.tap(find.byKey(const ValueKey('video timeline')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(200);
+    expect(made.playing, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(600);
+    expect(made.playing, isFalse);
+
+    // With the Play button in focus the key still plays once, not twice.
+    await tester.tap(find.byKey(play));
+    await real(200);
+    expect(made.playing, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await real(600);
+    expect(made.playing, isFalse);
+  });
+
   testWidgets('"Follow a subject…": the stage over the page, and back', (
     tester,
   ) async {

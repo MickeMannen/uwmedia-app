@@ -5,10 +5,12 @@
 /// the player's full controls, a timeline and the keyframes.
 library;
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/crop/subject_follow.dart';
@@ -112,6 +114,8 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     stage.seek(stage.position);
     // Opened again: where the work was left.
     if (!stage.followed.isEmpty) {
+      // What was followed is from the box the stage comes with.
+      _followedBox = stage.box;
       _step = 2;
     } else if (stage.track.isNotEmpty) {
       // Placed by hand: the step that does it where nothing follows,
@@ -1018,9 +1022,18 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     // Both ways from the box: the subject may be there before it too.
     await stage.follow(way: FollowWay.both);
     if (mounted && stage.followError == null && !stage.followed.isEmpty) {
+      _followedBox = stage.box;
       _go(2);
     }
   }
+
+  // The box the subject was followed from. While it is the one marked,
+  // the step's way on is "Next" and the following is not asked for again
+  // (owner, 2026-12-11: back and forth asked to follow each time).
+  ui.Rect? _followedBox;
+
+  bool get _followedAsMarked =>
+      !stage.followed.isEmpty && stage.box != null && stage.box == _followedBox;
 
   Widget _markStep() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1232,7 +1245,9 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         ),
         1 =>
           _follows
-              ? ('Follow it', stage.canFollow ? _followIt : null)
+              ? _followedAsMarked
+                    ? ('Next', () => _go(2))
+                    : ('Follow it', stage.canFollow ? _followIt : null)
               // Nothing followed to check: on to what is written.
               : ('Next', () => _go(3)),
         2 => ('Next', () => _go(3)),
@@ -1253,7 +1268,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         ),
       );
     }
-    return Row(
+    final row = Row(
       spacing: 8,
       children: [
         if (_step > 0)
@@ -1270,6 +1285,26 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         Expanded(child: onward),
       ],
     );
+    // Followed already from this box: following anew is a choice, on a
+    // line of its own (three buttons do not fit a phone's width).
+    if (_step == 1 && _follows && _followedAsMarked && !stage.following) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          OutlinedButton(
+            key: const ValueKey('guided follow again'),
+            onPressed: stage.canFollow ? _followIt : null,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 6),
+              child: Text('Follow again'),
+            ),
+          ),
+          row,
+        ],
+      );
+    }
+    return row;
   }
 
   Widget _guidedTop(BuildContext context, {required bool wide}) => Row(
@@ -1595,23 +1630,48 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
   );
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: stage,
-    builder: (context, _) => Material(
-      color: pageBackground,
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final wide = c.maxWidth >= subjectStageWide;
-            if (_fine) {
-              return wide ? _wide(context) : _phone(context);
-            }
-            return wide ? _guidedWide(context) : _guidedPhone(context);
-          },
+  Widget build(BuildContext context) => Focus(
+    autofocus: true,
+    debugLabel: 'the subject stage',
+    onKeyEvent: _playKey,
+    child: ListenableBuilder(
+      listenable: stage,
+      builder: (context, _) => Material(
+        color: pageBackground,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final wide = c.maxWidth >= subjectStageWide;
+              if (_fine) {
+                return wide ? _wide(context) : _phone(context);
+              }
+              return wide ? _guidedWide(context) : _guidedPhone(context);
+            },
+          ),
         ),
       ),
     ),
   );
+
+  // The space bar plays and stops, as the player's button does (owner,
+  // 2026-12-11; spec §10.160): on every step and in the fine-tuning, with
+  // a keyboard on a tablet as well. Not while a subject is being followed,
+  // when the picture is the following's. The page takes the key before a
+  // button that has the focus does, so Space never presses one here.
+  KeyEventResult _playKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.space ||
+        stage.following ||
+        FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    if (stage.playing) {
+      stage.pause();
+    } else {
+      unawaited(stage.play());
+    }
+    return KeyEventResult.handled;
+  }
 }
 
 /// The frame with what lies on it: the window with the rest dimmed, the

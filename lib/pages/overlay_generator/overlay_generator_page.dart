@@ -271,6 +271,7 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
               library,
               out,
               album: keptResultAlbum(widget.services.config),
+              albumId: keptResultAlbumId(widget.services.config),
             ),
           )
           .then((lines) {

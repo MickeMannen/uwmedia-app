@@ -58,7 +58,7 @@ class FakePhotos implements MediaLibrary {
   }
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async {
+  Future<bool> saveToAlbum(String path, String album, {String? albumId}) async {
     await hold?.future;
     if (refused.contains(p.basename(path))) {
       throw const LibraryException('refused');

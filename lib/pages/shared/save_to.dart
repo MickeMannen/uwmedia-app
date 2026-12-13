@@ -34,17 +34,20 @@ String saveToText(ResultFolder? folder, [String? album]) => folder != null
 Future<String?> chooseResultAlbum(
   BuildContext context,
   ConfigStore config, {
-  Future<List<String>> Function() albums = photoAlbums,
+  Future<List<PhotoAlbum>> Function() albums = photoAlbums,
 }) async {
-  final album = await showDialog<String>(
+  final album = await showDialog<PhotoAlbum>(
     context: context,
-    builder: (_) =>
-        AlbumDialog(album: keptResultAlbum(config) ?? '', albums: albums),
+    builder: (_) => AlbumDialog(
+      album: keptResultAlbum(config) ?? '',
+      albumId: keptResultAlbumId(config),
+      albums: albums,
+    ),
   );
-  if (album == null || album.trim().isEmpty) {
+  if (album == null || album.title.trim().isEmpty) {
     return null;
   }
-  keepResultAlbum(config, album);
+  keepResultAlbum(config, album.title, id: album.id);
   return keptResultAlbum(config);
 }
 
@@ -96,7 +99,7 @@ class SaveToButton extends StatefulWidget {
   final ResultFolders folders;
 
   /// The library's albums by name, to choose one from.
-  final Future<List<String>> Function() albums;
+  final Future<List<PhotoAlbum>> Function() albums;
 
   /// Off during a run.
   final bool enabled;
@@ -116,8 +119,8 @@ class _SaveToButtonState extends State<SaveToButton> {
 
   // An album of the user's choosing ("a new album each run" is no
   // longer offered: owner, 2026-11-17, it did not work on the iPhone).
-  void _keepAlbum(String album) {
-    keepResultAlbum(widget.config, album);
+  void _keepAlbum(PhotoAlbum album) {
+    keepResultAlbum(widget.config, album.title, id: album.id);
     setState(() {
       _folder = null;
       _album = keptResultAlbum(widget.config);
@@ -125,11 +128,15 @@ class _SaveToButtonState extends State<SaveToButton> {
   }
 
   Future<void> _pickAlbum() async {
-    final album = await showDialog<String>(
+    final album = await showDialog<PhotoAlbum>(
       context: context,
-      builder: (_) => AlbumDialog(album: _album ?? '', albums: widget.albums),
+      builder: (_) => AlbumDialog(
+        album: _album ?? '',
+        albumId: keptResultAlbumId(widget.config),
+        albums: widget.albums,
+      ),
     );
-    if (album != null && album.trim().isNotEmpty && mounted) {
+    if (album != null && album.title.trim().isNotEmpty && mounted) {
       _keepAlbum(album);
     }
   }
@@ -180,13 +187,23 @@ class _SaveToButtonState extends State<SaveToButton> {
 }
 
 /// The album the results go into: its name typed (one that is not there
-/// is made at the first save), or one of the library's own tapped.
+/// is made at the first save), or one of the library's own tapped. Pops
+/// the album: a tapped one as the library told it, a typed one by its
+/// name alone.
 class AlbumDialog extends StatefulWidget {
-  const AlbumDialog({super.key, required this.album, required this.albums});
+  const AlbumDialog({
+    super.key,
+    required this.album,
+    required this.albums,
+    this.albumId,
+  });
 
   /// The album kept now; empty for none.
   final String album;
-  final Future<List<String>> Function() albums;
+
+  /// Which album of that name, where the library told.
+  final String? albumId;
+  final Future<List<PhotoAlbum>> Function() albums;
 
   @override
   State<AlbumDialog> createState() => _AlbumDialogState();
@@ -194,7 +211,55 @@ class AlbumDialog extends StatefulWidget {
 
 class _AlbumDialogState extends State<AlbumDialog> {
   late final _name = TextEditingController(text: widget.album);
-  late final Future<List<String>> _albums = widget.albums();
+  late final Future<List<PhotoAlbum>> _albums = _read();
+
+  // The folders shown open: those the album kept lies in, to begin with.
+  final _open = <String>{};
+
+  Future<List<PhotoAlbum>> _read() async {
+    final albums = await widget.albums();
+    for (final album in albums) {
+      if (_kept(album)) {
+        for (var i = 1; i <= album.folders.length; i++) {
+          _open.add(albumFolderKey(album.folders.sublist(0, i)));
+        }
+        break;
+      }
+    }
+    return albums;
+  }
+
+  // The album kept: the very one where the library told which, else the
+  // one of its name.
+  bool _kept(PhotoAlbum album) => widget.albumId != null
+      ? album.id == widget.albumId
+      : album.title == widget.album;
+
+  Widget _row(AlbumRow row) {
+    final inset = EdgeInsets.only(left: 16.0 + 20 * row.depth, right: 16);
+    final album = row.album;
+    if (album != null) {
+      return ListTile(
+        dense: true,
+        contentPadding: inset,
+        selected: _kept(album),
+        leading: const Icon(Icons.photo_album_outlined),
+        title: Text(album.title),
+        onTap: () => Navigator.of(context).pop(album),
+      );
+    }
+    final key = albumFolderKey(row.path);
+    final open = _open.contains(key);
+    return ListTile(
+      key: ValueKey('album folder ${row.path.join('/')}'),
+      dense: true,
+      contentPadding: inset,
+      leading: Icon(open ? Icons.folder_open : Icons.folder_outlined),
+      title: Text(row.name),
+      trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+      onTap: () => setState(() => open ? _open.remove(key) : _open.add(key)),
+    );
+  }
 
   @override
   void dispose() {
@@ -216,12 +281,12 @@ class _AlbumDialogState extends State<AlbumDialog> {
             controller: _name,
             autofocus: true,
             decoration: const InputDecoration(labelText: 'Album name'),
-            onSubmitted: (name) => Navigator.of(context).pop(name),
+            onSubmitted: (name) => Navigator.of(context).pop(PhotoAlbum(name)),
           ),
           FutureBuilder(
             future: _albums,
             builder: (context, read) {
-              final albums = read.data ?? const <String>[];
+              final albums = read.data ?? const <PhotoAlbum>[];
               return albums.isEmpty
                   ? const MutedText(
                       'An album that is not there yet is made at the first '
@@ -229,17 +294,11 @@ class _AlbumDialogState extends State<AlbumDialog> {
                       size: 11,
                     )
                   : ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 240),
+                      constraints: const BoxConstraints(maxHeight: 320),
                       child: ListView(
                         shrinkWrap: true,
                         children: [
-                          for (final album in albums)
-                            ListTile(
-                              dense: true,
-                              leading: const Icon(Icons.photo_album_outlined),
-                              title: Text(album),
-                              onTap: () => Navigator.of(context).pop(album),
-                            ),
+                          for (final row in albumRows(albums, _open)) _row(row),
                         ],
                       ),
                     );
@@ -254,7 +313,7 @@ class _AlbumDialogState extends State<AlbumDialog> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: () => Navigator.of(context).pop(_name.text),
+        onPressed: () => Navigator.of(context).pop(PhotoAlbum(_name.text)),
         child: const Text('OK'),
       ),
     ],

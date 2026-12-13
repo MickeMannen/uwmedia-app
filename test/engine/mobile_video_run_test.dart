@@ -191,7 +191,7 @@ class FakeLibrary implements MediaLibrary {
   }) async => const [];
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async {
+  Future<bool> saveToAlbum(String path, String album, {String? albumId}) async {
     if (refuse) {
       throw const FileSystemException('The gallery refused the file');
     }

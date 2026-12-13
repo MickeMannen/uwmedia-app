@@ -329,6 +329,7 @@ class _ConvertionPageState extends State<ConvertionPage> {
               library,
               out,
               album: keptResultAlbum(widget.services.config),
+              albumId: keptResultAlbumId(widget.services.config),
             ),
           )
           .then((lines) {

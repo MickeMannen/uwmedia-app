@@ -159,21 +159,29 @@ enum MediaLibrary {
       return
     }
     if call.method == "albums" {
-      // The user's own albums by name, to choose one to save into; none
-      // without full access (Photos then shows an app no album).
+      // The user's own albums that take a file, each with the folders of
+      // Photos it lies in (outermost first), to choose one to save into;
+      // none without full access.
       PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
-        var titles: [String] = []
-        if status == .authorized {
-          PHAssetCollection.fetchAssetCollections(
-            with: .album, subtype: .albumRegular, options: nil
-          ).enumerateObjects { album, _, _ in
-            if let title = album.localizedTitle, !title.isEmpty {
-              titles.append(title)
+        var albums: [[String: Any]] = []
+        func walk(_ collections: PHFetchResult<PHCollection>, _ folders: [String]) {
+          collections.enumerateObjects { collection, _, _ in
+            if let folder = collection as? PHCollectionList {
+              walk(
+                PHCollection.fetchCollections(in: folder, options: nil),
+                folders + [folder.localizedTitle ?? ""])
+            } else if let album = collection as? PHAssetCollection,
+              album.canPerform(.addContent),
+              let title = album.localizedTitle, !title.isEmpty
+            {
+              albums.append(["title": title, "folders": folders, "id": album.localIdentifier])
             }
           }
         }
-        titles.sort { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        DispatchQueue.main.async { result(titles) }
+        if status == .authorized {
+          walk(PHCollectionList.fetchTopLevelUserCollections(with: nil), [])
+        }
+        DispatchQueue.main.async { result(albums) }
       }
       return
     }
@@ -211,7 +219,7 @@ enum MediaLibrary {
       result(FlutterMethodNotImplemented)
       return
     }
-    saveToAlbum(path, album: album) { inAlbum, error in
+    saveToAlbum(path, album: album, albumId: args["albumId"] as? String) { inAlbum, error in
       DispatchQueue.main.async {
         if let error {
           result(FlutterError(code: "library", message: "\(error)", details: nil))
@@ -233,7 +241,8 @@ enum MediaLibrary {
   /// into the library alone (owner, 2026-11-17: saving into Photos gave
   /// nothing where saving into a folder worked).
   static func saveToAlbum(
-    _ path: String, album: String, done: @escaping (Bool, Error?) -> Void
+    _ path: String, album: String, albumId: String? = nil,
+    done: @escaping (Bool, Error?) -> Void
   ) {
     PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
       guard status == .authorized || status == .limited else {
@@ -247,7 +256,7 @@ enum MediaLibrary {
         }
         return
       }
-      add(path, album: album) { error in
+      add(path, album: album, albumId: albumId) { error in
         guard error != nil else {
           done(true, nil)
           return
@@ -259,17 +268,32 @@ enum MediaLibrary {
     }
   }
 
+  /// The album to save into: the one of [id] (the library's own name for
+  /// it, kept when it was chosen from the list) while it is there, else
+  /// the first of the name [title]; none when there is neither.
+  static func albumFor(id: String?, title: String) -> PHAssetCollection? {
+    if let id, !id.isEmpty,
+      let known = PHAssetCollection.fetchAssetCollections(
+        withLocalIdentifiers: [id], options: nil
+      ).firstObject
+    {
+      return known
+    }
+    let options = PHFetchOptions()
+    options.predicate = NSPredicate(format: "title = %@", title)
+    return PHAssetCollection.fetchAssetCollections(
+      with: .album, subtype: .any, options: options
+    ).firstObject
+  }
+
   /// The file added to the library, and to [album] (made when there is
   /// none of that name) when one is given.
-  private static func add(_ path: String, album: String?, done: @escaping (Error?) -> Void) {
+  private static func add(
+    _ path: String, album: String?, albumId: String? = nil, done: @escaping (Error?) -> Void
+  ) {
     var existing: PHAssetCollection?
     if let album {
-      let options = PHFetchOptions()
-      options.predicate = NSPredicate(format: "title = %@", album)
-      existing =
-        PHAssetCollection.fetchAssetCollections(
-          with: .album, subtype: .any, options: options
-        ).firstObject
+      existing = albumFor(id: albumId, title: album)
     }
     // Set when the library would not take the file: the change then
     // "succeeds" with nothing added, which is no success.

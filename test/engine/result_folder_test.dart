@@ -38,7 +38,7 @@ class _Library implements MediaLibrary {
   }) async => const [];
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async {
+  Future<bool> saveToAlbum(String path, String album, {String? albumId}) async {
     saved.add((p.basename(path), album));
     return inAlbum;
   }
@@ -53,6 +53,46 @@ void main() {
     config = ConfigStore(() => Directory(p.join(tmp.path, 'config')));
   });
   tearDown(() => tmp.deleteSync(recursive: true));
+
+  test('the albums as lines: folders first, what is in an open one', () {
+    const albums = [
+      PhotoAlbum('Zoo'),
+      PhotoAlbum('2026 Sipadan Dec', folders: ['Diving']),
+      PhotoAlbum('Wrecks', folders: ['Diving', '2025']),
+      PhotoAlbum('apples'),
+      PhotoAlbum('Home', folders: ['Trips']),
+    ];
+    String line(AlbumRow row) =>
+        '${'  ' * row.depth}${row.album == null ? '[${row.name}]' : row.name}';
+    expect(albumRows(albums, {}).map(line), [
+      '[Diving]',
+      '[Trips]',
+      'apples',
+      'Zoo',
+    ]);
+    expect(
+      albumRows(albums, {
+        albumFolderKey(['Diving']),
+        albumFolderKey(['Diving', '2025']),
+      }).map(line),
+      [
+        '[Diving]',
+        '  [2025]',
+        '    Wrecks',
+        '  2026 Sipadan Dec',
+        '[Trips]',
+        'apples',
+        'Zoo',
+      ],
+    );
+    // A folder's own key alone opens it: "2025" of another folder is not.
+    expect(
+      albumRows(albums, {
+        albumFolderKey(['2025']),
+      }),
+      hasLength(4),
+    );
+  });
 
   test('the folder is kept in the settings, beside what is there', () {
     expect(keptResultFolder(config), isNull);

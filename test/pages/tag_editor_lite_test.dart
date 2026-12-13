@@ -53,7 +53,7 @@ class FakeLibrary implements MediaLibrary {
   }) async => picked;
 
   @override
-  Future<bool> saveToAlbum(String path, String album) async {
+  Future<bool> saveToAlbum(String path, String album, {String? albumId}) async {
     if (refusing.contains(p.basename(path))) {
       throw const FormatException('the library refused it');
     }
@@ -325,7 +325,7 @@ void main() {
             services: services,
             library: library,
             folders: folders,
-            albums: () async => const ['Bali'],
+            albums: () async => const [PhotoAlbum('Bali')],
           ),
         ),
       ),
