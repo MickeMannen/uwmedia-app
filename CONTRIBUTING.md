@@ -300,6 +300,19 @@ refuses to start while the load average is above half the cores (macOS
 and Linux; `PERF_IGNORE_LOAD=1` runs anyway). Close IDEs and other test
 runs first, the Python app's included.
 
+The check can time on another machine than the one worked on (owner,
+2026-12-14: the release's times are taken on a Mac that runs little
+else): with `PERF_HOST`, that machine's SSH name, in the environment or
+in `tool/local.env` (git-ignored), `tool/perf_check.sh` sends this
+tree's tracked files there (to `~/development/uwmedia_app`, or
+`PERF_DIR`), runs the check there and brings the report back to
+`build/platform_check/<host>/`, and with `--update` the baseline too.
+The folder there is the check's own copy and is emptied at each run but
+for its build folders; a folder that holds anything else is left alone.
+The machine needs Flutter (in `~/flutter/bin`, or where `PERF_FLUTTER`
+says), SSH by key and, on a Mac, its user logged in at the screen.
+`PERF_LOCAL=1` times on this machine all the same.
+
 Times only compare on one machine, so each machine that does releases has
 its own baseline, recorded from a passing run with `tool/perf_check.sh
 --update` and committed. Recording a slower baseline is the owner's

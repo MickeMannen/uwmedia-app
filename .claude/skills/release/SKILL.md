@@ -20,7 +20,9 @@ are not made here.
 
 Refuse and say why if any of these holds: the tree is dirty; the
 Everything suite (`tool/run_tests.sh 4`) has not passed in this session;
-the speed check (`tool/perf_check.sh`, on this desktop) has not passed in
+the speed check (`tool/perf_check.sh`; it times on the machine `PERF_HOST`
+of `tool/local.env` names, the owner's quiet Mac mini from 2026-12-14, and
+on this desktop where none is named) has not passed in
 this session; the version already exists as a tag (`git tag --list 'v*'`,
 and `git ls-remote --tags <target>`); the branch is not `v0.1`.
 

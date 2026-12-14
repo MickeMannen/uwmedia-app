@@ -4,6 +4,11 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.2.8] - 2026-12-14
+
+No changes to the app since 0.2.7. The first full release since 0.2.5:
+it brings what the pre-releases 0.2.6 and 0.2.7 held, listed below.
+
 ## [0.2.7] - 2026-12-14
 
 ### Added

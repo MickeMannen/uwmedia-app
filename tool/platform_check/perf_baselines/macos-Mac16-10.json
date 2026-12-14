@@ -4,37 +4,36 @@
   "machine": {
     "os": "macos",
     "os_version": "Version 27.2.1 (Build 26B131)",
-    "device": "Mac14,7",
-    "processors": 8
+    "device": "Mac16,10",
+    "processors": 10
   },
   "build_mode": "debug",
   "app": {
     "name": "UWMedia",
-    "version": "1.0.0",
-    "build": "1"
+    "version": "0.2.7",
+    "build": "17"
   },
-  "commit": "5bc1e9f",
-  "recorded": "2026-11-15T03:54:01.784681Z",
+  "recorded": "2026-12-13T23:01:18.425021Z",
   "repeats": 3,
   "runs": {
     "engine/perf/color": {
-      "ms": 7696.0,
+      "ms": 5810.0,
       "encoder": "hevc_videotoolbox"
     },
     "engine/perf/color_overlay": {
-      "ms": 7872.0,
+      "ms": 5993.0,
       "encoder": "hevc_videotoolbox"
     },
     "engine/perf/overlay/prores": {
-      "ms": 1190.0,
+      "ms": 718.0,
       "encoder": "prores_ks"
     },
     "engine/perf/overlay/png": {
-      "ms": 257.0,
+      "ms": 151.0,
       "encoder": "png"
     },
     "engine/perf/overlay/hevc": {
-      "ms": 721.0,
+      "ms": 510.0,
       "encoder": "hevc_videotoolbox"
     }
   }
