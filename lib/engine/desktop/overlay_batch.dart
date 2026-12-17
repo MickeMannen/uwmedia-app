@@ -16,6 +16,7 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/units/units.dart';
@@ -31,12 +32,19 @@ import 'package:uwmedia_app/engine/layout_package.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
 
 /// How an overlay is rendered: the output format ([overlayFormats]), the
 /// canvas size ("1080p", "4k") and whether it is the whole frame.
 typedef OverlayLook = ({String format, String size, bool fullFrame});
+
+/// The name of the overlay written for [source], given the [name] the
+/// naming rules gave it: a RAW photo's overlay on black is a JPEG (spec
+/// §10.179), as a RAW file is never written; every other name is kept.
+String overlayNameFor(String source, String name) =>
+    isRawPath(source) && isRawPath(name) ? p.setExtension(name, '.jpg') : name;
 
 /// What the page asks of one overlay's run over a folder.
 class OverlayFolderSettings {
@@ -191,7 +199,14 @@ class OverlayBatch {
     final manager = loaded.dives;
     final layer = layerOf(settings.layoutPath);
 
-    final files = picked ?? (sourceIsFolder ? batchFiles(source) : [source]);
+    // Of a RAW + JPEG pair one file is taken (spec §10.182).
+    final settled = settledPairs(
+      picked ?? (sourceIsFolder ? batchFiles(source) : [source]),
+    );
+    final files = settled.files;
+    for (final left in settled.left) {
+      listener.message(pairLeftMessage(left));
+    }
     // A file name as the output of a single file: its folder (the render's
     // own name is used, as in Python).
     final output = settings.output;
@@ -287,12 +302,15 @@ class OverlayBatch {
     final target = resolveTargetPath(
       target: p.join(
         outputDir,
-        outputFilename(
-          source: source,
-          outputDir: outputDir,
-          sourceIsFolder: sourceIsFolder,
-          args: naming,
-          creationDate: creationDate,
+        overlayNameFor(
+          source,
+          outputFilename(
+            source: source,
+            outputDir: outputDir,
+            sourceIsFolder: sourceIsFolder,
+            args: naming,
+            creationDate: creationDate,
+          ),
         ),
       ),
       source: source,
@@ -369,7 +387,10 @@ class OverlayBatch {
               format: format,
               matchDate: creationDate,
               dive: dive,
-              sourceBytes: File(source).readAsBytesSync(),
+              // A RAW file is no picture to take a JPEG's tables from.
+              sourceBytes: isRawPath(source)
+                  ? null
+                  : File(source).readAsBytesSync(),
               size: look.size,
               fullFrame: look.fullFrame,
             );

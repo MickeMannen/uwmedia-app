@@ -160,6 +160,12 @@ class CloseGuard {
   /// closed from the taskbar); the window's host sets it.
   Future<void> Function()? toFront;
 
+  /// A page that lies over the app's pages (the Video page, spec
+  /// §10.178) sets this while it is open: the window's close button then
+  /// closes that page, not the app. True when it took the close. Quitting
+  /// the app (Cmd+Q) does not ask it.
+  bool Function()? back;
+
   bool _asking = false;
   bool _going = false;
 
@@ -219,6 +225,10 @@ class CloseGuard {
     required Future<void> Function() hide,
     required Future<void> Function() destroy,
   }) async {
+    if (!_going && (back?.call() ?? false)) {
+      // A page over the others took it: the app stays.
+      return false;
+    }
     if (_going || !await _agreed()) {
       return false;
     }

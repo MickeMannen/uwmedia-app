@@ -144,6 +144,81 @@ final class MediaEngine {
           fail(error)
         }
       }
+    case "rawDevelop":
+      guard let path = args["path"] as? String else {
+        result(FlutterError(code: "engine", message: "No file", details: nil))
+        return
+      }
+      Task.detached {
+        do {
+          let data = try self.developRaw(
+            path, scale: (args["scale"] as? NSNumber)?.doubleValue,
+            gains: (args["gains"] as? [NSNumber])?.map { $0.doubleValue },
+            expose: (args["exposure"] as? Bool) ?? false)
+          reply(FlutterStandardTypedData(bytes: data))
+        } catch {
+          fail(error)
+        }
+      }
+    case "rawDevelopDeep":
+      guard let path = args["path"] as? String, let output = args["output"] as? String else {
+        result(FlutterError(code: "engine", message: "No file", details: nil))
+        return
+      }
+      Task.detached {
+        do {
+          reply(
+            try self.developRawDeep(
+              path, to: output,
+              gains: (args["gains"] as? [NSNumber])?.map { $0.doubleValue }))
+        } catch {
+          try? FileManager.default.removeItem(atPath: output)
+          fail(error)
+        }
+      }
+    case "join":
+      guard let inputs = args["inputs"] as? [String], inputs.count > 1,
+        let output = args["output"] as? String
+      else {
+        result(FlutterError(code: "engine", message: "No parts or no output", details: nil))
+        return
+      }
+      lock.lock()
+      let joinBusy = running
+      if !joinBusy {
+        running = true
+        cancelled = false
+        percent = nil
+      }
+      lock.unlock()
+      if joinBusy {
+        result(FlutterError(code: "busy", message: "Another video is being written", details: nil))
+        return
+      }
+      let fade = (args["fade"] as? NSNumber)?.doubleValue ?? 0
+      Task.detached {
+        let free = {
+          self.lock.lock()
+          self.running = false
+          self.lock.unlock()
+        }
+        do {
+          try await self.join(inputs, to: output, fade: fade)
+          free()
+          reply(nil)
+        } catch {
+          try? FileManager.default.removeItem(atPath: output)
+          let stopped = self.isCancelled()
+          free()
+          if stopped {
+            DispatchQueue.main.async {
+              result(FlutterError(code: "cancelled", message: "Stopped", details: nil))
+            }
+          } else {
+            fail(error)
+          }
+        }
+      }
     case "framesOpen":
       do {
         try frames.open(args)
@@ -1184,6 +1259,391 @@ final class MediaEngine {
     }
   }
 
+  /// The videos at [inputs] (the parts of one video, each written by
+  /// this engine in one size) as one video at [output], one after the
+  /// other (spec §10.167). Without a fade the pictures and the sound are
+  /// copied as they are. With one, each part fades into the next over
+  /// [fade] seconds, picture and sound, and the video is encoded anew by
+  /// the system's export for the parts' codec.
+  private func join(_ inputs: [String], to output: String, fade: Double) async throws {
+    let out = URL(fileURLWithPath: output)
+    try? FileManager.default.removeItem(at: out)
+    let composition = AVMutableComposition()
+    // The assets are held with their tracks: a track does not keep its
+    // asset, and one whose asset is gone cannot be exported.
+    var pieces:
+      [(asset: AVURLAsset, video: AVAssetTrack, audio: AVAssetTrack?, range: CMTimeRange)] = []
+    for input in inputs {
+      let asset = AVURLAsset(
+        url: URL(fileURLWithPath: input),
+        options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+      guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+        throw EngineError(description: "A part has no picture")
+      }
+      let range = try await video.load(.timeRange)
+      let audio = try await asset.loadTracks(withMediaType: .audio).first
+      pieces.append((asset, video, audio, range))
+    }
+    let first = pieces[0].video
+    let transform = try await first.load(.preferredTransform)
+    let natural = try await first.load(.naturalSize)
+    let rate = try await first.load(.nominalFrameRate)
+    let formats = try await first.load(.formatDescriptions)
+    let codec = formats.first.map { CMFormatDescriptionGetMediaSubType($0) }
+    let mov = out.pathExtension.lowercased() == "mov"
+    let crossing = fade > 0
+    let overlap = CMTime(seconds: crossing ? fade : 0, preferredTimescale: 600)
+
+    // Without a fade one track of each kind; with one, two that take the
+    // parts in turn, so that the end of a part and the start of the next
+    // lie over each other.
+    let tracks = crossing ? 2 : 1
+    var videoTracks: [AVMutableCompositionTrack] = []
+    var audioTracks: [AVMutableCompositionTrack] = []
+    for _ in 0..<tracks {
+      guard
+        let video = composition.addMutableTrack(
+          withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+      else {
+        throw EngineError(description: "The parts cannot be joined")
+      }
+      video.preferredTransform = transform
+      videoTracks.append(video)
+    }
+    if pieces.contains(where: { $0.audio != nil }) {
+      for _ in 0..<tracks {
+        if let audio = composition.addMutableTrack(
+          withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        {
+          audioTracks.append(audio)
+        }
+      }
+    }
+    var starts: [CMTime] = []
+    var cursor = CMTime.zero
+    for (i, piece) in pieces.enumerated() {
+      starts.append(cursor)
+      try videoTracks[i % tracks].insertTimeRange(piece.range, of: piece.video, at: cursor)
+      if let audio = piece.audio, !audioTracks.isEmpty {
+        // The sound as long as the picture, no longer.
+        let heard = try await audio.load(.timeRange)
+        let length = CMTimeMinimum(piece.range.duration, heard.duration)
+        try audioTracks[i % tracks].insertTimeRange(
+          CMTimeRange(start: heard.start, duration: length), of: audio, at: cursor)
+      }
+      cursor = cursor + piece.range.duration - overlap
+    }
+
+    let preset: String
+    if !crossing {
+      preset = AVAssetExportPresetPassthrough
+    } else if codec == kCMVideoCodecType_AppleProRes422 {
+      preset = AVAssetExportPresetAppleProRes422LPCM
+    } else if codec == kCMVideoCodecType_H264 {
+      preset = AVAssetExportPresetHighestQuality
+    } else {
+      preset = AVAssetExportPresetHEVCHighestQuality
+    }
+    guard let export = AVAssetExportSession(asset: composition, presetName: preset) else {
+      throw EngineError(description: "The parts cannot be joined")
+    }
+    let type: AVFileType = mov ? .mov : .mp4
+    guard export.supportedFileTypes.contains(type) else {
+      throw EngineError(description: "The parts cannot be joined into this kind of file")
+    }
+    if crossing {
+      // Each part alone on the picture, and between two the one that
+      // ends fading out over the one that starts.
+      var instructions: [AVMutableVideoCompositionInstruction] = []
+      for (i, piece) in pieces.enumerated() {
+        let start = starts[i]
+        let end = start + piece.range.duration
+        let aloneFrom = i == 0 ? start : start + overlap
+        let aloneTo = i == pieces.count - 1 ? end : end - overlap
+        let own = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTracks[i % tracks])
+        own.setTransform(transform, at: .zero)
+        if aloneTo > aloneFrom {
+          let alone = AVMutableVideoCompositionInstruction()
+          alone.timeRange = CMTimeRange(start: aloneFrom, end: aloneTo)
+          alone.layerInstructions = [own]
+          instructions.append(alone)
+        }
+        if i < pieces.count - 1 {
+          let across = AVMutableVideoCompositionInstruction()
+          across.timeRange = CMTimeRange(start: aloneTo, end: end)
+          let leaving = AVMutableVideoCompositionLayerInstruction(
+            assetTrack: videoTracks[i % tracks])
+          leaving.setTransform(transform, at: .zero)
+          leaving.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: across.timeRange)
+          let coming = AVMutableVideoCompositionLayerInstruction(
+            assetTrack: videoTracks[(i + 1) % tracks])
+          coming.setTransform(transform, at: .zero)
+          across.layerInstructions = [leaving, coming]
+          instructions.append(across)
+        }
+      }
+      let upright = natural.applying(transform)
+      let video = AVMutableVideoComposition()
+      video.instructions = instructions
+      video.renderSize = CGSize(width: abs(upright.width), height: abs(upright.height))
+      video.frameDuration = CMTime(
+        value: 600, timescale: CMTimeScale((Double(rate > 0 ? rate : 30) * 600).rounded()))
+      export.videoComposition = video
+      if !audioTracks.isEmpty {
+        let mix = AVMutableAudioMix()
+        var parameters: [AVMutableAudioMixInputParameters] = []
+        for (t, track) in audioTracks.enumerated() {
+          let own = AVMutableAudioMixInputParameters(track: track)
+          for (i, piece) in pieces.enumerated() where i % tracks == t {
+            let start = starts[i]
+            let end = start + piece.range.duration
+            if i > 0 {
+              own.setVolumeRamp(
+                fromStartVolume: 0, toEndVolume: 1,
+                timeRange: CMTimeRange(start: start, duration: overlap))
+            }
+            if i < pieces.count - 1 {
+              own.setVolumeRamp(
+                fromStartVolume: 1, toEndVolume: 0,
+                timeRange: CMTimeRange(start: end - overlap, duration: overlap))
+            }
+          }
+          parameters.append(own)
+        }
+        mix.inputParameters = parameters
+        export.audioMix = mix
+      }
+    }
+    export.outputURL = out
+    export.outputFileType = type
+    export.shouldOptimizeForNetworkUse = true
+    // How far it is, and a Stop, while the export goes.
+    let watch = Task.detached { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        guard let self else { return }
+        if self.isCancelled() {
+          export.cancelExport()
+          return
+        }
+        let done = Int((export.progress * 100).rounded())
+        self.lock.withLock { self.percent = done }
+      }
+    }
+    await export.export()
+    watch.cancel()
+    guard export.status == .completed else {
+      throw export.error ?? EngineError(description: "The parts could not be joined")
+    }
+  }
+
+  /// A camera's RAW file developed by the system's own decoder (Core
+  /// Image's RAW filter), with the camera's white balance, upright, in
+  /// sRGB, as a PNG: nothing is lost on the way to the colour
+  /// correction, which makes much of little (a JPEG of the finest
+  /// quality moved the corrected colours by 7 levels of 255 on average,
+  /// 2026-12-15). Throws for a camera the system does not know.
+  private func developRaw(_ path: String, scale: Double?, gains: [Double]?, expose: Bool = false)
+    throws -> Data
+  {
+    guard let filter = CIRAWFilter(imageURL: URL(fileURLWithPath: path)) else {
+      throw EngineError(description: "This RAW file cannot be developed by the system")
+    }
+    if let gains {
+      Self.balance(filter, gains: gains)
+    }
+    if expose {
+      Self.expose(filter)
+    }
+    if let scale, scale > 0, scale < 1 {
+      filter.scaleFactor = Float(scale)
+    }
+    guard let image = filter.outputImage,
+      let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let data = CIContext(options: [.workingFormat: CIFormat.RGBAh]).pngRepresentation(
+        of: image, format: .RGBA8, colorSpace: space)
+    else {
+      throw EngineError(description: "This RAW file cannot be developed by the system")
+    }
+    return data
+  }
+
+  /// The white balance of [filter] moved so that the picture's red,
+  /// green and blue come out multiplied by [gains] (in linear light,
+  /// against each other: only their ratios count), as far as the
+  /// decoder's temperature and tint reach (spec §10.175). The balance is
+  /// then done on the RAW data, before the camera's curve, and not on
+  /// the developed picture after it. Found by trying: a small
+  /// development takes a few milliseconds, and the two ratios go one way
+  /// each with the temperature and with the tint.
+  private static func balance(_ filter: CIRAWFilter, gains: [Double]) {
+    guard gains.count == 3, gains.allSatisfy({ $0 > 0 && $0.isFinite }),
+      let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+    else { return }
+    let full = filter.scaleFactor
+    filter.scaleFactor = 0.0625
+    defer { filter.scaleFactor = full }
+    let context = CIContext(options: [.workingFormat: CIFormat.RGBAh])
+    // The picture's mean red, green and blue as it is developed now.
+    func means() -> [Double]? {
+      guard let image = filter.outputImage else { return nil }
+      let extent = image.extent.integral
+      let w = Int(extent.width)
+      let h = Int(extent.height)
+      guard w > 0, h > 0 else { return nil }
+      var pixels = [Float](repeating: 0, count: w * h * 4)
+      pixels.withUnsafeMutableBytes { raw in
+        context.render(
+          image, toBitmap: raw.baseAddress!, rowBytes: w * 16, bounds: extent, format: .RGBAf,
+          colorSpace: linear)
+      }
+      var sum = [0.0, 0.0, 0.0]
+      for i in stride(from: 0, to: pixels.count, by: 4) {
+        for c in 0..<3 {
+          sum[c] += Double(min(max(pixels[i + c], 0), 1))
+        }
+      }
+      return sum.allSatisfy({ $0 > 0 }) ? sum : nil
+    }
+    let shotTemperature = filter.neutralTemperature
+    let shotTint = filter.neutralTint
+    guard let shot = means() else { return }
+    // What the ratios are to become.
+    let redGreen = shot[0] / shot[1] * gains[0] / gains[1]
+    let blueGreen = shot[2] / shot[1] * gains[2] / gains[1]
+    var temperature = Double(shotTemperature)
+    var tint = Double(shotTint)
+    for _ in 0..<4 {
+      // The temperature: red against blue (warmer, more red).
+      var low = log(2500.0)
+      var high = log(50000.0)
+      for _ in 0..<14 {
+        let mid = (low + high) / 2
+        filter.neutralTemperature = Float(exp(mid))
+        filter.neutralTint = Float(tint)
+        guard let m = means() else { break }
+        if m[0] / m[2] < redGreen / blueGreen { low = mid } else { high = mid }
+      }
+      temperature = exp((low + high) / 2)
+      // The tint: red and blue together against green.
+      var lowTint = -150.0
+      var highTint = 150.0
+      for _ in 0..<14 {
+        let mid = (lowTint + highTint) / 2
+        filter.neutralTemperature = Float(temperature)
+        filter.neutralTint = Float(mid)
+        guard let m = means() else { break }
+        if (m[0] * m[2]) / (m[1] * m[1]) < redGreen * blueGreen { lowTint = mid } else { highTint = mid }
+      }
+      tint = (lowTint + highTint) / 2
+    }
+    filter.neutralTemperature = Float(temperature)
+    filter.neutralTint = Float(tint)
+    engineTrace(
+      "RAW balance: \(shotTemperature) K, tint \(shotTint) as shot; \(Int(temperature)) K, tint "
+        + "\(Int(tint)) for gains \(gains)")
+  }
+
+  /// Where the brightest of the picture is to lie, of 1, and how far
+  /// the exposure is moved to bring it there, in stops (spec §10.188).
+  static let rawExposureTarget = 0.94
+  static let rawExposureShare = 0.995
+  static let rawExposureMost = 2.0
+  static let rawExposureLeast = 0.1
+
+  /// The exposure of [filter] moved, on the RAW data, so that the
+  /// brightest of the picture (the level [rawExposureShare] of its
+  /// pixels lie under, by the brightest of each pixel's red, green and
+  /// blue, as the picture is shown) comes to [rawExposureTarget]: a
+  /// picture whose highlights the camera's exposure pushed past white
+  /// gets them back from what the RAW data holds above it, and a dark
+  /// one is lifted before it is made 8 bits and not after. Never more
+  /// than [rawExposureMost] stops either way; a move under
+  /// [rawExposureLeast] is not made. Found by trying, as the balance is.
+  private static func expose(_ filter: CIRAWFilter) {
+    guard let shown = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+    let full = filter.scaleFactor
+    filter.scaleFactor = 0.0625
+    defer { filter.scaleFactor = full }
+    let context = CIContext(options: [.workingFormat: CIFormat.RGBAh])
+    // The level the brightest share of the pixels starts at, 0 to 1.
+    func top() -> Double? {
+      guard let image = filter.outputImage else { return nil }
+      let extent = image.extent.integral
+      let w = Int(extent.width)
+      let h = Int(extent.height)
+      guard w > 0, h > 0 else { return nil }
+      var pixels = [UInt8](repeating: 0, count: w * h * 4)
+      pixels.withUnsafeMutableBytes { raw in
+        context.render(
+          image, toBitmap: raw.baseAddress!, rowBytes: w * 4, bounds: extent, format: .RGBA8,
+          colorSpace: shown)
+      }
+      var counts = [Int](repeating: 0, count: 256)
+      for i in stride(from: 0, to: pixels.count, by: 4) {
+        counts[Int(max(pixels[i], pixels[i + 1], pixels[i + 2]))] += 1
+      }
+      let under = Int(Double(w * h) * rawExposureShare)
+      var seen = 0
+      for level in 0..<256 {
+        seen += counts[level]
+        if seen >= under { return Double(level) / 255 }
+      }
+      return 1
+    }
+    let shot = filter.exposure
+    guard let asShot = top() else { return }
+    var low = -rawExposureMost
+    var high = rawExposureMost
+    for _ in 0..<10 {
+      let mid = (low + high) / 2
+      filter.exposure = shot + Float(mid)
+      guard let level = top() else { break }
+      if level < rawExposureTarget { low = mid } else { high = mid }
+    }
+    let move = (low + high) / 2
+    filter.exposure = abs(move) < rawExposureLeast ? shot : shot + Float(move)
+    engineTrace(
+      "RAW exposure: the brightest at \(asShot) as shot; moved "
+        + "\(abs(move) < rawExposureLeast ? 0 : move) stops")
+  }
+
+  /// The same RAW file developed at 16 bits a channel (spec §10.174):
+  /// its pixels written to [output] as they lie in memory, four 16-bit
+  /// values a pixel (red, green, blue, and one not used), sRGB, upright.
+  /// Gives the picture's width and height.
+  private func developRawDeep(_ path: String, to output: String, gains: [Double]?) throws
+    -> [String: Any]
+  {
+    guard let filter = CIRAWFilter(imageURL: URL(fileURLWithPath: path)) else {
+      throw EngineError(description: "This RAW file cannot be developed by the system")
+    }
+    if let gains {
+      Self.balance(filter, gains: gains)
+    }
+    guard
+      let image = filter.outputImage,
+      let space = CGColorSpace(name: CGColorSpace.sRGB)
+    else {
+      throw EngineError(description: "This RAW file cannot be developed by the system")
+    }
+    let extent = image.extent.integral
+    let width = Int(extent.width)
+    let height = Int(extent.height)
+    guard width > 0, height > 0 else {
+      throw EngineError(description: "This RAW file cannot be developed by the system")
+    }
+    let rowBytes = width * 8
+    var data = Data(count: rowBytes * height)
+    data.withUnsafeMutableBytes { raw in
+      CIContext(options: [.workingFormat: CIFormat.RGBAh]).render(
+        image, toBitmap: raw.baseAddress!, rowBytes: rowBytes, bounds: extent,
+        format: .RGBA16, colorSpace: space)
+    }
+    try data.write(to: URL(fileURLWithPath: output))
+    return ["width": width, "height": height]
+  }
+
   private func isCancelled() -> Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -1278,11 +1738,15 @@ final class MediaEngine {
     let hdr = formats.contains(where: Self.isHdr)
     // HEVC, but H.264 for a copy made for sharing.
     let h264 = args["codec"] as? String == "h264"
+    // ProRes 422 for a video that goes on to an editor (the Mac's
+    // setting, spec §10.169): 10 bits whatever the source, into a MOV,
+    // at the encoder's own rate.
+    let prores = args["codec"] as? String == "prores422"
     // A 10-bit source stays 10-bit (HEVC Main 10), as the desktop's
     // ffmpeg keeps it: the frames are read, worked on and written with
     // more than 8 bits. A copy for sharing is 8-bit H.264 whatever the
     // source.
-    let tenBit = !h264 && (formats.map(Self.bits).max() ?? 8) >= 10
+    let tenBit = !h264 && (prores || (formats.map(Self.bits).max() ?? 8) >= 10)
     let deep = tenBit ? CIContext(options: [.workingFormat: CIFormat.RGBAh]) : nil
     let effects = Effects(args, hdr: hdr)
     try effects.check()
@@ -1325,17 +1789,18 @@ final class MediaEngine {
     videoOut.alwaysCopiesSampleData = false
     reader.add(videoOut)
 
-    let mov = out.pathExtension.lowercased() == "mov"
+    let mov = prores || out.pathExtension.lowercased() == "mov"
     let writer = try AVAssetWriter(outputURL: out, fileType: mov ? .mov : .mp4)
     var compression: [String: Any] = [:]
-    if tenBit {
+    if tenBit && !prores {
       compression[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String
     }
-    if let bitrate = (args["bitrate"] as? NSNumber)?.intValue, bitrate > 0 {
+    if !prores, let bitrate = (args["bitrate"] as? NSNumber)?.intValue, bitrate > 0 {
       compression[AVVideoAverageBitRateKey] = bitrate
     }
     var videoSettings: [String: Any] = [
-      AVVideoCodecKey: h264 ? AVVideoCodecType.h264 : AVVideoCodecType.hevc,
+      AVVideoCodecKey: prores
+        ? AVVideoCodecType.proRes422 : h264 ? AVVideoCodecType.h264 : AVVideoCodecType.hevc,
       AVVideoWidthKey: Int(size.width),
       AVVideoHeightKey: Int(size.height),
       AVVideoColorPropertiesKey: [
@@ -1458,7 +1923,7 @@ final class MediaEngine {
     return [
       "ms": Int(Date().timeIntervalSince(started) * 1000),
       "bytes": bytes,
-      "mime": h264 ? "video/avc" : "video/hevc",
+      "mime": prores ? "video/prores" : h264 ? "video/avc" : "video/hevc",
       "encoder": "AVAssetWriter",
     ]
   }
@@ -1683,4 +2148,57 @@ final class FrameWriter {
     adaptor = nil
     output = nil
   }
+}
+
+/// The extension of the camera's RAW format that the file at [url] is by
+/// its bytes, or nil when it is none the app knows. Photos can hand the
+/// RAW half of a RAW + JPEG pair over as a JPEG by type and by name
+/// (owner on a Mac, 2026-12-16: an ARW as "DSC09843.jpeg", and the
+/// preview was black; spec §10.199 b), and the system's own reader then
+/// goes by the name.
+func rawExtensionByContent(of url: URL) -> String? {
+  guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+  defer { try? handle.close() }
+  let head = [UInt8](handle.readData(ofLength: 1 << 16))
+  guard head.count >= 16 else { return nil }
+  func starts(_ text: String) -> Bool {
+    Array(text.utf8) == Array(head.prefix(text.utf8.count))
+  }
+  if starts("FUJIFILMCCD-RAW") { return "raf" }
+  if Array(head[4..<12]) == Array("ftypcrx ".utf8) { return "cr3" }
+  if starts("IIRO") || starts("IIRS") || starts("MMOR") { return "orf" }
+  if starts("IIU\0") { return "rw2" }
+  let little = starts("II*\0")
+  guard little || starts("MM\0*") else { return nil }
+  // A TIFF file: the camera's make in its first directory says whose.
+  func number(_ at: Int, _ bytes: Int) -> Int? {
+    guard at >= 0, at + bytes <= head.count else { return nil }
+    var value = 0
+    for i in 0..<bytes {
+      value = value << 8 | Int(head[little ? at + bytes - 1 - i : at + i])
+    }
+    return value
+  }
+  guard let directory = number(4, 4), let entries = number(directory, 2) else { return nil }
+  var make = ""
+  for index in 0..<min(entries, 200) {
+    let entry = directory + 2 + index * 12
+    guard let tag = number(entry, 2), let count = number(entry + 4, 4) else { break }
+    if tag == 0xC612 {
+      // DNGVersion.
+      return "dng"
+    }
+    if tag == 0x010F, count > 0, count < 64 {
+      let at = count <= 4 ? entry + 8 : (number(entry + 8, 4) ?? -1)
+      if at >= 0, at + count <= head.count {
+        make = String(decoding: head[at..<(at + count)], as: UTF8.self).uppercased()
+      }
+    }
+  }
+  for (name, ext) in [
+    ("SONY", "arw"), ("CANON", "cr2"), ("NIKON", "nef"), ("PENTAX", "pef"), ("RICOH", "pef"),
+  ] where make.contains(name) {
+    return ext
+  }
+  return nil
 }

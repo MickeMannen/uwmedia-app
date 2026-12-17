@@ -20,6 +20,7 @@ import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
@@ -35,6 +36,7 @@ import 'package:uwmedia_app/engine/media_library.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
@@ -133,7 +135,12 @@ class MobileColorBatch {
     ];
     final outputDir = settings.output;
     Directory(outputDir).createSync(recursive: true);
-    final files = batchFiles(source);
+    // Of a RAW + JPEG pair one file is taken (spec §10.182).
+    final settled = settledPairs(batchFiles(source));
+    final files = settled.files;
+    for (final left in settled.left) {
+      listener.message(pairLeftMessage(left));
+    }
     final place = saveTo ?? AlbumPlace(library, runAlbumName(_now()));
     final unique = UniquePaths(
       (path) =>
@@ -312,32 +319,61 @@ class MobileColorBatch {
           // Nothing to change: the file as it is.
           File(source).copySync(target);
         } else {
-          final lines =
-              await MobileVideoRun(
-                engine: engine,
-                tempDir: tempDir,
-                renderer: renderer,
-                painter: painter,
-                units: units,
-                movingCrop: movingCrop,
-              ).process(
-                input: source,
-                output: target,
-                color: color,
-                layers: drawn,
-                dive: dive,
-                matchDate: matchDate,
-                size: size,
-                part: partOf(settings, source),
-                onProgress: progress,
-                onRestart: () => listener.message(restartMessage(name)),
-                control: control,
+          final run = MobileVideoRun(
+            engine: engine,
+            tempDir: tempDir,
+            renderer: renderer,
+            painter: painter,
+            units: units,
+            movingCrop: movingCrop,
+          );
+          // Several parts (spec §10.167): in the video's order and inside
+          // it, each written and the files joined by the engine.
+          var parts = partsOf(settings, source);
+          if (parts != null && parts.parts.length > 1) {
+            try {
+              parts = parts.within(
+                (await engine.probe(source)).durationSeconds,
               );
+            } on EngineException {
+              // The run itself says what is wrong with the file.
+            }
+          }
+          final lines = parts != null && parts.parts.length > 1
+              ? await run.processParts(
+                  input: source,
+                  output: target,
+                  parts: parts,
+                  color: color,
+                  layers: drawn,
+                  dive: dive,
+                  matchDate: matchDate,
+                  size: size,
+                  onProgress: progress,
+                  onRestart: () => listener.message(restartMessage(name)),
+                  control: control,
+                )
+              : await run.process(
+                  input: source,
+                  output: target,
+                  color: color,
+                  layers: drawn,
+                  dive: dive,
+                  matchDate: matchDate,
+                  size: size,
+                  part: parts?.parts.firstOrNull?.clip,
+                  onProgress: progress,
+                  onRestart: () => listener.message(restartMessage(name)),
+                  control: control,
+                );
           for (final line in lines) {
             listener.message('$name: $line');
           }
         }
-      } else if (color != null || drawn.isNotEmpty || photoCut != null) {
+      } else if (color != null ||
+          drawn.isNotEmpty ||
+          photoCut != null ||
+          isRawPath(source)) {
         final format = photoFormatOf(target)!;
         var bytes =
             await PhotoRun(
@@ -350,7 +386,7 @@ class MobileColorBatch {
               onAutoColor: (choice) =>
                   AppLog.note('Color', autoPhotoMessage(name, choice)),
             ).process(
-              File(source).readAsBytesSync(),
+              await _photoBytes(source, name, listener),
               format: format,
               colorCorrect: color != null,
               layers: drawn,
@@ -360,6 +396,14 @@ class MobileColorBatch {
             );
         if (format == PhotoFormat.jpeg) {
           bytes = _withDates(bytes, meta, name, listener);
+          // The camera, the lens and the exposure too (spec §10.195).
+          try {
+            bytes = withJpegCamera(bytes, readFileCamera(source));
+          } on Object catch (e) {
+            listener.message(
+              '$name: Warning: the camera\'s tags could not be written ($e)',
+            );
+          }
         }
         File(target).writeAsBytesSync(bytes, flush: true);
         progress(100);
@@ -407,6 +451,20 @@ class MobileColorBatch {
       listener.message('$name: Warning: the dates could not be written ($e)');
       return jpeg;
     }
+  }
+
+  // The photo's bytes for the reader; of a RAW file read as the camera's
+  // JPEG the run says so.
+  static Future<Uint8List> _photoBytes(
+    String source,
+    String name,
+    ColorBatchListener listener,
+  ) async {
+    final (bytes, raw) = await readPhoto(source);
+    if (raw == RawSource.cameraJpeg) {
+      listener.message(cameraJpegMessage(name));
+    }
+    return bytes;
   }
 
   static void _remove(String path) {

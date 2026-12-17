@@ -1,0 +1,253 @@
+{
+  "manufacturer": "Halcyon",
+  "model": "Symbios Handset",
+  "design_width": 1920,
+  "design_height": 1080,
+  "rules": {
+    "ndl": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ndl_zero": "#FFFFFF",
+    "tank_pressure": [],
+    "tank_reserve": {
+      "default_bar": 50,
+      "critical_default_bar": 50,
+      "reserve_color": "#FF0000",
+      "critical_color": "#FF0000",
+      "critical_blink": true,
+      "style": "text"
+    },
+    "ascent_rate": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ceiling_broken": {
+      "margin": 0.5,
+      "color": "#FF0000"
+    },
+    "deco_stop": {
+      "approach_m": 3.0,
+      "at_stop_m": 1.0,
+      "violation_above_m": 0.5
+    },
+    "safety_stop": {
+      "text": "SAFETY",
+      "color": "#0000FF",
+      "trigger_max_depth": 10.0,
+      "duration_sec": 180,
+      "stop_depth": 4.5,
+      "start_window": 1.5,
+      "pause_above": 1.5,
+      "min_depth": 0.5
+    },
+    "badge_states": {
+      "safety_stop": {
+        "label": "SAFETY",
+        "color": "#0000FF",
+        "value_color": "#FFFFFF",
+        "show_depth": false,
+        "timer_format": "m:ss"
+      },
+      "deco": null,
+      "clear": null
+    },
+    "display": {
+      "depth_decimals": {
+        "metric": 1,
+        "imperial": 0
+      },
+      "air_text": "NX21"
+    },
+    "_source": "Symbios Handset manual v2.1.26 (the pages printed on it): white values and blue labels (p.19); air reads NX21 (p.19-20); the pressure flashes red and white below 50 bar (p.20, p.31); a 3 minute safety stop counted between 3 and 6 m (p.21-22); the depth flashes red and white above the deco stop (p.21, p.31, where the device flashes the stop's depth). The safety stop is given as its band's middle, 4.5 m, 1.5 m either way. Assumed: the safety stop armed past 10 m; 0.5 m above the stop counts as above it"
+  },
+  "hud_skin": {
+    "type": "image",
+    "anchor": "BOTTOM_LEFT",
+    "ref_offset_x": 16.0,
+    "ref_offset_y": -16.0,
+    "opacity": 1.0,
+    "path": "normal.png",
+    "scale": 0.5,
+    "screen": {
+      "x0": 0.1,
+      "y0": 0.1147,
+      "x1": 0.905,
+      "y1": 0.8853,
+      "shape": "rect"
+    },
+    "linked_elements": [
+      {
+        "id": "label_depth",
+        "field": "custom:DEPTH",
+        "rel_x": 0.315,
+        "rel_y": 0.17794,
+        "color": "#0000FF",
+        "font_size": 24,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "depth",
+        "field": "depth",
+        "rel_x": 0.315,
+        "rel_y": 0.29265,
+        "color": "#FFFFFF",
+        "font_size": 56,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline"
+      },
+      {
+        "id": "label_time",
+        "field": "custom:TIME",
+        "rel_x": 0.592,
+        "rel_y": 0.17794,
+        "color": "#0000FF",
+        "font_size": 24,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "dive_time",
+        "field": "dive_time",
+        "rel_x": 0.592,
+        "rel_y": 0.29265,
+        "color": "#FFFFFF",
+        "font_size": 56,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "m:ss",
+        "small_suffix": "seconds",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline"
+      },
+      {
+        "id": "profile",
+        "field": "depth_graph",
+        "type": "graph",
+        "rel_x": 0.184,
+        "rel_y": 0.31471,
+        "width": 532,
+        "height": 186,
+        "color": "#0000FF",
+        "fill_color": "#0000FF",
+        "fill_opacity": 1.0,
+        "background_opacity": 0.0,
+        "ceiling_opacity": 0.0,
+        "reveal_profile": true,
+        "marker_style": "cross",
+        "marker_size": 0,
+        "label": "The dive's profile up to now, filled (manual p.15)"
+      },
+      {
+        "id": "label_bar",
+        "field": "unit:pressure",
+        "rel_x": 0.315,
+        "rel_y": 0.61029,
+        "color": "#FFFFFF",
+        "font_size": 30,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "pressure",
+        "field": "primary_tank_pressure",
+        "rel_x": 0.315,
+        "rel_y": 0.79853,
+        "color": "#FFFFFF",
+        "font_size": 84,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "max_width": 200
+      },
+      {
+        "id": "label_gf_sur",
+        "field": "custom:GF SUR",
+        "rel_x": 0.592,
+        "rel_y": 0.61029,
+        "color": "#0000FF",
+        "font_size": 30,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "surf_gf",
+        "field": "surf_gf",
+        "rel_x": 0.592,
+        "rel_y": 0.79853,
+        "color": "#FFFFFF",
+        "font_size": 84,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0
+      },
+      {
+        "id": "tank_bar",
+        "field": "primary_tank_pressure",
+        "type": "segment_bar",
+        "rel_x": 0.168,
+        "rel_y": 0.17353,
+        "width": 8,
+        "height": 437,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 300,
+        "step": false,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "Tank pressure, 0 to 300 bar, beside the left scale (manual p.20)"
+      },
+      {
+        "id": "ascent_bar",
+        "field": "ascent_rate",
+        "type": "segment_bar",
+        "rel_x": 0.724,
+        "rel_y": 0.17353,
+        "width": 8,
+        "height": 437,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 18,
+        "step": false,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "Ascent speed, 0 to 18 m/min, beside the right scale (manual p.20)"
+      }
+    ]
+  }
+}

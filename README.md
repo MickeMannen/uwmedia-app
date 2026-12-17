@@ -43,6 +43,7 @@ numbers in it, each in the screen layouts listed:
 | Suunto Nautic | main, NDL / TTS with ppO2 / MOD |
 | TUSA TC1 (IQ1301) | normal, simple |
 | TUSA DC Solar Link (IQ1204) | basic display |
+| Halcyon Symbios Handset | main, detailed, info, depth chart, bottom timer, CCR main, CCR detailed |
 
 Beside them come plain overlays that fit any computer: depth and
 temperature as a row, a column or a box (dark or light, and in two rows
@@ -109,8 +110,9 @@ beside the app.
 - [Privacy policy](PRIVACY.md): this program will not transfer any
   information to other networked systems unless specifically requested by
   the user or the person installing or operating it. (Its requests, the
-  update check on the About page and the fetch from Garmin with your own
-  key, are sent only when you press their buttons.)
+  update check on the About page, the fetch from Garmin with your own
+  key and the fetch from Subsurface's cloud with your own account, are
+  sent only when you press their buttons.)
 
 ## Development
 

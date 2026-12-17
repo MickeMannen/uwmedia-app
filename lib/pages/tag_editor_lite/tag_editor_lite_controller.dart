@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/metadata/tag_editor.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
@@ -38,6 +39,9 @@ class LiteItem {
 
   final String path;
   final MediaTags tags;
+
+  /// A camera's RAW file: shown, never changed (spec §10.194).
+  bool get readOnly => isRawPath(path);
 
   /// Why the file's dates could not be read; it is listed but not changed.
   final String? error;
@@ -138,7 +142,7 @@ class TagEditorLiteController extends ChangeNotifier {
     }
     items = [
       for (final path in paths)
-        if (hasMediaDates(path)) _read(path),
+        if (hasMediaDates(path) || isRawPath(path)) _read(path),
     ];
     final skipped = paths.length - items.length;
     selected = items.isEmpty ? -1 : 0;
@@ -174,6 +178,9 @@ class TagEditorLiteController extends ChangeNotifier {
   /// the reason when they cannot be.
   String? setDate(int index, String dateText, String? offsetText) {
     final item = items[index];
+    if (item.readOnly) {
+      return rawReadOnlyText;
+    }
     final from = item.local;
     if (from == null) {
       return 'This file has no date to change.';
@@ -231,7 +238,7 @@ class TagEditorLiteController extends ChangeNotifier {
     }
     var changed = 0;
     for (final item in items) {
-      if (item.error != null) {
+      if (item.error != null || item.readOnly) {
         continue;
       }
       final updates = shiftUpdates(

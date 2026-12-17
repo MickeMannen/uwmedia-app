@@ -1,8 +1,8 @@
 {
-  "_comment": "Single source of truth for vendored ffmpeg/ffprobe/exiftool binaries: CI verifies sha256 against this file when fetching from the deps release, and the app's About screen reads the version fields. The files are the assets of this repo's deps release; tool/DEPS_RELEASE.md says how it is made and how a new one is vendored.",
-  "deps_release_tag": "deps-2026.11",
-  "deps_release_url": "https://github.com/MickeMannen/uwmedia-app/releases/tag/deps-2026.11",
-  "vendored_at": "2026-11-21",
+  "_comment": "Single source of truth for vendored ffmpeg/ffprobe/exiftool/uwraw binaries: CI verifies sha256 against this file when fetching from the deps release, and the app's About screen reads the version fields. The files are the assets of this repo's deps release; tool/DEPS_RELEASE.md says how it is made and how a new one is vendored.",
+  "deps_release_tag": "deps-2026.12",
+  "deps_release_url": "https://github.com/MickeMannen/uwmedia-app/releases/tag/deps-2026.12",
+  "vendored_at": "2026-12-16",
   "ffmpeg": {
     "license": "GPL-3.0-or-later (built by this project with --enable-gpl --enable-version3, libx264 + libx265; source: ffmpeg-9.0.2-uwmedia-source.tar on the deps release)",
     "platforms": {
@@ -64,6 +64,25 @@
         "sha256": "668ea3acececb7235fbd0f4900e72d5f12c9b07e5c778fd36cb1e9b5828fd65a",
         "runtime_requirement": "system perl (present by default on virtually every Linux distro)",
         "contents": "exiftool script + lib/Image/ExifTool module tree, unmodified upstream"
+      }
+    }
+  },
+  "uwraw": {
+    "license": "uwraw itself: MIT (this project, tool/libraw/uwraw.cpp). LibRaw 0.21.4, linked in unmodified: CDDL-1.0 (LibRaw's dual offer of LGPL-2.1 or CDDL-1.0; this project elects the CDDL); source: LibRaw-0.21.4.tar.gz on the deps release, sha256 6be43f19397e43214ff56aab056bf3ff4925ca14012ce5a1538a172406a09e63. Not for macOS, which develops RAW photos with the system's decoder.",
+    "platforms": {
+      "windows": {
+        "version": "0.21.4-uwmedia",
+        "source": "Gitea's job \"LibRaw tool\", run 656 at commit 60b736c (tool/libraw/build.sh windows: cross-built with mingw-w64 in debian:bookworm, everything linked in)",
+        "asset": "uwraw-windows-amd64.exe",
+        "sha256": "6756e508c354ba41450135aa43d7e8df704f2efde50e7adb123db8930697e985",
+        "runtime_requirement": "none (KERNEL32, msvcrt and WS2_32, which Windows has)"
+      },
+      "linux": {
+        "version": "0.21.4-uwmedia",
+        "source": "Gitea's job \"LibRaw tool\", run 656 at commit 60b736c (tool/libraw/build.sh in debian:bookworm, statically linked)",
+        "asset": "uwraw-linux-amd64",
+        "sha256": "788f256a2d94c83a773373752c15e3928f52b452cc236b3a52d162f53ba09b50",
+        "runtime_requirement": "none (statically linked)"
       }
     }
   }

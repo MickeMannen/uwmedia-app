@@ -363,11 +363,17 @@ extension LibraryPicker: PHPickerViewControllerDelegate {
     let group = DispatchGroup()
     for (index, picked) in results.enumerated() {
       let provider = picked.itemProvider
-      // The picture first, so that a Live Photo is given as its photo
-      // (never as the bundle of photo and film), else the film.
+      // A camera's RAW picture first where the library offers one (of a
+      // RAW + JPEG pair the RAW half is taken: owner, 2026-12-15, spec
+      // §10.182), else the picture, so that a Live Photo is given as its
+      // photo (never as the bundle of photo and film), else the film.
       let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
       let type =
-        types.first(where: { $0.conforms(to: .image) && !$0.conforms(to: .livePhoto) })
+        types.first(where: {
+          $0.conforms(to: .rawImage) && $0.preferredFilenameExtension != nil
+        })
+        ?? types.first(where: { $0.conforms(to: .rawImage) })
+        ?? types.first(where: { $0.conforms(to: .image) && !$0.conforms(to: .livePhoto) })
         ?? types.first(where: { $0.conforms(to: .movie) })
       guard let type else { continue }
       group.enter()
@@ -385,6 +391,20 @@ extension LibraryPicker: PHPickerViewControllerDelegate {
           name =
             ext.isEmpty || suggested.lowercased().hasSuffix(".\(ext.lowercased())")
             ? suggested : "\(suggested).\(ext)"
+        }
+        // A RAW picture keeps a RAW name: of a RAW + JPEG pair Photos
+        // can hand the RAW file over under the JPEG's name, and the app
+        // then reads it as a JPEG (owner on a Mac, 2026-12-16: the
+        // preview was black; spec §10.199).
+        // The file's bytes say it first: the type can say JPEG as well.
+        if UTType(filenameExtension: (name as NSString).pathExtension)?
+          .conforms(to: .rawImage) != true,
+          let rawExt = rawExtensionByContent(of: url)
+            ?? (type.conforms(to: .rawImage) ? type.preferredFilenameExtension : nil)
+        {
+          name =
+            ((name as NSString).deletingPathExtension as NSString)
+            .appendingPathExtension(rawExt) ?? name
         }
         var copy = target.appendingPathComponent(name)
         lock.lock()

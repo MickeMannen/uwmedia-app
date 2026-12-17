@@ -13,6 +13,8 @@ import 'package:uwmedia_app/core/metadata/heic_exif.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/metadata/mp4_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/engine/mp4_file.dart';
 
 const _jpeg = {'.jpg', '.jpeg'};
@@ -37,6 +39,14 @@ MediaTags readFileDates(String path) {
   if (_heic.contains(ext)) {
     return readHeicDates(File(path).readAsBytesSync());
   }
+  if (isRawPath(path)) {
+    // Read only (spec §10.172, §10.192): a RAW file is never written.
+    try {
+      return readRawDates(File(path).readAsBytesSync());
+    } on FileSystemException {
+      return const {};
+    }
+  }
   if (_video.contains(ext)) {
     final file = File(path).openSync();
     try {
@@ -48,6 +58,27 @@ MediaTags readFileDates(String path) {
     }
   }
   throw ArgumentError.value(path, 'path', 'Not a photo or video read here');
+}
+
+/// The camera, the lens and the exposure of the photo at [path], for its
+/// result to carry where there is no exiftool (spec §10.195). Empty for
+/// a video, a type not read here, or a file that cannot be read.
+List<CameraValue> readFileCamera(String path) {
+  final ext = p.extension(path).toLowerCase();
+  try {
+    if (_jpeg.contains(ext)) {
+      return readJpegCamera(File(path).readAsBytesSync());
+    }
+    if (_heic.contains(ext)) {
+      return readHeicCamera(File(path).readAsBytesSync());
+    }
+    if (isRawPath(path)) {
+      return readRawCamera(File(path).readAsBytesSync());
+    }
+  } on Object {
+    // Without them the result is still written.
+  }
+  return const [];
 }
 
 /// A copy of the file at [path] at [output] with [tags] written (the ones

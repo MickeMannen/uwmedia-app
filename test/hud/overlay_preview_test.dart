@@ -47,6 +47,8 @@ const _states = [
   'safety_done',
   'fast_ascent',
   'high_ppo2',
+  'low_gas',
+  'critical_gas',
 ];
 
 void main() {
@@ -89,7 +91,6 @@ void main() {
       final manifest = tree.brands[brand]![computer]!;
       final out = Directory('build/overlay_preview')
         ..createSync(recursive: true);
-      final dive = buildDummyDive();
 
       for (final page
           in (manifest['pages'] as List<dynamic>)
@@ -118,6 +119,8 @@ void main() {
             skin = (await codec.getNextFrame()).image;
             skinSize = (skin.width, skin.height);
           }
+          // Two tanks on a sidemount page, one on the others.
+          final dive = buildDummyDive(variant: variant);
           for (final state in _states) {
             final (waypoint, history) = forcedDive(
               waypointAt(dive, 600),

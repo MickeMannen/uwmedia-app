@@ -398,6 +398,49 @@ class OutputSize {
     );
   }
 
+  /// This size for a part of a video that has a way of its own (spec
+  /// §10.167): the window goes [way], the shape and the size staying as
+  /// they are. A way that stands at one place puts the window there.
+  /// With a [smoothness] the part's own in place of the run's.
+  OutputSize withWay(CropTrack way, {double? smoothness}) {
+    final smooth = smoothness ?? this.smoothness;
+    final still = way.isNotEmpty && !way.moves ? way.keyframes.first : null;
+    final copy = share;
+    if (copy != null) {
+      return OutputSize.share(
+        still == null
+            ? copy
+            : ShareCopy(
+                copy.size,
+                copy.shape,
+                cropAt: still.at,
+                cropAtY: still.atY,
+                cropSize: copy.cropSize,
+              ),
+        track: way,
+        smoothness: smooth,
+      );
+    }
+    final placed = still == null
+        ? cut
+        : PictureCut(
+            shape: cut.shape,
+            at: still.at,
+            atY: still.atY,
+            size: cut.size,
+          );
+    final name = resolution;
+    return name != null
+        ? OutputSize.resolution(
+            name,
+            always: always,
+            cut: placed,
+            track: way,
+            smoothness: smooth,
+          )
+        : OutputSize.original(placed, track: way, smoothness: smooth);
+  }
+
   /// Whether a video that does not reach [resolution] is written in it
   /// all the same (the Resize page, where the size was asked for by
   /// name), not left at its own size.

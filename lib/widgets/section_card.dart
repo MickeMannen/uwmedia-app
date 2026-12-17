@@ -102,17 +102,30 @@ class MutedHint extends StatelessWidget {
     spacing: 4,
     children: [
       Flexible(child: MutedText(text, size: size)),
-      Tooltip(
-        message: more,
-        triggerMode: TooltipTriggerMode.tap,
-        showDuration: const Duration(seconds: 12),
-        constraints: const BoxConstraints(maxWidth: 320),
-        padding: const EdgeInsets.all(10),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Icon(Icons.info_outline, size: size + 5, color: mutedText),
-        ),
-      ),
+      InfoTip(more, size: size + 5),
     ],
+  );
+}
+
+/// An info mark with a text behind it: the pointer over it on a computer,
+/// a tap on a phone. For what a page need not say to everyone every time
+/// (owner on the phones, 2026-12-17: the lines took too much space).
+class InfoTip extends StatelessWidget {
+  const InfoTip(this.text, {super.key, this.size = 18});
+
+  final String text;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: text,
+    triggerMode: TooltipTriggerMode.tap,
+    showDuration: const Duration(seconds: 12),
+    constraints: const BoxConstraints(maxWidth: 320),
+    padding: const EdgeInsets.all(10),
+    child: Padding(
+      padding: const EdgeInsets.all(4),
+      child: Icon(Icons.info_outline, size: size, color: mutedText),
+    ),
   );
 }

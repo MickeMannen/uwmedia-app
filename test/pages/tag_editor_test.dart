@@ -288,6 +288,44 @@ void main() {
     expect(c.busy, isFalse);
   });
 
+  test("a camera's RAW file is listed and shown, and never written "
+      '(spec §10.194)', () async {
+    File(p.join(media.path, 'DSC09702.ARW')).writeAsStringSync('x');
+    exif.files['DSC09702.ARW'] = {
+      'EXIF:DateTimeOriginal': '2026:12:09 08:56:15',
+      'EXIF:OffsetTimeOriginal': '+08:00',
+    };
+    final c = controller();
+    await c.chooseDirectory(media.path);
+    expect(c.fileNames, contains('DSC09702.ARW'));
+    await c.selectFile(c.fileNames.indexOf('DSC09702.ARW'));
+    expect(c.currentReadOnly, isTrue);
+    expect(c.tagValue('EXIF:DateTimeOriginal'), '2026:12:09 08:56:15');
+
+    // A changed field is not written.
+    c.setTagValue('EXIF:DateTimeOriginal', '2020:01:01 00:00:00');
+    await c.writeTags();
+    expect(c.statusText, rawReadOnlyText);
+    expect(exif.writes, isEmpty);
+
+    // Every batch passes it over and says so.
+    await c.shiftAll(1, 0, null);
+    expect(exif.writes.keys, isNot(contains('DSC09702.ARW')));
+    expect(exif.writes.keys, contains('A.jpg'));
+    expect(c.statusText, endsWith(' 1 RAW file left as it is.'));
+    exif.writes.clear();
+    c.currentTz = '+08:00';
+    await c.applyTimezone();
+    expect(exif.writes.keys, isNot(contains('DSC09702.ARW')));
+    expect(c.statusText, endsWith(' 1 RAW file left as it is.'));
+    await c.updateAll();
+    expect(exif.writes.keys, isNot(contains('DSC09702.ARW')));
+
+    // Another file is written as before.
+    await c.selectFile(c.fileNames.indexOf('A.jpg'));
+    expect(c.currentReadOnly, isFalse);
+  });
+
   test('the viewer, and a pick overtaken by the next', () async {
     final c = controller();
     expect(await c.allMetadata(), isNull);

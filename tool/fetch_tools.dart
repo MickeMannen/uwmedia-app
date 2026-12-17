@@ -87,8 +87,27 @@ Future<void> main(List<String> args) async {
   }
   unpacked.deleteSync(recursive: true);
 
+  // uwraw (tool/libraw, spec §10.183), for the systems the manifest
+  // names one for: none until a deps release holds it, and never macOS.
+  final rawTools = (manifest['uwraw'] as Map?)?['platforms'] as Map?;
+  final uwraw = rawTools?[os] as Map<String, dynamic>?;
+  if (uwraw != null) {
+    final file = await fetch(
+      base,
+      '${uwraw['asset']}',
+      '${uwraw['sha256']}',
+      cache,
+    );
+    file.copySync(p.join(bin.path, 'uwraw$exe'));
+  }
+
   if (!Platform.isWindows && os != 'windows') {
-    for (final name in const ['ffmpeg', 'ffprobe', 'exiftool']) {
+    for (final name in [
+      'ffmpeg',
+      'ffprobe',
+      'exiftool',
+      if (uwraw != null) 'uwraw',
+    ]) {
       final done = Process.runSync('chmod', ['+x', p.join(bin.path, name)]);
       if (done.exitCode != 0) {
         fail('chmod +x $name: ${done.stderr}');

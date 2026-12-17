@@ -170,8 +170,9 @@ The default run excludes `golden` and `release` (`tool/run_tests.sh`,
   `flutter test integration_test/photos_album_test.dart -d macos --dart-define=ALBUM=uwmedia_test`.
   `native_desktop_test.dart` runs Color and Resize on a Mac by ffmpeg, by
   the runner's media engine, and as the Mac App Store build does with
-  neither ffmpeg nor exiftool, side by side, on a clip of yours (the
-  phones' `media_engine_test.dart` runs on a Mac too):
+  neither ffmpeg nor exiftool, side by side, on a clip of yours, and
+  several parts of the clip written as one video, by ffmpeg and by the
+  engine (the phones' `media_engine_test.dart` runs on a Mac too):
   `flutter test integration_test/native_desktop_test.dart -d macos --dart-define=CLIP=<clip>`.
   `journeys_test.dart` goes through whole flows in the real desktop app,
   the pages as the app builds them with the real engine and tools, and

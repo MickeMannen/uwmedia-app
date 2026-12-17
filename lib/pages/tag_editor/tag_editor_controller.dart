@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/metadata/tag_editor.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
@@ -236,7 +237,8 @@ class TagEditorController extends ChangeNotifier {
     final found = [
       for (final path in paths)
         if (FileSystemEntity.isFileSync(path) &&
-            tagEditorExtensions.contains(pySuffix(path).toLowerCase()))
+            (tagEditorExtensions.contains(pySuffix(path).toLowerCase()) ||
+                isRawPath(path)))
           path,
     ];
     // By name whatever the case, the listing's order between equals
@@ -306,10 +308,18 @@ class TagEditorController extends ChangeNotifier {
     }
   }
 
+  /// Whether the file shown is only looked at: a camera's RAW file
+  /// (spec §10.194).
+  bool get currentReadOnly => _current != null && isRawPath(_current!);
+
   /// Writes the fields that differ from the file's tags.
   Future<void> writeTags() async {
     final current = _current;
     if (current == null || _busy) {
+      return;
+    }
+    if (isRawPath(current)) {
+      _setStatus(rawReadOnlyText);
       return;
     }
     final updates = <String, Object?>{
@@ -335,6 +345,12 @@ class TagEditorController extends ChangeNotifier {
     }
   }
 
+  // What a batch says of the RAW files it passed over.
+  static String _rawsLeft(int raws) => raws == 0
+      ? ''
+      : ' $raws RAW ${raws == 1 ? 'file' : 'files'} left as '
+            '${raws == 1 ? 'it is' : 'they are'}.';
+
   /// The question before Update All (DJI); `null` with the reason in the
   /// status when there is nothing to do.
   Confirmation? askUpdateAll() {
@@ -359,8 +375,13 @@ class TagEditorController extends ChangeNotifier {
     _setStatus('Processing 0/${files.length}...', busy: true);
     var updated = 0;
     var errors = 0;
+    var raws = 0;
     for (var i = 0; i < files.length && !_disposed; i++) {
       final path = files[i];
+      if (isRawPath(path)) {
+        raws++;
+        continue;
+      }
       _setStatus(
         'Processing ${i + 1}/${files.length}: ${p.basename(path)}',
         busy: true,
@@ -389,8 +410,8 @@ class TagEditorController extends ChangeNotifier {
     await _redisplay();
     _setStatus(
       errors > 0
-          ? 'Updated $updated files. Failed: $errors.'
-          : 'Successfully updated $updated files.',
+          ? 'Updated $updated files. Failed: $errors.${_rawsLeft(raws)}'
+          : 'Successfully updated $updated files.${_rawsLeft(raws)}',
     );
     _log('Update All of ${files.length} files: $_status');
   }
@@ -433,8 +454,13 @@ class TagEditorController extends ChangeNotifier {
     _setStatus('Updating 0/${files.length}...', busy: true);
     var updated = 0;
     var errors = 0;
+    var raws = 0;
     for (var i = 0; i < files.length && !_disposed; i++) {
       final path = files[i];
+      if (isRawPath(path)) {
+        raws++;
+        continue;
+      }
       _setStatus(
         'Updating ${i + 1}/${files.length}: ${p.basename(path)}',
         busy: true,
@@ -461,7 +487,9 @@ class TagEditorController extends ChangeNotifier {
     _setStatus(
       errors > 0
           ? 'Updated timezone for $updated files. Failed: $errors.'
-          : 'Successfully updated timezone for $updated files.',
+                '${_rawsLeft(raws)}'
+          : 'Successfully updated timezone for $updated files.'
+                '${_rawsLeft(raws)}',
     );
     _log('Timezone $_currentTz ($mode) for ${files.length} files: $_status');
   }
@@ -512,9 +540,14 @@ class TagEditorController extends ChangeNotifier {
     final files = _files;
     _setStatus('Shifting 0/${files.length}...', busy: true);
     var updated = 0;
+    var raws = 0;
     final failed = <String>[];
     for (var i = 0; i < files.length && !_disposed; i++) {
       final path = files[i];
+      if (isRawPath(path)) {
+        raws++;
+        continue;
+      }
       final name = p.basename(path);
       _setStatus('Shifting ${i + 1}/${files.length}: $name', busy: true);
       try {
@@ -539,9 +572,10 @@ class TagEditorController extends ChangeNotifier {
     await _redisplay();
     _setStatus(
       failed.isEmpty
-          ? 'Shifted $updated files by ${shiftText(shift)}.'
+          ? 'Shifted $updated files by ${shiftText(shift)}.${_rawsLeft(raws)}'
           : 'Shifted $updated files by ${shiftText(shift)}. Could not '
-                'write ${failed.length}: ${failed.join(', ')}.',
+                'write ${failed.length}: ${failed.join(', ')}.'
+                '${_rawsLeft(raws)}',
     );
     _log(
       'Shift of ${files.length} files'

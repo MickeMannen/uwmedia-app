@@ -62,6 +62,10 @@ class DiveLibrary {
     if (_held[(entry.path, entry.at)] case final held?) {
       return held;
     }
+    // Out of a large log the one dive by itself (spec §10.187).
+    if (await _cache.one(entry, tanks) case final one?) {
+      return one;
+    }
     final dives = (await _cache.files([entry.path], tanks)).single.dives;
     if (dives == null) {
       return null;

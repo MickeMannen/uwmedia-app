@@ -1,0 +1,102 @@
+/// Cameras' RAW files developed by the LibRaw library, through the small
+/// tool `uwraw` that ships beside ffmpeg in the downloads (spec §10.183;
+/// `tool/libraw/`): for the systems with no decoder of their own
+/// (Windows, Linux). The RAW file is only read.
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+import 'package:uwmedia_app/core/app_paths.dart';
+import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart' show EngineOs;
+import 'package:uwmedia_app/engine/desktop/process_runner.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
+
+/// The tool's file name on [os].
+String libRawToolName(EngineOs os) =>
+    os == EngineOs.windows ? 'uwraw.exe' : 'uwraw';
+
+/// The tool in the folder of the tools the app ships with; `null` when
+/// that folder has none (a build without it, the Apple stores' builds).
+String? libRawToolIn(String? bundledBinDir, EngineOs os) {
+  if (bundledBinDir == null) {
+    return null;
+  }
+  final tool = p.join(bundledBinDir, libRawToolName(os));
+  return File(tool).existsSync() ? tool : null;
+}
+
+/// What the tool is asked for a picture of [input] written to [output]:
+/// at half the size, and with the camera's white balance times [gains]
+/// (red, green, blue) when given.
+List<String> libRawArgs(
+  String input,
+  String output, {
+  bool half = false,
+  List<double>? gains,
+}) => [
+  if (half) '--half',
+  if (gains != null) ...[
+    '--gains',
+    for (final gain in gains) gain.toStringAsFixed(5),
+  ],
+  input,
+  output,
+];
+
+/// A developer of RAW files on the tool at [tool]: the picture as a BMP
+/// (nothing lost on the way to the colour correction), with the colour
+/// engine's own white balance when [rawBalance] is on (spec §10.175: the
+/// file is first developed at half size with the camera's balance, the
+/// engine looks at that, and its gains are set on the RAW data). `null`
+/// for a file the tool cannot develop: the camera's JPEG inside it is
+/// read then. [workDir] makes the working folder (the app's temporary
+/// one when not given).
+RawDeveloper libRawDeveloper(String tool, {Directory Function()? workDir}) =>
+    (path) async {
+      final work = (workDir ?? () => appTempDir('uwmedia_raw_'))();
+      Future<Uint8List?> develop({
+        bool half = false,
+        List<double>? gains,
+      }) async {
+        final output = p.join(work.path, half ? 'small.bmp' : 'picture.bmp');
+        final ToolRun run;
+        try {
+          run = await ToolRun.start(
+            tool,
+            libRawArgs(path, output, half: half, gains: gains),
+          );
+        } on ProcessException {
+          return null;
+        }
+        // What it says is not shown: a file it cannot develop is read
+        // as its camera's JPEG.
+        await run.lines.drain<void>();
+        if (await run.exitCode != 0) {
+          return null;
+        }
+        final file = File(output);
+        return file.existsSync() ? file.readAsBytes() : null;
+      }
+
+      try {
+        List<double>? gains;
+        if (rawBalance) {
+          final small = await develop(half: true);
+          if (small == null) {
+            return null;
+          }
+          gains = await balanceGainsOfPicture(small);
+        }
+        return await develop(gains: gains);
+      } on FileSystemException {
+        return null;
+      } finally {
+        try {
+          work.deleteSync(recursive: true);
+        } on FileSystemException {
+          // The sweep at the next start takes it.
+        }
+      }
+    };

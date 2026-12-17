@@ -22,6 +22,7 @@ import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/exiftool_commands.dart';
 import 'package:uwmedia_app/core/metadata/jpeg_exif.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
@@ -35,9 +36,10 @@ import 'package:uwmedia_app/engine/photo_run.dart';
 const noFfmpegMessage = 'This version of UWMedia has no FFmpeg for this';
 
 /// A file's date tags (and its camera) as the app's own readers give
-/// them; `null` for a file they do not read, or cannot.
+/// them; `null` for a file they do not read, or cannot. A RAW file is
+/// read too (spec §10.192), though never written.
 MediaTags? ownTags(String path) {
-  if (!hasMediaDates(path)) {
+  if (!hasMediaDates(path) && !isRawPath(path)) {
     return null;
   }
   try {
@@ -303,24 +305,34 @@ class NativeExiftool extends Exiftool {
       if (appVersion case final version?)
         jpegSoftwareTag: softwareText(version),
     };
-    if (dates.isEmpty || photoFormatOf(dest) != PhotoFormat.jpeg) {
+    if (photoFormatOf(dest) != PhotoFormat.jpeg) {
       return const [];
     }
-    try {
-      final bytes = File(dest).readAsBytesSync();
-      final written = writeJpegDates(bytes, dates);
-      File(dest).writeAsBytesSync(
+    final warnings = <String>[];
+    var bytes = File(dest).readAsBytesSync();
+    final before = bytes;
+    if (dates.isNotEmpty) {
+      try {
+        final written = writeJpegDates(bytes, dates);
         // The app's own tag, in an XMP packet.
-        switch (appVersion) {
+        bytes = switch (appVersion) {
           final version? => withJpegXmp(written, appXmpPacket(version)),
           null => written,
-        },
-        flush: true,
-      );
-      return const [];
-    } on Object catch (e) {
-      return ['Warning: the dates could not be written ($e)'];
+        };
+      } on Object catch (e) {
+        warnings.add('Warning: the dates could not be written ($e)');
+      }
     }
+    // The camera, the lens and the exposure too (spec §10.195).
+    try {
+      bytes = withJpegCamera(bytes, readFileCamera(source));
+    } on Object catch (e) {
+      warnings.add("Warning: the camera's tags could not be written ($e)");
+    }
+    if (!identical(bytes, before)) {
+      File(dest).writeAsBytesSync(bytes, flush: true);
+    }
+    return warnings;
   }
 }
 

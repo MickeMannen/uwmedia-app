@@ -28,11 +28,14 @@ const anchors = [
 /// The marker styles of a depth graph.
 const markerStyles = ['dot', 'cross', 'bold_cross'];
 
-/// The kinds of element.
+/// The kinds of element the Python app has.
 const elementKinds = [
   'text', 'badge', 'tank_icon', 'graph', 'tissue_bar', 'ascent_chevrons', //
   'notice', 'tank_switch_arrows', 'arc', 'segment_bar',
 ];
+
+/// The kinds that are this app's own (spec §10.164).
+const ownElementKinds = ['depth_meter'];
 
 /// The top-left corner of the skin, from its anchor and offset.
 (double, double) resolveAnchorPosition(
@@ -116,7 +119,9 @@ String elementKind(Map<String, dynamic> element) {
   if (kind == 'graph' || element['field'] == 'depth_graph') {
     return 'graph';
   }
-  return kind is String && kind != 'text' && elementKinds.contains(kind)
+  return kind is String &&
+          kind != 'text' &&
+          (elementKinds.contains(kind) || ownElementKinds.contains(kind))
       ? kind
       : 'text';
 }
@@ -187,6 +192,16 @@ Map<String, dynamic> elementDefaults(String kind, String field) => {
       'range_max': 10,
       'color': '#7ED321',
     },
+    // An upright depth scale with a marker at the depth now.
+    'depth_meter' => {
+      'type': 'depth_meter',
+      'field': 'depth',
+      'width': 10,
+      'height': 300,
+      'font_size': 16,
+      'marker_size': 14,
+      'color': '#FFFFFF',
+    },
     // The device's own notification: the message fitted into `width`, a
     // caption line above it.
     'notice' => {
@@ -252,6 +267,7 @@ const Map<String, (String, Map<String, Object>)> _parseDefaults = {
   ),
   'arc': ('ndl', arcDefaults),
   'segment_bar': ('ascent_rate', segmentBarDefaults),
+  'depth_meter': ('depth', depthMeterDefaults),
   'text': ('', {'color': '#FFFFFF', 'font_size': 16, 'scale': 1.0}),
 };
 
@@ -494,6 +510,22 @@ class HudDesigner {
       case 'segment_bar':
         final (w, h, _, _) = segmentBarGeometry(elem);
         return (x, y, x + w, y + h);
+      case 'depth_meter':
+        // The track, the marker on one side, and the ticks with room
+        // for three digits on the other; the dive time under it.
+        final (w, h, marker) = depthMeterGeometry(elem);
+        final size = _float(elem, 'font_size', 16);
+        final numbers = w * 1.1 + size * 1.8;
+        final left = elem['side'] == 'left';
+        final time = truthy(elem['time'])
+            ? marker / 2 + 4 + _float(elem, 'time_font_size', size * 1.5)
+            : marker / 2;
+        return (
+          x - (left ? numbers : marker + 2),
+          y - size / 2,
+          x + w + (left ? marker + 2 : numbers),
+          y + h + time,
+        );
       case 'tank_switch_arrows':
         final (w, h, gap, count) = tankSwitchArrowsGeometry(elem);
         return (x, y, x + count * w + (count - 1) * gap, y + h);

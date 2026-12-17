@@ -295,4 +295,72 @@ void main() {
       }
     });
   });
+
+  test('a place kept on its spot of the picture for another window '
+      '(spec §10.163)', () {
+    // A window 0.4 wide at 0.25 of its room: its middle at 0.35.
+    final (at, atY) = cropPlaceKept(
+      0.25,
+      1,
+      oldW: 0.4,
+      oldH: 0.5,
+      newW: 0.2,
+      newH: 0.25,
+    );
+    expect(0.1 + at * 0.8, closeTo(0.35, 1e-9));
+    // Its middle was at 0.75 from the top.
+    expect(0.125 + atY * 0.75, closeTo(0.75, 1e-9));
+    // No room: the middle. Past the edge: the edge.
+    expect(cropPlaceKept(0, 0, oldW: 0.2, oldH: 0.2, newW: 1, newH: 0.9), (
+      0.5,
+      0.0,
+    ));
+    // From a window with no room, the middle of the picture.
+    expect(cropPlaceKept(0.9, 0.1, oldW: 1, oldH: 1, newW: 0.5, newH: 0.5), (
+      0.5,
+      0.5,
+    ));
+
+    final track = CropTrack(const [
+      CropKeyframe(1, 0.25, 1),
+      CropKeyframe(2, 0.5, 0.5, byHand: false),
+      CropKeyframe(3, 0, 0, correction: true),
+    ]);
+    expect(
+      identical(
+        track.keptFor(oldW: 0.4, oldH: 0.5, newW: 0.4, newH: 0.5),
+        track,
+      ),
+      isTrue,
+    );
+    final kept = track.keptFor(oldW: 0.4, oldH: 0.5, newW: 0.2, newH: 0.25);
+    expect(kept.keyframes, hasLength(3));
+    expect(kept.keyframes[0].at, at);
+    expect(kept.keyframes[0].atY, atY);
+    expect(kept.keyframes[1], const CropKeyframe(2, 0.5, 0.5, byHand: false));
+    expect(kept.keyframes[2].correction, isTrue);
+    expect(kept.keyframes[2].at, closeTo(0.125, 1e-9));
+  });
+
+  test('the whole way moved as one, each place as far as it has room '
+      '(spec §10.165)', () {
+    final track = CropTrack([
+      CropKeyframe(0, 0.5, 0.5),
+      CropKeyframe(2, 0.1, 0.5, byHand: false),
+    ]);
+    expect(
+      identical(track.movedBy(0, 0, width: 0.5, height: 1), track),
+      isTrue,
+    );
+    // A window half the picture wide: its middle goes from 0.25 to 0.75,
+    // so 0.1 of the picture is 0.2 of its room.
+    final moved = track.movedBy(-0.1, 0.3, width: 0.5, height: 1);
+    expect(moved.keyframes[0].at, closeTo(0.3, 1e-9));
+    // Stopped at the edge.
+    expect(moved.keyframes[1].at, 0);
+    // No room up and down: the middle.
+    expect(moved.keyframes[0].atY, 0.5);
+    expect(moved.keyframes[1].byHand, isFalse);
+    expect(moved.keyframes[1].seconds, 2);
+  });
 }

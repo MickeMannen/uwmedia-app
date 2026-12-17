@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -21,11 +22,13 @@ import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
-import 'package:uwmedia_app/core/crop/crop_track.dart' show CropKeyframe;
+import 'package:uwmedia_app/core/crop/crop_track.dart'
+    show CropKeyframe, CropTrack;
 import 'package:uwmedia_app/core/crop/subject_follow.dart'
     show TrackedBox, followedKeyframes;
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
@@ -34,31 +37,53 @@ import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/core/watermark/watermark.dart';
+import 'package:uwmedia_app/engine/app_window.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
     show EngineException;
 import 'package:uwmedia_app/engine/mobile_engine.dart' show SubjectTracker;
+import 'package:uwmedia_app/engine/raw_photo.dart' show rawDeveloper;
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart'
-    show subjectSmoothness;
+    show grabbedFrames, subjectSmoothness;
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
     show SubjectStagePage;
+import 'package:uwmedia_app/pages/color/video_page.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:uwmedia_app/widgets/section_card.dart';
+import 'package:uwmedia_app/widgets/video_timeline.dart';
 
 import '../helpers/menus.dart';
 import 'photos_test.dart' show FakePhotos;
 
 /// Answers from a script: the clip's tags, size and frames; draws nothing;
 /// a run hands its settings over and plays back [script].
-class FakeEngine implements ColorPageEngine {
+class FakeEngine implements ColorPageEngine, QuickFrames {
   MediaTags? tags;
   final frames = <double>[];
+
+  /// The quick frames asked for, and whether the engine has them.
+  final quick = <double>[];
+  @override
+  bool quickFrames = false;
+
+  @override
+  Future<RgbImage?> quickFrameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  ) async {
+    quick.add(seconds);
+    return RgbImage(width, height, Uint8List(width * height * 3));
+  }
+
   final drawn = <List<HudLayerSource>>[];
   final waypoints = <Waypoint?>[];
   ColorBatchSettings? ran;
@@ -279,10 +304,12 @@ void main() {
     Future<RgbImage> Function((ColorProfile, RgbImage) job)? correct,
     WatermarkStore? watermarks,
     bool compareOffered = false,
+    bool partsJoined = false,
     Future<int?> Function(String dir)? freeSpace,
     SubjectTracker? tracker,
   }) => ColorController(
     subjectTracker: tracker,
+    partsJoined: partsJoined,
     compareOffered: compareOffered,
     freeSpace: freeSpace,
     correct: correct,
@@ -326,6 +353,35 @@ void main() {
   });
 
   tearDown(() => tmp.deleteSync(recursive: true));
+
+  test('a RAW + JPEG pair in the source: the page says which is taken', () {
+    final folder = Directory.systemTemp.createTempSync('uwmedia_pair_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    File('${folder.path}/DSC1.ARW').writeAsBytesSync([0]);
+    File('${folder.path}/DSC1.JPG').writeAsBytesSync([0]);
+    File('${folder.path}/DSC2.JPG').writeAsBytesSync([0]);
+    config.updateSettings({
+      'fields': {sourceField: folder.path},
+    });
+    final before = rawDeveloper;
+    addTearDown(() => rawDeveloper = before);
+    rawDeveloper = (path) async => null;
+    expect(
+      controller().sourceCountText,
+      '2 photos (1 RAW) found. RAW + JPEG pair detected, RAW is used',
+    );
+    // RAW files alone are named so.
+    File('${folder.path}/DSC2.JPG').deleteSync();
+    File('${folder.path}/DSC1.JPG').deleteSync();
+    expect(controller().sourceCountText, '1 RAW photo found');
+    File('${folder.path}/DSC1.JPG').writeAsBytesSync([0]);
+    File('${folder.path}/DSC2.JPG').writeAsBytesSync([0]);
+    rawDeveloper = null;
+    expect(
+      controller().sourceCountText,
+      '2 photos found. RAW + JPEG pair detected, JPEG is used',
+    );
+  });
 
   test('the fields: kept under the Python names, restored, legacy', () {
     config.updateSettings({
@@ -1061,6 +1117,295 @@ void main() {
     });
   });
 
+  testWidgets('a drag on the page while the window has a way: the whole '
+      'way moves (spec §10.165)', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(
+        correct: (job) async => job.$2,
+        tracker: _JumpTracker(),
+      );
+      await c.setSource(clip);
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(2);
+      stage.setBox(const ui.Rect.fromLTRB(0.4, 0.4, 0.5, 0.6));
+      await stage.follow();
+      c.closeSubjectStage(stage);
+      final made = c.subjectTrack;
+      expect(made.keyframes, isNotEmpty);
+      final rest = c.cropAt;
+
+      // The middle of each keyframe's window, as a share of the width.
+      List<double> middles(CropTrack track) {
+        final crop = shapeCrop(ShareShape.squareCropped, 1280, 720)!;
+        final w = crop.width / 1280;
+        return [for (final k in track.keyframes) w / 2 + k.at * (1 - w)];
+      }
+
+      final before = middles(made);
+      // The picture dragged a tenth of the preview to the right: the
+      // window goes left by a tenth of its own width, at every place.
+      c.panCrop(0.1, 0);
+      final by = 0.1 * 720 / 1280;
+      final after = middles(c.subjectTrack);
+      expect(after, hasLength(before.length));
+      for (var i = 0; i < before.length; i++) {
+        expect(
+          after[i],
+          closeTo(math.max(before[i] - by, 720 / 1280 / 2), 1e-9),
+        );
+      }
+      expect(after, isNot(before));
+      // Where the window rests is not what was dragged.
+      expect(c.cropAt, rest);
+      // The run is given the way as moved, and so is the stage; taken
+      // back from the stage it is the way itself.
+      expect(c.outputSizeChoice!.track, c.subjectTrack);
+      final again = (await c.openSubjectStage())!;
+      expect(middles(again.track), after);
+      c.closeSubjectStage(again);
+      expect(middles(c.subjectTrack), after);
+      // Dragged back: no further than it came.
+      c.panCrop(-0.1, 0);
+      expect(middles(c.subjectTrack), isNot(after));
+    });
+  });
+
+  testWidgets('several parts of a video: added, split, removed, each with '
+      'its own following (spec §10.167)', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(
+        correct: (job) async => job.$2,
+        tracker: _JumpTracker(),
+        partsJoined: true,
+      );
+      await c.setSource(clip);
+      expect(c.videoSeconds, 10);
+      expect(c.partList, isEmpty);
+      expect(c.partIndex, isNull);
+      expect(c.partsText, 'The whole video, 0:10');
+      expect(c.canSplitHere, isFalse);
+      expect(c.canRemovePart, isFalse);
+
+      // The first part, at the mark: five seconds from there.
+      await c.scrubToSeconds(1);
+      expect(c.canAddPartHere, isTrue);
+      c.addPartHere();
+      expect(c.partList, [(start: 1.0, end: 6.0)]);
+      expect(c.partIndex, 0);
+      expect(c.partsText, '1 part, 0:05 of 0:10');
+      c.setPart(1, 3);
+      await pumpEventQueue();
+
+      // A subject followed in it, with a square window.
+      final stage = (await c.openSubjectStage())!
+        ..setShape(ShareShape.squareCropped);
+      await stage.seek(2);
+      stage.setBox(const ui.Rect.fromLTRB(0.4, 0.4, 0.5, 0.6));
+      await stage.follow();
+      c.closeSubjectStage(stage);
+      await pumpEventQueue();
+      final firstWay = c.subjectTrack;
+      expect(firstWay.moves, isTrue);
+      expect(c.partFollowed(0), isTrue);
+
+      // On the Color page the mark stays in the part; on the Video page
+      // it goes anywhere.
+      await c.scrubToSeconds(8);
+      expect(c.scrubSeconds, closeTo(3, 0.05));
+      expect(c.canAddPartHere, isFalse, reason: 'the mark is in a part');
+      c.markFree = true;
+      await c.scrubToSeconds(8);
+      expect(c.scrubSeconds, closeTo(8, 0.05));
+
+      // A second part there: to the video's end, not followed, and the
+      // one chosen.
+      expect(c.canAddPartHere, isTrue);
+      c.addPartHere();
+      await pumpEventQueue();
+      expect(c.partList, [(start: 1.0, end: 3.0), (start: 8.0, end: 10.0)]);
+      expect(c.partIndex, 1);
+      expect(c.partsText, '2 parts, 0:04 of 0:10');
+      expect(c.subjectTrack.isEmpty, isTrue);
+      expect(c.partFollowed(0), isTrue);
+      expect(c.partFollowed(1), isFalse);
+      // Its window rests where it is put, the first part's stays.
+      c.setCrop(at: 0.9);
+      await pumpEventQueue();
+
+      // An end of a part does not go into its neighbour.
+      c.setPart(2, 10);
+      expect(c.part, (start: 3.0, end: 10.0));
+      c.setPart(8, 10);
+      expect(c.canNudgePart(start: true, seconds: -6), isTrue);
+      c.nudgePart(start: true, seconds: -6);
+      expect(c.part.start, 3.0);
+      c.setPart(8, 10);
+      await pumpEventQueue();
+
+      // The mark taken into the first part chooses it, with its
+      // following; back in the second, the second's window.
+      await c.scrubToSeconds(2);
+      expect(c.partIndex, 0);
+      expect(c.subjectTrack.keyframes, firstWay.keyframes);
+      await c.scrubToSeconds(9);
+      expect(c.partIndex, 1);
+      expect(c.subjectTrack.isEmpty, isTrue);
+      expect(c.cropAt, 0.9);
+      // Between the parts nothing changes.
+      await c.scrubToSeconds(5);
+      expect(c.partIndex, 1);
+
+      // The run is given both, each with its own way: the first the way
+      // followed, the second standing where its window rests.
+      c.partJoin = PartJoin.fade;
+      c.setOutput('/out');
+      await c.startOrStop();
+      final ran = engine.ran!.parts.values.single;
+      expect(ran.join, PartJoin.fade);
+      expect(
+        [for (final part in ran.parts) part.clip],
+        [(start: 1.0, end: 3.0), (start: 8.0, end: 10.0)],
+      );
+      expect(ran.parts[0].track!.keyframes, firstWay.keyframes);
+      expect(ran.parts[1].track!.moves, isFalse);
+      expect(ran.parts[1].track!.keyframes.single.at, 0.9);
+      // Each part with the smoothness its own following was given.
+      expect(ran.parts[0].smoothness, subjectSmoothness);
+      await pumpEventQueue();
+
+      // The window made smaller while the second part is the one chosen:
+      // the shape and the size are the video's, so the first part's
+      // followed places are made again for it too (spec §10.171).
+      expect(c.partIndex, 1);
+      c.setCrop(size: 0.6);
+      await pumpEventQueue();
+      await c.startOrStop();
+      final resized = engine.ran!.parts.values.single;
+      expect(resized.parts[0].track!.moves, isTrue);
+      expect(
+        resized.parts[0].track!.keyframes,
+        isNot(firstWay.keyframes),
+        reason: 'the first part still has the way made for the larger window',
+      );
+      await c.scrubToSeconds(2);
+      expect(c.partIndex, 0);
+      expect(c.subjectTrack.keyframes, resized.parts[0].track!.keyframes);
+      await c.scrubToSeconds(9);
+      await pumpEventQueue();
+
+      // A split at the mark: two parts, the one from the mark on chosen.
+      c.choosePart(1);
+      c.setPart(5, 10);
+      await pumpEventQueue();
+      await c.scrubToSeconds(5.5);
+      expect(c.canSplitHere, isFalse, reason: 'half a second from the start');
+      await c.scrubToSeconds(7);
+      expect(c.canSplitHere, isTrue);
+      c.splitHere();
+      expect(c.partList, [
+        (start: 1.0, end: 3.0),
+        (start: 5.0, end: 7.0),
+        (start: 7.0, end: 10.0),
+      ]);
+      expect(c.partIndex, 2);
+      // Seven seconds of parts, less half a second at each of two fades.
+      expect(c.partsText, '3 parts, 0:06 of 0:10');
+      c.partJoin = PartJoin.cut;
+      expect(c.partsText, '3 parts, 0:07 of 0:10');
+
+      // The part chosen removed: the one before it is chosen.
+      c.removePart();
+      await pumpEventQueue();
+      expect(c.partList, [(start: 1.0, end: 3.0), (start: 5.0, end: 7.0)]);
+      expect(c.partIndex, 1);
+      c.choosePart(0);
+      await pumpEventQueue();
+      expect(c.partIndex, 0);
+      expect(c.scrubSeconds, closeTo(1, 0.05));
+      expect(c.subjectTrack.keyframes, resized.parts[0].track!.keyframes);
+      c.removePart();
+      await pumpEventQueue();
+      expect(c.partList, [(start: 5.0, end: 7.0)]);
+      // The last one removed: the whole video again.
+      c.removePart();
+      expect(c.partList, isEmpty);
+      expect(c.trimmed, isFalse);
+
+      // Back on the Color page the mark is inside the part again.
+      c
+        ..addPartHere()
+        ..setPart(1, 3);
+      await pumpEventQueue();
+      await c.scrubToSeconds(8);
+      c.markFree = false;
+      await pumpEventQueue();
+      expect(c.scrubSeconds, closeTo(3, 0.05));
+    });
+  });
+
+  testWidgets('an engine that joins with a cut only (Android): no fade', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final c = ColorController(
+        config: config,
+        gate: gate,
+        home: '/Users/diver',
+        engine: () async => engine,
+        profiles: profiles,
+        templates: TemplateTree(
+          bundled: DiskTemplateFolder('assets/overlays/templates'),
+        ),
+        tempDir: (prefix) => (Directory(
+          p.join(tmp.path, 'work'),
+        )..createSync()).createTempSync(prefix),
+        correct: (job) async => job.$2,
+        partsJoined: true,
+        partsFaded: false,
+        clock: () => 0,
+        now: () => naive(2026, 1, 1),
+      );
+      await c.setSource(clip);
+      c.markFree = true;
+      await c.scrubToSeconds(1);
+      c
+        ..addPartHere()
+        ..setPart(1, 3);
+      await pumpEventQueue();
+      await c.scrubToSeconds(8);
+      expect(c.canAddPartHere, isTrue);
+      c.addPartHere();
+      expect(c.partList, hasLength(2));
+      c.partJoin = PartJoin.fade;
+      expect(c.partJoin, PartJoin.cut);
+      c.setOutput('/out');
+      await c.startOrStop();
+      expect(engine.ran!.parts.values.single.join, PartJoin.cut);
+    });
+  });
+
+  testWidgets('a system that does not join parts: one part only', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      c.markFree = true;
+      await c.scrubToSeconds(1);
+      expect(c.canAddPartHere, isTrue);
+      c
+        ..addPartHere()
+        ..setPart(1, 4);
+      await pumpEventQueue();
+      await c.scrubToSeconds(8);
+      expect(c.canAddPartHere, isFalse);
+      await c.scrubToSeconds(2.5);
+      expect(c.canSplitHere, isFalse);
+      expect(c.partList, [(start: 1.0, end: 4.0)]);
+    });
+  });
+
   testWidgets('the zoom or the shape changed on the page: the followed '
       'keyframes are made again (spec §10.123 (c))', (tester) async {
     await tester.runAsync(() async {
@@ -1105,7 +1450,26 @@ void main() {
       expect(c.cropSize, closeTo(0.8, 1e-9));
       expect(followedNow(), followedFor(ShareShape.squareCropped, c.cropSize));
       expect(followedNow(), isNot(before.keyframes.where((k) => !k.byHand)));
-      expect(c.subjectTrack.keyframes.where((k) => k.byHand), byHand);
+      // The one set by hand is on the spot of the picture it was on
+      // (spec §10.163): its window's middle for a window of [shape] and
+      // [size].
+      (double, double) middle(CropKeyframe k, ShareShape shape, double size) {
+        final crop = shapeCrop(shape, 1280, 720, size: size)!;
+        final (w, h) = (crop.width / 1280, crop.height / 720);
+        return (w / 2 + k.at * (1 - w), h / 2 + k.atY * (1 - h));
+      }
+
+      final (spotX, spotY) = middle(byHand.single, ShareShape.squareCropped, 1);
+      final zoomed = c.subjectTrack.keyframes.where((k) => k.byHand).single;
+      final (zoomedX, zoomedY) = middle(
+        zoomed,
+        ShareShape.squareCropped,
+        c.cropSize,
+      );
+      expect(zoomedX, closeTo(spotX, 1e-9));
+      // The largest square had no room up and down: its middle.
+      expect(spotY, 0.5);
+      expect(zoomedY, closeTo(0.5, 1e-9));
       // The run is given them.
       expect(c.outputSizeChoice!.track, c.subjectTrack);
       // As the stage makes them for that window.
@@ -1124,7 +1488,11 @@ void main() {
       // Another shape: the largest window of it, and its keyframes.
       c.pictureShape = ShareShape.portraitCropped;
       expect(followedNow(), followedFor(ShareShape.portraitCropped, 1));
-      expect(c.subjectTrack.keyframes.where((k) => k.byHand), byHand);
+      final upright = c.subjectTrack.keyframes.where((k) => k.byHand).single;
+      expect(
+        middle(upright, ShareShape.portraitCropped, 1).$1,
+        closeTo(spotX, 1e-9),
+      );
       c.dispose();
     });
   });
@@ -1278,6 +1646,103 @@ void main() {
       await c.setSource(media);
       await third;
       expect(c.playing, isFalse);
+      c.dispose();
+    });
+  });
+
+  test('frames asked for as the clock goes, at twice the speed: twice as '
+      'far on (spec §10.189)', () async {
+    final asked = <double>[];
+    await for (final _ in grabbedFrames(
+      (seconds, width, height) async {
+        asked.add(seconds);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return RgbImage(2, 2, Uint8List(12));
+      },
+      from: 1,
+      until: 1.5,
+      fps: 100,
+      width: 2,
+      height: 2,
+      live: () => asked.length < 2,
+      speed: 2,
+    )) {}
+    // The first frame took 50 ms or more: the next is 0.1 s on or more.
+    expect(asked.first, 1);
+    expect(asked[1], greaterThanOrEqualTo(1.1));
+  });
+
+  testWidgets('a change of the speed while the preview plays goes on from '
+      'the frame shown (spec §10.189)', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      expect(c.playSpeed, 1);
+      c.playSpeed = 2;
+      engine.frames.clear();
+      final going = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(c.playing, isTrue);
+
+      // Back to the video's own speed while it plays: it plays on from
+      // where it stood.
+      final reached = c.scrubValue;
+      c.playSpeed = 1;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(c.playing, isTrue);
+      expect(c.scrubValue, greaterThanOrEqualTo(reached));
+      expect(engine.frames.last, greaterThanOrEqualTo(reached / 25));
+      await c.pausePlay();
+      await going;
+      expect(c.playing, isFalse);
+
+      // The original: kept until it is switched back.
+      var told = 0;
+      c.addListener(() => told++);
+      c.playOriginal = true;
+      expect((c.playOriginal, told), (true, 1));
+      c.dispose();
+    });
+  });
+
+  testWidgets('the overlays are drawn while the preview plays, as one '
+      'picture made anew only when the dive\'s sample changes '
+      '(spec §10.190)', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      expect(c.hasPlayLayers, isFalse);
+      c.picker
+        ..selectBrand('garmin')
+        ..selectComputer('mk3i')
+        ..selectPage('main');
+      expect(await c.addPickedOverlay(), isTrue);
+      expect(c.hasPlayLayers, isTrue);
+      expect(c.playOverlays, isTrue);
+
+      // No dive here: the made-up values, the same for every frame, so
+      // the overlays are drawn once for all the frames played.
+      engine.drawn.clear();
+      engine.frames.clear();
+      final going = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(c.playing, isTrue);
+      expect(engine.frames.length, greaterThan(2));
+      expect(engine.drawn, hasLength(1));
+      expect(engine.drawn.single, hasLength(1));
+      expect(engine.waypoints.last?.depth, 10.5);
+      await c.pausePlay();
+      await going;
+
+      // Switched off: none while it plays; the still frame keeps them.
+      c.playOverlays = false;
+      engine.drawn.clear();
+      final again = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(engine.drawn, isEmpty);
+      await c.pausePlay();
+      await again;
+      expect(engine.drawn, isNotEmpty);
       c.dispose();
     });
   });
@@ -1556,7 +2021,10 @@ void main() {
 
     c.setOutput('/out');
     await c.startOrStop();
-    expect(engine.ran!.parts.values.single, (start: 2.0, end: 6.0));
+    expect(engine.ran!.parts.values.single.parts.single.clip, (
+      start: 2.0,
+      end: 6.0,
+    ));
     expect(partOf(engine.ran!, engine.ran!.parts.keys.single), (
       start: 2.0,
       end: 6.0,
@@ -1918,6 +2386,38 @@ void main() {
     });
   });
 
+  // Android's exact frame takes seconds for a 4K clip (owner,
+  // 2026-12-16; spec §10.184).
+  testWidgets('a dragged mark: the quick frame first where the engine has '
+      'one, then the frame itself', (tester) async {
+    await tester.runAsync(() async {
+      final c = controller();
+      await c.setSource(media);
+      // No quick frame (the desktops, the Apple engine): one reading.
+      var asked = engine.frames.length;
+      await c.scrubTo(50, dragged: true);
+      expect(engine.quick, isEmpty);
+      expect(engine.frames.sublist(asked), [2.0]);
+
+      engine.quickFrames = true;
+      asked = engine.frames.length;
+      // A drag through three places: the quick frame of the first, then
+      // of the last asked for, and the frame itself only where it rests.
+      final first = c.scrubTo(60, dragged: true);
+      final second = c.scrubTo(65, dragged: true);
+      final third = c.scrubTo(70, dragged: true);
+      await Future.wait([first, second, third]);
+      expect(engine.quick, [2.4, 2.8]);
+      expect(engine.frames.sublist(asked), [2.8]);
+      // A step by a button is not a drag: the frame itself at once.
+      asked = engine.frames.length;
+      await c.scrubTo(71);
+      expect(engine.quick, hasLength(2));
+      expect(engine.frames.sublist(asked), [2.84]);
+      c.dispose();
+    });
+  });
+
   // Asked about before the desktop app closes (spec §10.157).
   testWidgets('"Follow a subject…": following is a job of the app, over '
       'when it is, also when it fails, and stopped with the app', (
@@ -2131,7 +2631,13 @@ void main() {
     await tester.runAsync(() => made.setSource(clip));
     await _settleReal(tester);
     expect(find.byKey(button), findsOneWidget);
-    expect(find.text('Follow a subject…'), findsOneWidget);
+    // Named in one word, beside the shape (owner, 2026-12-17).
+    expect(find.text('Follow'), findsOneWidget);
+    final row = tester.widget<Wrap>(
+      find.ancestor(of: find.byKey(button), matching: find.byType(Wrap)).first,
+    );
+    expect(row.children[0], isA<DropdownButton<ShareShape>>());
+    expect(row.children[1], isA<Tooltip>());
     // A video shown: Play beside the slider.
     expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
     await tester.ensureVisible(find.byKey(button));
@@ -2330,6 +2836,437 @@ void main() {
       ],
       [filesPlaceLabel, photoLibraryPlaceLabel],
     );
+  });
+
+  testWidgets('the Video page: the picture, the timeline, the parts added '
+      'and removed there (spec §10.168)', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {sourceField: clip},
+    });
+    late ColorController made;
+    final closing = CloseGuard(
+      running: () => const [],
+      stopJobs: () async {},
+      killTools: () async {},
+    );
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+                closing: closing,
+              ),
+              setup: (_) async {
+                made = controller(
+                  correct: (job) async => job.$2,
+                  partsJoined: true,
+                );
+                await made.setLogs(logs);
+                return made;
+              },
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    // What the page started is done, and the page drawn again.
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    for (var i = 0; i < 4; i++) {
+      await settle();
+    }
+    // The Color page's own line of the parts, and the way to the page.
+    expect(find.text('The whole video, 0:10'), findsOneWidget);
+    final open = find.byKey(const ValueKey('open video page'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    for (var i = 0; i < 4; i++) {
+      await settle();
+    }
+    expect(find.byType(VideoPage), findsOneWidget);
+    expect(made.markFree, isTrue);
+    expect(find.text('Abyss.MP4'), findsOneWidget);
+    expect(find.byKey(const ValueKey('video page whole')), findsOneWidget);
+    expect(find.byKey(const ValueKey('part join')), findsNothing);
+    // The line holds the pictures of the video.
+    final line = find.byKey(const ValueKey('video page timeline'));
+    expect(tester.getSize(line).height, videoPageTimelineHeight);
+    for (
+      var i = 0;
+      i < 60 && tester.widget<VideoTimeline>(line).pictures.isEmpty;
+      i++
+    ) {
+      await settle();
+    }
+    expect(
+      tester.widget<VideoTimeline>(line).pictures,
+      hasLength(videoPagePictures),
+    );
+
+    Future<void> seek(double seconds) async {
+      await tester.runAsync(() => made.scrubToSeconds(seconds));
+      await settle();
+    }
+
+    // The dive's depth through the video lies over the ruler.
+    expect(made.matchedDive, isNotNull);
+    expect(made.videoDepths, isNotEmpty);
+    expect(
+      made.videoDepths.every((d) => d.seconds >= 0 && d.seconds <= 10),
+      isTrue,
+    );
+    expect(
+      tester.widget<VideoTimeline>(line).depths,
+      hasLength(made.videoDepths.length),
+    );
+    // The timeline zoomed in around the mark, and out again.
+    await seek(5);
+    VideoTimeline shown() => tester.widget<VideoTimeline>(line);
+    expect((shown().from, shown().until), (0.0, 10.0));
+    await tester.tap(find.byKey(const ValueKey('timeline zoom in')));
+    await settle();
+    expect((shown().from, shown().until), (2.5, 7.5));
+    await seek(0.5);
+    // Held inside the video.
+    expect((shown().from, shown().until), (0.0, 5.0));
+    await tester.tap(find.byKey(const ValueKey('timeline zoom out')));
+    await settle();
+    expect((shown().from, shown().until), (0.0, 10.0));
+
+    Future<void> press(String key) async {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await settle();
+    }
+
+    // What the Video page says of the parts (the Color page under it
+    // says the same).
+    String said() => tester
+        .widget<MutedText>(find.byKey(const ValueKey('video page parts')))
+        .text;
+
+    bool enabled(String key) =>
+        tester.widget<ButtonStyleButton>(find.byKey(ValueKey(key))).enabled;
+
+    // A part at the mark, then a second one further on.
+    await seek(1);
+    // Outside every part only "Mark" is offered (spec §10.185): the
+    // first press keeps the place, the next one makes the part between
+    // the two (spec §10.186).
+    expect(find.text('Mark'), findsOneWidget);
+    expect(find.byKey(const ValueKey('split part')), findsNothing);
+    expect(find.byKey(const ValueKey('remove part')), findsNothing);
+    expect(find.byKey(const ValueKey('video page marked')), findsNothing);
+    await press('mark part');
+    expect(made.partList, isEmpty);
+    expect(made.markedAt, closeTo(1, 0.05));
+    expect(tester.widget<VideoTimeline>(line).marked, closeTo(1, 0.05));
+    // Too near the place marked: no part of it.
+    expect(enabled('mark part'), isFalse);
+    expect(
+      tester
+          .widget<MutedText>(find.byKey(const ValueKey('video page marked')))
+          .text,
+      'Marked at 0:01.0',
+    );
+    // Forgotten, and marked again; the other end before or after it.
+    await press('cancel mark');
+    expect(made.markedAt, isNull);
+    expect(find.byKey(const ValueKey('video page marked')), findsNothing);
+    await seek(6);
+    await press('mark part');
+    await seek(1);
+    expect(
+      tester
+          .widget<MutedText>(find.byKey(const ValueKey('video page marked')))
+          .text,
+      'Marked at 0:06.0: "Mark" makes 0:01.0 to 0:06.0',
+    );
+    await press('mark part');
+    expect(made.markedAt, isNull);
+    expect(tester.widget<VideoTimeline>(line).marked, isNull);
+    expect(made.partList, [(start: 1.0, end: 6.0)]);
+    expect(find.text('Part 1 of 1'), findsOneWidget);
+    expect(said(), '1 part, 0:05 of 0:10');
+    // The mark is in the part: the part can be split there instead (not
+    // at its very start), and no second part begun.
+    expect(find.byKey(const ValueKey('mark part')), findsNothing);
+    expect(find.text('Split'), findsOneWidget);
+    expect(enabled('split part'), isFalse);
+    expect(enabled('remove part'), isTrue);
+    // "Follow a subject…": its steps take the page's place, in the same
+    // page, and "Cancel" brings the page back as it was.
+    await press('video page follow');
+    for (
+      var i = 0;
+      i < 4 && find.byType(SubjectStagePage).evaluate().isEmpty;
+      i++
+    ) {
+      await settle();
+    }
+    expect(find.byType(SubjectStagePage), findsOneWidget);
+    expect(find.byType(VideoPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('split part')), findsNothing);
+    await press('guided cancel');
+    expect(find.byType(SubjectStagePage), findsNothing);
+    expect(find.byKey(const ValueKey('split part')), findsOneWidget);
+    expect(made.partList, [(start: 1.0, end: 6.0)]);
+    await seek(8);
+    await press('mark part');
+    // A part between the place marked and the mark: none of it.
+    await seek(0);
+    expect(enabled('mark part'), isFalse);
+    await seek(10);
+    await press('mark part');
+    expect(made.partList, [(start: 1.0, end: 6.0), (start: 8.0, end: 10.0)]);
+    expect(find.text('Part 2 of 2'), findsOneWidget);
+    expect(said(), '2 parts, 0:07 of 0:10');
+    expect(tester.widget<VideoTimeline>(line).others, [(start: 1.0, end: 6.0)]);
+
+    // The list beside the picture (sketch D1, spec §10.177): a row a
+    // part, the chosen one marked, and a click chooses a part and shows
+    // its start.
+    expect(find.byKey(const ValueKey('video page list')), findsOneWidget);
+    expect(find.text('0:01.0 to 0:06.0'), findsOneWidget);
+    expect(find.text('0:08.0 to 0:10.0'), findsOneWidget);
+    ListTile row(int index) =>
+        tester.widget(find.byKey(ValueKey('video page row $index')));
+    expect((row(0).selected, row(1).selected), (false, true));
+    await press('video page row 0');
+    expect(made.part, (start: 1.0, end: 6.0));
+    expect(made.scrubSeconds, closeTo(1, 0.05));
+    expect((row(0).selected, row(1).selected), (true, false));
+    await press('video page row 1');
+    expect(find.text('Part 2 of 2'), findsOneWidget);
+
+    // A cut or a fade between them.
+    expect(find.byKey(const ValueKey('part join')), findsOneWidget);
+    await tester.tap(find.text('A fade'));
+    await settle();
+    expect(made.partJoin, PartJoin.fade);
+    // Half a second less: 6.5 s, said as 0:07 still.
+    expect(made.partList, hasLength(2));
+
+    // The mark taken into the first part chooses it; a split there, and
+    // the half removed again.
+    await seek(3);
+    expect(find.text('Part 1 of 2'), findsOneWidget);
+    await press('split part');
+    expect(find.text('Part 2 of 3'), findsOneWidget);
+    await press('remove part');
+    expect(made.partList, [(start: 1.0, end: 3.0), (start: 8.0, end: 10.0)]);
+
+    // The part's ends set at the mark.
+    await seek(2);
+    await press('video page end here');
+    expect(made.part, (start: 1.0, end: 2.0));
+
+    // A frame on and back, and to the next part's start.
+    await press('video page frame on');
+    expect(made.scrubValue, 51);
+    await press('video page frame back');
+    expect(made.scrubValue, 50);
+    await press('video page next');
+    expect(made.scrubSeconds, closeTo(8, 0.05));
+    expect(find.text('Part 2 of 2'), findsOneWidget);
+    await press('video page previous');
+    expect(made.scrubSeconds, closeTo(1, 0.05));
+
+    // Done: the Color page again, the mark inside the part chosen, the
+    // parts in its line.
+    await seek(5);
+    await press('video page done');
+    expect(find.byType(VideoPage), findsNothing);
+    expect(made.markFree, isFalse);
+    // Three seconds of parts, less the fade: 2.5 s, said as 0:03.
+    expect(find.text('2 parts, 0:03 of 0:10'), findsOneWidget);
+    expect(made.scrubSeconds, inInclusiveRange(1.0, 2.0));
+    // The Color page's own line shows what was set there: the part
+    // chosen, the other part, and the whole video so that both are seen
+    // (owner, 2026-12-15: it showed the old selection).
+    final colorLine = tester.widget<VideoTimeline>(
+      find.byKey(const ValueKey('video timeline')),
+    );
+    expect((colorLine.partStart, colorLine.partEnd), (1.0, 2.0));
+    expect(colorLine.others, [(start: 8.0, end: 10.0)]);
+    expect((colorLine.from, colorLine.until), (0.0, 10.0));
+
+    // The window's close button closes the Video page, not the app
+    // (spec §10.178): only while the page is open.
+    expect(closing.back, isNull);
+    await press('open video page');
+    expect(find.byType(VideoPage), findsOneWidget);
+    expect(closing.back!(), isTrue);
+    await settle();
+    expect(find.byType(VideoPage), findsNothing);
+    expect(closing.back, isNull);
+    expect(made.markFree, isFalse);
+  });
+
+  testWidgets('the Video page on a phone: one part, no joining', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late ColorController c;
+    await tester.runAsync(() async {
+      c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      c.markFree = true;
+      await c.scrubToSeconds(2);
+      c.addPartHere();
+      await pumpEventQueue();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: VideoPage(
+            controller: c,
+            desktop: false,
+            beginStage: () async => null,
+            endStage: (stage, unwatch, {required keep}) {},
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    // Nothing runs off the narrow page.
+    expect(tester.takeException(), isNull);
+    expect(find.text('Part 1 of 1'), findsOneWidget);
+    // The picture keeps its size whatever is marked: the part's line and
+    // the buttons have a box of one height (owner, 2026-12-17; spec
+    // §10.208).
+    double lineTop() => tester.getTopLeft(find.byType(VideoTimeline)).dy;
+    final top = lineTop();
+    // And every button its place, greyed where it has nothing to do
+    // (owner, 2026-12-17: they "are jumping around"; spec §10.209).
+    List<Rect> places() => [
+      for (final name in [
+        'cancel mark',
+        'remove part',
+        'video page start here',
+        'video page end here',
+        'video page follow',
+        'video page follow off',
+        'play written',
+      ])
+        tester.getRect(find.byKey(ValueKey(name))),
+      tester.getRect(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key == const ValueKey('mark part') ||
+              w.key == const ValueKey('split part'),
+        ),
+      ),
+    ];
+    final stood = places();
+    for (final word in ['Follow', 'Remove', 'Split']) {
+      expect(find.text(word), findsOneWidget);
+    }
+    expect(
+      tester.getSize(find.byKey(const ValueKey('video page controls'))).height,
+      videoPageControlsHeight,
+    );
+    c.removePart();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('video page whole')), findsOneWidget);
+    expect(lineTop(), top);
+    expect(places(), stood);
+    c.markHere();
+    await tester.pump();
+    expect(find.text('Marked at 0:02.0'), findsOneWidget);
+    expect(find.text('Undo'), findsOneWidget);
+    expect(lineTop(), top);
+    expect(places(), stood);
+    c
+      ..cancelMark()
+      ..addPartHere();
+    await tester.pump();
+    expect(find.text('Part 1 of 1'), findsOneWidget);
+    expect(lineTop(), top);
+    expect(places(), stood);
+    // A small phone: nothing runs off the page.
+    tester.view.physicalSize = const Size(320, 568);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(390, 800);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('video page one part')), findsOneWidget);
+    expect(find.byKey(const ValueKey('part join')), findsNothing);
+    // Outside the part: no second one here.
+    await tester.runAsync(() => c.scrubToSeconds(9));
+    await tester.pump();
+    expect(
+      tester
+          .widget<ButtonStyleButton>(find.byKey(const ValueKey('mark part')))
+          .enabled,
+      isFalse,
+    );
+    expect(
+      tester.widget<VideoTimeline>(find.byType(VideoTimeline)).pictures.length,
+      lessThanOrEqualTo(videoPagePicturesPhone),
+    );
+
+    // Two fingers on the timeline zoom it, and move neither the mark nor
+    // the part (spec §10.181).
+    VideoTimeline line() => tester.widget(find.byType(VideoTimeline));
+    expect((line().from, line().until), (0.0, 10.0));
+    final at = c.scrubSeconds;
+    final part = c.part;
+    final box = tester.getRect(
+      find.byKey(const ValueKey('video page timeline touch')),
+    );
+    final one = await tester.startGesture(
+      box.center - const Offset(20, 0),
+      pointer: 11,
+    );
+    final two = await tester.startGesture(
+      box.center + const Offset(20, 0),
+      pointer: 12,
+    );
+    await two.moveTo(box.center + const Offset(100, 0));
+    await tester.pump();
+    // The fingers three times as far apart: three times as close.
+    expect(line().until! - line().from, closeTo(10 / 3, 0.01));
+    await one.up();
+    await two.up();
+    await tester.pump();
+    expect(c.scrubSeconds, at);
+    expect(c.part, part);
+
+    // The phone on its side (sketch P2): the picture, one row to play
+    // and step by with the timeline, and the way back; the parts'
+    // buttons are upright only.
+    tester.view.physicalSize = const Size(800, 390);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('video page on its side')), findsOne);
+    expect(find.byKey(const ValueKey('mark part')), findsNothing);
+    expect(find.byKey(const ValueKey('video page play')), findsOneWidget);
+    expect(find.byKey(const ValueKey('video page back')), findsOneWidget);
+    expect(find.byType(VideoTimeline), findsOneWidget);
+    expect(find.text('1 part, 0:05 of 0:10'), findsOneWidget);
+    tester.view.physicalSize = const Size(390, 800);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mark part')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
   });
 
   testWidgets('on screen: the preview, the picker, the controls', (
@@ -2728,6 +3665,31 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
+    // One video: the tab "Video" has no panel, it opens the Video page
+    // (owner, 2026-12-17; spec §10.206 (c)).
+    expect(find.byType(VideoPage), findsNothing);
+    // Under the picture: play and the line, which moves the mark only;
+    // a frame's step and the parts are on that page (owner, 2026-12-17;
+    // spec §10.209).
+    expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
+    expect(find.byKey(const ValueKey('preview frame back')), findsNothing);
+    expect(find.byKey(const ValueKey('preview frame on')), findsNothing);
+    expect(
+      tester
+          .widget<VideoTimeline>(find.byKey(const ValueKey('video timeline')))
+          .onPart,
+      isNull,
+    );
+    await tester.tap(find.byKey(const ValueKey('tool video')));
+    await _settleReal(tester);
+    expect(find.byType(VideoPage), findsOneWidget);
+    Navigator.of(
+      tester.element(find.byType(VideoPage)),
+      rootNavigator: true,
+    ).pop();
+    await _settleReal(tester);
+    expect(find.byType(VideoPage), findsNothing);
+    expect(find.byKey(const ValueKey('looks')), findsOneWidget);
     engine.results = const [
       (
         file: 'clip.mp4',
@@ -2771,12 +3733,100 @@ void main() {
     expect(matches.rows.single.dive, isNull);
   });
 
+  test('the looks: the frame shown, small, for no correction and for '
+      'each profile, made when the page asks (spec §10.206)', () async {
+    config.updateSettings({
+      'fields': {sourceField: clip},
+    });
+    final made = controller();
+    addTearDown(made.dispose);
+    await made.refreshPreview();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(made.lookList.first, ColorController.lookOff);
+    // Not asked for: nothing is worked out.
+    expect(made.lookImage(ColorController.lookOff), isNull);
+    made.wantLooks = true;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    for (final name in made.lookList) {
+      final image = made.lookImage(name);
+      expect(image, isNotNull, reason: name);
+      expect(
+        math.max(image!.width, image.height),
+        ColorController.lookSide,
+        reason: name,
+      );
+    }
+    // The look chosen is the profile, or "Off" with the correction off.
+    made.look = ColorController.lookOff;
+    expect(made.colorChecked, isFalse);
+    expect(made.look, ColorController.lookOff);
+    made.look = made.colorProfileList.first;
+    expect(made.colorChecked, isTrue);
+    expect(made.colorProfile, made.colorProfileList.first);
+    // Few on purpose: "Auto" and the stronger profile; the two bundled
+    // ones close to "Auto" are left out unless one is the profile chosen
+    // (owner, 2026-12-17; spec §10.211).
+    made.colorProfile = autoProfileName;
+    expect(made.lookList, [
+      ColorController.lookOff,
+      autoProfileName,
+      ColorController.lookStronger,
+    ]);
+    made.colorProfile = 'punchy';
+    expect(made.lookList, [
+      ColorController.lookOff,
+      autoProfileName,
+      ColorController.lookStronger,
+      'punchy',
+    ]);
+    made.colorProfile = autoProfileName;
+  });
+
   test('the preview\'s height: more of a phone on its side', () {
     // Upright, 42 % of the height (owner, 2026-11-18); on its side that
     // left 164 points of 390, now 80 % (owner, 2026-11-24).
     expect(previewRoom(const Size(390, 844), phone: true), 844 * 0.42);
     expect(previewRoom(const Size(844, 390), phone: true), 390 * 0.8);
     expect(previewRoom(const Size(1400, 1000), phone: false), 700);
+  });
+
+  testWidgets('on a phone, nothing chosen: the tools at once, the page '
+      '"Choose your photos and videos" is off for now (spec §10.210)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: false),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async => controller(),
+              phone: true,
+              pickMedia: () async => const [],
+              pickFiles: () async => const [],
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Choose your photos and videos'), findsNothing);
+    expect(find.text('No photos or videos chosen yet'), findsOneWidget);
+    expect(find.text('Select media'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tool color')), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
   });
 
   testWidgets('on a phone: picked from the library, no folders', (
@@ -2820,6 +3870,7 @@ void main() {
               setup: (_) async =>
                   made = controller()..setOutput(p.join(tmp.path, 'out')),
               phone: true,
+              startPage: true,
               pickMedia: () async => picked,
               pickFiles: () async => [fromCard],
             ),
@@ -2833,31 +3884,37 @@ void main() {
     expect(find.text('Output filename'), findsNothing);
     expect(find.text('Hardware acceleration'), findsNothing);
     expect(find.textContaining('No dive logs kept yet'), findsOneWidget);
-    // The pick comes first on a phone, above the preview.
+    // What happens to the originals is behind a mark, not a line of the
+    // page (owner, 2026-12-17; spec §10.205).
+    expect(find.textContaining('originals are left'), findsNothing);
     expect(
-      tester.getTopLeft(find.text(pickMediaLabel)).dy,
-      lessThan(tester.getTopLeft(find.text('Live preview')).dy),
+      tester.widget<InfoTip>(find.byKey(const ValueKey('saved tip'))).text,
+      contains('the originals are left as they are'),
     );
-    // The clock offset is one row that says what is set, opened to its
-    // controls.
-    expect(find.text('Clock offset'), findsOneWidget);
-    expect(find.text('None'), findsOneWidget);
-    expect(find.text('+1m'), findsNothing);
-    await tester.tap(find.text('Clock offset'));
-    await tester.pumpAndSettle();
-    expect(find.text('Clock offset'), findsOneWidget);
-    expect(find.text('+1m'), findsOneWidget);
-    expect(find.text('Computer shows'), findsOneWidget);
-    await tester.tap(find.text('Clock offset'));
-    await tester.pumpAndSettle();
-    expect(find.text('+1m'), findsNothing);
+    expect(find.textContaining('Zoom in with'), findsNothing);
+    // Nothing chosen: the page asks for the photos and videos, and shows
+    // no picture and no tools yet (spec §10.206).
+    expect(find.text('Choose your photos and videos'), findsOneWidget);
+    expect(find.text('Live preview'), findsNothing);
+    expect(find.byKey(const ValueKey('tool color')), findsNothing);
+    expect(find.textContaining('Save'), findsNothing);
 
-    // One button, which asks where from.
+    // Two buttons at the start; "Select media", which asks where from,
+    // once something is chosen.
     Future<void> pickFrom(String place) async {
-      await tester.tap(find.text(pickMediaLabel));
-      await tester.pumpAndSettle();
+      final start = find.byKey(
+        ValueKey(place == fromLibraryLabel ? 'pick library' : 'pick files'),
+      );
+      if (start.evaluate().isEmpty) {
+        await tester.tap(find.text('Select media'));
+        await tester.pumpAndSettle();
+      }
       await tester.runAsync(() async {
-        await tester.tap(find.widgetWithText(MenuItemButton, place));
+        await tester.tap(
+          start.evaluate().isEmpty
+              ? find.widgetWithText(MenuItemButton, place)
+              : start,
+        );
         // The choice is acted on once the menu has closed.
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -2872,6 +3929,44 @@ void main() {
     expect(Directory(made.sourceText).listSync(), hasLength(3));
     expect(find.text('1 video, 2 photos found'), findsOneWidget);
 
+    // The picture with one tool's controls under it: Color first, with a
+    // look for no correction and one for each profile.
+    expect(find.text('Choose your photos and videos'), findsNothing);
+    expect(find.byKey(const ValueKey('looks')), findsOneWidget);
+    expect(made.colorChecked, isTrue);
+    await tester.tap(find.byKey(const ValueKey('look Off')));
+    await tester.pump();
+    expect(made.colorChecked, isFalse);
+    await tester.tap(
+      find.byKey(ValueKey('look ${made.colorProfileList.first}')),
+    );
+    await tester.pump();
+    expect(made.colorChecked, isTrue);
+    expect(made.colorProfile, made.colorProfileList.first);
+    // Several files: no part of a video to set.
+    expect(find.byKey(const ValueKey('tool video')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('tool size')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('looks')), findsNothing);
+    expect(find.widgetWithText(ChoiceChip, originalSizeLabel), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tool crop')));
+    await tester.pump();
+    expect(find.widgetWithText(ChoiceChip, 'As shot'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tool overlays')));
+    await tester.pump();
+    expect(find.text('+ Add Overlay…'), findsOneWidget);
+
+    // The dive and the clock offset are a touch away from the picture.
+    expect(find.text('Clock offset'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('dive chip')));
+    await tester.pumpAndSettle();
+    expect(find.text('Clock offset'), findsOneWidget);
+    expect(find.text('+1m'), findsOneWidget);
+    expect(find.text('Computer shows'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Computer shows'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('+1m'), findsNothing);
+
     // Or from the phone's files, where a camera card's clips are.
     await pickFrom(fromFilesLabel);
     expect(p.basename(made.sourceText), startsWith('uwmedia_picked_'));
@@ -2884,10 +3979,11 @@ void main() {
     );
     expect(find.text('1 video found'), findsOneWidget);
 
-    // Start is at the foot of the screen (1800 high), not at the end of
-    // the page's scroll; nothing of a run is shown before the first one.
+    // Save is at the foot of the screen (1800 high) and says how many
+    // files; nothing of a run is shown before the first one.
+    expect(find.text('Start'), findsNothing);
     expect(
-      tester.getBottomLeft(find.text('Start')).dy,
+      tester.getBottomLeft(find.text('Save 1 file')).dy,
       inInclusiveRange(1740, 1800),
     );
     expect(find.text('Progress'), findsNothing);
@@ -2907,7 +4003,7 @@ void main() {
         (file: 'Wreck.mp4', status: FileStatus.done, error: null, path: null),
       ];
     await tester.runAsync(() async {
-      await tester.tap(find.text('Start'));
+      await tester.tap(find.text('Save 1 file'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump();
@@ -2915,20 +4011,23 @@ void main() {
     expect(find.text('Progress'), findsOneWidget);
     expect(find.text('Total'), findsOneWidget);
     expect(find.textContaining('Now: Wreck.mp4'), findsOneWidget);
-    expect(find.text(pickMediaLabel), findsNothing);
-    expect(find.text('Color correction'), findsNothing);
+    expect(find.text('Select media'), findsNothing);
+    expect(find.byKey(const ValueKey('tool color')), findsNothing);
 
-    // Ended: the page as it was, how the run ended above Start and what
-    // it said in a card at the end.
+    // Ended: the page as it was, how the run ended above Save, and what
+    // it said a touch away.
     await tester.runAsync(() async {
       end.complete();
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
-    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('Save 1 file'), findsOneWidget);
     expect(find.text('Finished: 1 done'), findsOneWidget);
-    expect(find.text(pickMediaLabel), findsOneWidget);
+    expect(find.text('Select media'), findsOneWidget);
     expect(find.text('Progress'), findsNothing);
+    expect(find.text('Last run'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('last run')));
+    await tester.pumpAndSettle();
     expect(find.text('Last run'), findsOneWidget);
     expect(find.text('1 messages'), findsOneWidget);
   });

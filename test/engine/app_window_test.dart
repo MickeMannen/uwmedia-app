@@ -235,6 +235,33 @@ void main() {
       await keeper().start();
     });
 
+    test('a page over the others takes the close button, not a quit '
+        '(spec §10.178)', () async {
+      var open = true;
+      guard.back = () {
+        if (!open) {
+          return false;
+        }
+        open = false;
+        did.add('back');
+        return true;
+      };
+      expect(await close(), isFalse);
+      expect(did, ['back'], reason: 'the app stays, nothing saved or ended');
+      // The page is closed: the next close is the app's.
+      expect(await close(), isTrue);
+      expect(did, ['back', 'save', 'hide', 'stop', 'kill', 'destroy']);
+    });
+
+    test('quitting the app does not ask the page over the others', () async {
+      guard.back = () {
+        did.add('back');
+        return true;
+      };
+      expect(await quit(), isTrue);
+      expect(did, ['save', 'stop', 'kill']);
+    });
+
     test('nothing running: no question, the window goes at once', () async {
       expect(await close(), isTrue);
       expect(asked, isEmpty);

@@ -87,6 +87,7 @@ class EncodeJob {
     this.crop,
     this.cropMoves = const [],
     this.h264 = false,
+    this.prores = false,
     this.bitrate,
     this.luts = const [],
     this.lutFade = 0,
@@ -129,8 +130,13 @@ class EncodeJob {
   /// ([Capabilities.movingCrop]) is given any.
   final List<(double seconds, double x, double y)> cropMoves;
 
-  /// H.264 instead of HEVC (a copy for sharing).
+  /// H.264 instead of HEVC (a copy for sharing, or the format chosen on
+  /// a computer, spec §10.169).
   final bool h264;
+
+  /// ProRes 422 instead of HEVC, into a MOV (spec §10.169): only the
+  /// Mac's engine writes it.
+  final bool prores;
 
   /// Bits a second; `null` leaves it to the encoder.
   final int? bitrate;
@@ -163,7 +169,7 @@ class EncodeJob {
         for (final (seconds, x, y) in cropMoves)
           {'seconds': seconds, 'x': x, 'y': y},
       ],
-    if (h264) 'codec': 'h264',
+    if (prores) 'codec': 'prores422' else if (h264) 'codec': 'h264',
     'bitrate': bitrate,
     if (part != null) ...{'start': part!.start, 'end': part!.end},
     'toneMap': toneMap,
@@ -211,13 +217,17 @@ abstract interface class MobileMediaEngine {
   /// one at that time, its colours read as the desktop's frame grab reads
   /// them (BT.601, averaged down; spec §10.30). An HDR clip's may without
   /// [exact] be the key frame nearest to that time (much faster on a 4K
-  /// clip).
+  /// clip). With [quick] any clip's frame may be the key frame nearest
+  /// to that time, read the system's fastest way and with its colours a
+  /// shade off: for showing where a dragged mark stands, never for a
+  /// result (spec §10.184).
   Future<RgbImage?> frameAt(
     String path,
     double seconds, {
     required int maxWidth,
     required int maxHeight,
     bool exact = false,
+    bool quick = false,
   });
 
   /// Writes [job]. [onProgress] hears the percent done; [onRestart] that
@@ -263,6 +273,21 @@ abstract interface class MobileMediaEngine {
   /// [EngineException] where there is none, or when the file cannot hold
   /// the video.
   Future<void> copy(String input, String output);
+
+  /// The videos at [inputs] (parts of one video, each written by this
+  /// engine in one size, with their sound) as one video at [output], one
+  /// after the other (spec §10.167). With no [fade] the pictures and the
+  /// sound are copied as they are; with one, each part fades into the
+  /// next over that many seconds and the video is encoded once more.
+  /// [onProgress] hears the percent done. Throws an [EngineException]
+  /// when the engine cannot ([joinsWithFade] says whether it fades), and
+  /// [RunStopped] after [cancel].
+  Future<void> join(
+    List<String> inputs,
+    String output, {
+    double fade = 0,
+    void Function(double percent)? onProgress,
+  });
 }
 
 /// How far the percent of an encode drops when the engine starts it
@@ -430,6 +455,7 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
     required int maxWidth,
     required int maxHeight,
     bool exact = false,
+    bool quick = false,
   }) async {
     final Map<Object?, Object?>? map;
     try {
@@ -439,6 +465,7 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
         'maxWidth': maxWidth,
         'maxHeight': maxHeight,
         'exact': exact,
+        'quick': quick,
       });
     } on PlatformException {
       return null;
@@ -549,6 +576,48 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
       throw EngineException('${e.message}');
     } on MissingPluginException {
       throw const EngineException('This engine copies no video');
+    }
+  }
+
+  @override
+  Future<void> join(
+    List<String> inputs,
+    String output, {
+    double fade = 0,
+    void Function(double percent)? onProgress,
+  }) async {
+    final poll = onProgress == null
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 500), (_) async {
+            try {
+              final percent = await _channel.invokeMethod<num>('progress');
+              if (percent != null) {
+                onProgress(percent.toDouble());
+              }
+            } on PlatformException {
+              // The next one tells.
+            } on MissingPluginException {
+              // No progress on this engine.
+            }
+          });
+    try {
+      await _channel.invokeMethod<void>('join', {
+        'inputs': inputs,
+        'output': output,
+        'fade': fade,
+      });
+      onProgress?.call(100);
+    } on PlatformException catch (e) {
+      if (e.code == 'cancelled') {
+        throw const RunStopped();
+      }
+      throw EngineException('${e.message}');
+    } on MissingPluginException {
+      throw const EngineException(
+        'This engine does not join the parts of a video',
+      );
+    } finally {
+      poll?.cancel();
     }
   }
 }

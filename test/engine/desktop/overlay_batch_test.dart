@@ -57,6 +57,15 @@ class Heard implements ColorBatchListener {
 }
 
 void main() {
+  test("a RAW photo's overlay on black is a JPEG (spec §10.179)", () {
+    expect(overlayNameFor('/in/DSC1.ARW', 'dsc1_mk3i.arw'), 'dsc1_mk3i.jpg');
+    // A transparent overlay is a PNG already, and other photos keep
+    // their names.
+    expect(overlayNameFor('/in/DSC1.ARW', 'dsc1_mk3i.png'), 'dsc1_mk3i.png');
+    expect(overlayNameFor('/in/a.jpg', 'a_mk3i.jpg'), 'a_mk3i.jpg');
+    expect(overlayNameFor('/in/a.mp4', 'a_mk3i.mov'), 'a_mk3i.mov');
+  });
+
   final skip = hasTool('ffmpeg') && hasTool('ffprobe') && hasTool('exiftool')
       ? null
       : 'needs ffmpeg, ffprobe and exiftool on the PATH';

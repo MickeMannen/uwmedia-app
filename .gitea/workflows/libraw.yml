@@ -1,0 +1,89 @@
+# uwraw for Linux and for Windows (tool/libraw, spec §10.183): built in
+# the Debian the download's ffmpeg is built in (Windows cross-built with
+# mingw-w64, as ffmpeg's), the Linux one tried on a RAW photo of the test
+# data where there is one, and both kept as the run's files. Run when the
+# tool's source changes, or by hand. The Windows one is tried on the
+# owner's Windows PC (C:\uwmedia-night), where tool/libraw/build.cmd
+# also builds it with Visual Studio. Neither is a release: the builds the
+# app ships come from the deps release (tool/DEPS_RELEASE.md).
+
+name: LibRaw tool
+
+on:
+  push:
+    branches: [v0.3]
+    paths:
+      - 'tool/libraw/**'
+      - '.gitea/workflows/libraw.yml'
+  workflow_dispatch:
+
+env:
+  TEST_DATA_SHARE: ${{ vars.TEST_DATA_SHARE }}
+  TEST_DATA_USER: ${{ vars.TEST_DATA_USER }}
+  TEST_DATA_PASSWORD: ${{ secrets.TEST_DATA_PASSWORD }}
+
+jobs:
+  linux:
+    name: uwraw (Linux, Windows)
+    runs-on: linux-docker
+    timeout-minutes: 30
+    container:
+      image: debian:bookworm-20251117
+    steps:
+      # Node is what the checkout action runs on.
+      - name: The C++ compilers, zlib, Node and smbclient
+        run: |
+          apt-get -o Acquire::Retries=3 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+            ca-certificates curl git build-essential zlib1g-dev nodejs smbclient file \
+            g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 libz-mingw-w64-dev
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          tool/libraw/build.sh
+          tool/libraw/build.sh windows
+          file build/libraw/uwraw build/libraw/windows/uwraw.exe
+          ls -l build/libraw/uwraw build/libraw/windows/uwraw.exe
+          sha256sum build/libraw/uwraw build/libraw/windows/uwraw.exe
+          x86_64-w64-mingw32-objdump -p build/libraw/windows/uwraw.exe | grep 'DLL Name'
+
+      # One RAW photo from the private test data's share, when the share
+      # is set up: developed at half and at full size, with the times.
+      - name: Develop a RAW photo
+        shell: bash
+        run: |
+          if [ -z "$TEST_DATA_SHARE" ] || [ -z "$TEST_DATA_USER" ] || [ -z "$TEST_DATA_PASSWORD" ]; then
+            echo "No test data share: the tool is built but not tried."
+            exit 0
+          fi
+          try="$PWD/build/libraw/try"
+          mkdir -p "$try"
+          # What the step said is kept with the tools (try.log).
+          {
+            smbclient "$TEST_DATA_SHARE" -U "$TEST_DATA_USER%$TEST_DATA_PASSWORD" \
+              -c "lcd $try; cd raw_study; get DSC09702.ARW" 2>&1 | grep -v -i password
+            ls -l "$try"
+            nproc
+            for size in --half ""; do
+              start=$(date +%s%N)
+              build/libraw/uwraw $size --gains 1.2 1 0.8 "$try/DSC09702.ARW" "$try/out$size.bmp"
+              echo "uwraw $size: exit $?, $((($(date +%s%N) - start) / 1000000)) ms"
+            done
+            ls -l "$try"
+            sha256sum "$try"/*.bmp
+          } >build/libraw/try.log 2>&1 || true
+          cat build/libraw/try.log
+          test -s "$try/out.bmp"
+
+      - name: Keep the tools
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v3
+        with:
+          name: uwraw
+          path: |
+            build/libraw/uwraw
+            build/libraw/windows/uwraw.exe
+            build/libraw/try.log

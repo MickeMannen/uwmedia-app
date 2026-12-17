@@ -81,8 +81,8 @@ class AutoColor {
   /// own) − (R − G of full)) / [autoWarmSpan] held to 0..1: what has red
   /// keeps its own, what is short of red takes the full fill's and comes
   /// out grey, not teal. Sharpened last, when the profile asks for it.
-  RgbImage correct(RgbImage image) {
-    final bytes = correctUnsharpened(image);
+  RgbImage correct(RgbImage image, {Uint16List? deep}) {
+    final bytes = correctUnsharpened(image, deep: deep);
     return RgbImage(
       image.width,
       image.height,
@@ -94,13 +94,24 @@ class AutoColor {
 
   /// [correct] before the sharpening: the bytes of the correction, or of
   /// the two blended.
-  Uint8List correctUnsharpened(RgbImage image) {
+  ///
+  /// With [deep] (the same picture at more than 8 bits, three 16-bit
+  /// values a pixel) the correction starts from it
+  /// ([ColorEngine.correctDeep]); the picture is looked at in [image]
+  /// either way.
+  Uint8List correctUnsharpened(RgbImage image, {Uint16List? deep}) {
     final engine = ColorEngine(profile);
-    final bytes = engine.correct(image.rgb, engine.analyze(image).filter);
+    Uint8List made(ColorEngine by) {
+      final filter = by.analyze(image).filter;
+      return deep == null
+          ? by.correct(image.rgb, filter)
+          : by.correctDeep(deep, filter);
+    }
+
+    final bytes = made(engine);
     final full = fullFill;
     if (full != null) {
-      final filling = ColorEngine(full);
-      final filled = filling.correct(image.rgb, filling.analyze(image).filter);
+      final filled = made(ColorEngine(full));
       for (var i = 0; i < bytes.length; i += 3) {
         final warmer = (bytes[i] - bytes[i + 1]) - (filled[i] - filled[i + 1]);
         final k = (warmer / autoWarmSpan).clamp(0.0, 1.0);

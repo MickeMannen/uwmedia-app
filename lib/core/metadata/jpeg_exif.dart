@@ -209,6 +209,7 @@ class _Tiff {
     Map<int, List<int>> values, {
     Map<int, int>? longs,
     Map<int, List<int>>? undefined,
+    Map<int, (int type, int count, List<int> bytes)>? typed,
   }) {
     final old = entries(offset);
     final rows = <int, List<int>>{};
@@ -245,6 +246,18 @@ class _Tiff {
       final r = row(tag, _undefined, bytes.length, 0);
       r.setRange(8, 8 + bytes.length, bytes);
       rows[tag] = r;
+    }
+    // A value of any type, its bytes in this block's order: in the entry
+    // when it has four bytes or fewer, else at the end.
+    for (final MapEntry(key: tag, value: (type, count, bytes))
+        in (typed ?? {}).entries) {
+      if (bytes.length <= 4) {
+        final r = row(tag, type, count, 0);
+        r.setRange(8, 8 + bytes.length, bytes);
+        rows[tag] = r;
+      } else {
+        rows[tag] = row(tag, type, count, append(bytes));
+      }
     }
     final sorted = rows.keys.toList()..sort();
     final table = BytesBuilder();
@@ -283,6 +296,23 @@ Map<String, String> readTiffDates(Uint8List block) {
     final entry = ifd0[tag];
     final text = entry == null ? null : tiff.ascii(entry)?.trim();
     if (text != null && text.isNotEmpty) {
+      out[name] = text;
+    }
+  });
+  return out;
+}
+
+/// The date and offset tags of a TIFF block whose first directory is the
+/// EXIF directory itself (Canon's CR3 keeps it so, in its `CMT2` box), by
+/// exiftool name.
+Map<String, String> readExifDirectoryDates(Uint8List block) {
+  final tiff = _Tiff(block);
+  final exif = tiff.entries(tiff.ifd0);
+  final out = <String, String>{};
+  jpegDateTags.forEach((name, where) {
+    final entry = where.$1 == 1 ? exif[where.$2] : null;
+    final text = entry == null ? null : tiff.ascii(entry);
+    if (text != null) {
       out[name] = text;
     }
   });
@@ -384,6 +414,224 @@ Uint8List writeTiffDates(Uint8List? block, Map<String, String> tags) {
   return tiff.bytes;
 }
 
+// -- the camera, the lens and the exposure (spec §10.195) -----------------
+
+const _short = 3;
+const _rational = 5;
+const _signedRational = 10;
+
+/// What a photo's result carries of how it was taken, where there is no
+/// exiftool to copy every tag: the camera, the lens and the exposure, by
+/// (directory, tag) with the types a value may have. No serial number
+/// and no place.
+const Map<(int, int), (String, Set<int>)> cameraTags = {
+  (0, 0x010F): ('Make', {_ascii}),
+  (0, 0x0110): ('Model', {_ascii}),
+  (1, 0x829A): ('ExposureTime', {_rational}),
+  (1, 0x829D): ('FNumber', {_rational}),
+  (1, 0x8822): ('ExposureProgram', {_short, _long}),
+  (1, 0x8827): ('ISO', {_short, _long}),
+  (1, 0x9201): ('ShutterSpeedValue', {_signedRational}),
+  (1, 0x9202): ('ApertureValue', {_rational}),
+  (1, 0x9204): ('ExposureCompensation', {_signedRational}),
+  (1, 0x9205): ('MaxApertureValue', {_rational}),
+  (1, 0x9207): ('MeteringMode', {_short, _long}),
+  (1, 0x9209): ('Flash', {_short, _long}),
+  (1, 0x920A): ('FocalLength', {_rational}),
+  (1, 0xA402): ('ExposureMode', {_short, _long}),
+  (1, 0xA405): ('FocalLengthIn35mmFormat', {_short, _long}),
+  (1, 0xA432): ('LensInfo', {_rational}),
+  (1, 0xA433): ('LensMake', {_ascii}),
+  (1, 0xA434): ('LensModel', {_ascii}),
+};
+
+/// One of [cameraTags] as a photo has it: its directory (0 the first, 1
+/// the EXIF one), tag and type, and its numbers (an ASCII value's bytes
+/// with the NUL; a fraction's two numbers after each other).
+typedef CameraValue = ({int ifd, int tag, int type, List<int> numbers});
+
+int _unit(int type) => switch (type) {
+  _ascii => 1,
+  _short => 2,
+  _long => 4,
+  _ => 8,
+};
+
+/// The [cameraTags] the TIFF block [block] has. With [exifOnly] its
+/// first directory is the EXIF one (Canon's CR3, `CMT2`).
+List<CameraValue> readTiffCamera(Uint8List block, {bool exifOnly = false}) {
+  final tiff = _Tiff(block);
+  final first = tiff.entries(tiff.ifd0);
+  final Map<int, int> ifd0;
+  final Map<int, int> exif;
+  if (exifOnly) {
+    ifd0 = const {};
+    exif = first;
+  } else {
+    ifd0 = first;
+    final pointer = first[_exifIfdPointer];
+    exif = pointer == null ? const {} : tiff.entries(tiff.u32(pointer + 8));
+  }
+  final out = <CameraValue>[];
+  cameraTags.forEach((where, what) {
+    final entry = (where.$1 == 0 ? ifd0 : exif)[where.$2];
+    if (entry == null) {
+      return;
+    }
+    final type = tiff.u16(entry + 2);
+    final count = tiff.u32(entry + 4);
+    final size = count * _unit(type);
+    // A value of another type, or one too long to be one of these, is
+    // left where it is.
+    if (!what.$2.contains(type) || count == 0 || size > 512) {
+      return;
+    }
+    final at = size <= 4 ? entry + 8 : tiff.u32(entry + 8);
+    if (at + size > tiff.length) {
+      return;
+    }
+    final numbers = <int>[
+      for (var i = 0; i < size; i += _unit(type) == 8 ? 4 : _unit(type))
+        switch (type) {
+          _ascii => tiff._at(at + i),
+          _short => tiff.u16(at + i),
+          _signedRational => tiff._data.getInt32(at + i, tiff._endian),
+          _ => tiff.u32(at + i),
+        },
+    ];
+    if (type == _ascii) {
+      // Up to its NUL, and with one.
+      final end = numbers.indexOf(0);
+      final text = end < 0 ? numbers : numbers.sublist(0, end);
+      if (text.isEmpty) {
+        return;
+      }
+      out.add((
+        ifd: where.$1,
+        tag: where.$2,
+        type: type,
+        numbers: [...text, 0],
+      ));
+      return;
+    }
+    out.add((ifd: where.$1, tag: where.$2, type: type, numbers: numbers));
+  });
+  return out;
+}
+
+/// The TIFF block [block] (`null`: none yet) with those of [values] it
+/// does not have added; what it has is left as it is.
+Uint8List writeTiffCamera(Uint8List? block, List<CameraValue> values) {
+  final tiff = _Tiff(
+    block == null
+        // A TIFF header and an empty first directory to build on.
+        ? Uint8List.fromList([
+            0x49,
+            0x49,
+            0x2A,
+            0,
+            8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+          ])
+        : Uint8List.fromList(block),
+  );
+  (int, int, List<int>) typed(CameraValue v) {
+    final unit = _unit(v.type) == 8 ? 4 : _unit(v.type);
+    final bytes = ByteData(v.numbers.length * unit);
+    for (final (i, n) in v.numbers.indexed) {
+      switch (v.type) {
+        case _ascii:
+          bytes.setUint8(i, n);
+        case _short:
+          bytes.setUint16(i * 2, n, tiff._endian);
+        case _signedRational:
+          bytes.setInt32(i * 4, n, tiff._endian);
+        default:
+          bytes.setUint32(i * 4, n, tiff._endian);
+      }
+    }
+    final count = _unit(v.type) == 8 ? v.numbers.length ~/ 2 : v.numbers.length;
+    return (v.type, count, bytes.buffer.asUint8List());
+  }
+
+  final ifd0 = tiff.entries(tiff.ifd0);
+  final first = {
+    for (final v in values)
+      if (v.ifd == 0 && !ifd0.containsKey(v.tag)) v.tag: typed(v),
+  };
+  if (first.isNotEmpty) {
+    tiff.setU32(4, tiff.rewrite(tiff.ifd0, const {}, typed: first));
+  }
+  var ifd0Now = tiff.entries(tiff.ifd0);
+  final pointer = ifd0Now[_exifIfdPointer];
+  final exifAt = pointer == null ? 0 : tiff.u32(pointer + 8);
+  final exif = tiff.entries(exifAt);
+  final second = {
+    for (final v in values)
+      if (v.ifd == 1 && !exif.containsKey(v.tag)) v.tag: typed(v),
+  };
+  if (second.isNotEmpty) {
+    final moved = tiff.rewrite(
+      exifAt,
+      const {},
+      typed: second,
+      undefined: exifAt == 0 ? {_exifVersion: '0232'.codeUnits} : null,
+    );
+    ifd0Now = tiff.entries(tiff.ifd0);
+    final link = ifd0Now[_exifIfdPointer];
+    if (link != null) {
+      tiff.setU32(link + 8, moved);
+    } else {
+      tiff.setU32(
+        4,
+        tiff.rewrite(tiff.ifd0, const {}, longs: {_exifIfdPointer: moved}),
+      );
+    }
+  }
+  return tiff.bytes;
+}
+
+/// The [cameraTags] of [jpeg]. Throws a [FormatException] when it is no
+/// JPEG.
+List<CameraValue> readJpegCamera(Uint8List jpeg) {
+  final segment = _exifSegment(jpeg, _segments(jpeg));
+  return segment == null
+      ? const []
+      : readTiffCamera(
+          Uint8List.sublistView(jpeg, segment.payload + 6, segment.end),
+        );
+}
+
+/// [jpeg] with those of [values] its EXIF block does not have added; the
+/// image data as it was. Throws a [FormatException] for a photo that is
+/// no JPEG, or an EXIF block that would grow past a segment's 64 KB.
+Uint8List withJpegCamera(Uint8List jpeg, List<CameraValue> values) {
+  if (values.isEmpty) {
+    return jpeg;
+  }
+  final segments = _segments(jpeg);
+  final segment = _exifSegment(jpeg, segments);
+  return _withExif(
+    jpeg,
+    segments,
+    segment,
+    writeTiffCamera(
+      segment == null
+          ? null
+          : Uint8List.sublistView(jpeg, segment.payload + 6, segment.end),
+      values,
+    ),
+  );
+}
+
 /// The date and offset tags of [jpeg] that it has, by exiftool name.
 /// Throws a [FormatException] when it is no JPEG.
 Map<String, String> readJpegDates(Uint8List jpeg) {
@@ -409,6 +657,17 @@ Uint8List writeJpegDates(Uint8List jpeg, Map<String, String> tags) {
         : Uint8List.sublistView(jpeg, segment.payload + 6, segment.end),
     tags,
   );
+  return _withExif(jpeg, segments, segment, tiff);
+}
+
+// [jpeg] with [tiff] as its EXIF block, in the place of the one it has
+// ([segment]) or as a new segment.
+Uint8List _withExif(
+  Uint8List jpeg,
+  List<_Segment> segments,
+  _Segment? segment,
+  Uint8List tiff,
+) {
   final block = [..._exifHeader, ...tiff];
   if (block.length + 2 > 0xFFFF) {
     throw const FormatException('The EXIF block would pass 64 KB');

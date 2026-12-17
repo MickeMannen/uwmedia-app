@@ -507,9 +507,13 @@ class _TagEditorPageState extends State<TagEditorPage> {
                     : null,
                 child: const Text('Update All (DJI)'),
               ),
-              FilledButton(
-                onPressed: idle ? c.writeTags : null,
-                child: const Text('Write to File'),
+              Tooltip(
+                message: c.currentReadOnly ? rawReadOnlyText : '',
+                child: FilledButton(
+                  key: const ValueKey('write tags'),
+                  onPressed: idle && !c.currentReadOnly ? c.writeTags : null,
+                  child: const Text('Write to File'),
+                ),
               ),
             ],
           ),

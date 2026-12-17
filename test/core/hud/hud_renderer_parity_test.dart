@@ -58,7 +58,8 @@ void main() {
         )
         // This app's own overlays are not in the Python app, so not in
         // its fixture either (simple_overlays_test.dart and
-        // tusa_overlays_test.dart have them).
+        // tusa_overlays_test.dart have them, and
+        // halcyon_overlays_test.dart).
         .where((page) => !isOwnTemplate(page))
         .toSet();
     // A page with variants has a shared base that is no page of its own.

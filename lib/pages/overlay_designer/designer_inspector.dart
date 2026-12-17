@@ -450,6 +450,7 @@ class DesignerInspector extends StatelessWidget {
           'ascent_chevrons',
           'notice',
           'tank_switch_arrows',
+          'depth_meter',
         }.contains(kind) ||
         (kind == 'badge' && sel['style'] == 'box');
     final style = '${sel['style']}';
@@ -457,6 +458,7 @@ class DesignerInspector extends StatelessWidget {
       'tissue_bar' => 'tissue bar',
       'ascent_chevrons' => 'ascent chevrons',
       'segment_bar' => 'segment bar',
+      'depth_meter' => 'depth meter',
       _ => kind,
     };
     final fields = c.availableFields;
@@ -779,6 +781,37 @@ class DesignerInspector extends StatelessWidget {
           ]),
         if (kind == 'tank_icon') _tankIcon(sel, style),
         if (gauge) _gauge(sel, arc: kind == 'arc'),
+        if (kind == 'depth_meter')
+          _Section('Depth meter', [
+            _num('Number size', 'font_size', sel),
+            _color('Color', 'color', sel),
+            _color('Track', 'track_color', sel),
+            _num('Marker', 'marker_size', sel),
+            _choice(
+              'Numbers',
+              'side',
+              sel['side'],
+              const ['left', 'right'],
+              const ['Left', 'Right'],
+            ),
+            _num(
+              'Deepest',
+              'range_max',
+              sel,
+              tooltip:
+                  'The depth at the foot of the scale, in metres; 0 takes '
+                  "the dive's greatest depth and a tenth more",
+            ),
+            _num(
+              'Step',
+              'tick_step',
+              sel,
+              tooltip:
+                  'The depth between two ticks, in the unit shown; 0 lets '
+                  'the scale choose',
+            ),
+            _check('Dive time under the scale', 'time', sel['time']),
+          ]),
         if (kind == 'tissue_bar')
           _Section('Tissue bar', [
             _choice(

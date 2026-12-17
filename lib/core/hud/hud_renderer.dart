@@ -1087,6 +1087,8 @@ class _Pass {
           drawArc(elem, gaugeValue(elem, waypoint, waypoints));
         case 'segment_bar':
           drawSegmentBar(elem, gaugeValue(elem, waypoint, waypoints));
+        case 'depth_meter':
+          drawDepthMeter(elem, waypoint, waypoints);
         case 'ascent_chevrons':
           drawAscentChevrons(elem, waypoint, waypoints);
         default:
@@ -2432,6 +2434,144 @@ class _Pass {
         color = valueColor;
       }
       span(segStart, litEnd, color);
+    }
+  }
+
+  // --- depth meter ---
+
+  /// An upright depth scale (this app's own, spec §10.164): the track
+  /// from the surface at its top to the dive's greatest depth and a tenth
+  /// more at its foot, a tick and its number every step, and a marker at
+  /// the depth now: a triangle beside the track and a line across it.
+  /// `side` puts the numbers at the right (the marker at the left) or the
+  /// other way round; `fill_color` lights the track from the surface down
+  /// to the depth now; `time: true` writes the dive time under the scale.
+  /// Without a depth the scale is drawn and the marker is not.
+  void drawDepthMeter(
+    Map<String, dynamic> elem,
+    Waypoint? waypoint,
+    List<Waypoint>? waypoints,
+  ) {
+    final scale = skin.scale;
+    final (w, h, marker) = depthMeterGeometry(elem);
+    final x0 = absX(elem);
+    final y0 = absY(elem);
+    final wPx = _max(2, _round(w * scale));
+    final hPx = _max(8, _round(h * scale));
+    final markerPx = _max(4, _round(marker * scale));
+    final line = _max(1, _round(1.5 * scale));
+    final gap = _max(1, _round(2 * scale));
+    final tickLen = _max(2, _round(w * 0.6 * scale));
+    final labelGap = _max(2, _round(w * 0.5 * scale));
+    final numbersLeft = elem['side'] == 'left';
+
+    double? greatest;
+    for (final wp in waypoints ?? const <Waypoint>[]) {
+      final d = wp.depth;
+      if (d != null && (greatest == null || d > greatest)) {
+        greatest = d;
+      }
+    }
+    greatest ??= waypoint?.maxDepth ?? waypoint?.depth;
+    final range = depthMeterRange(elem, greatest);
+    int yAt(double metres) =>
+        y0 + _round((metres / range).clamp(0.0, 1.0) * hPx);
+
+    final color = hexRgb('${_get(elem, 'color', '#FFFFFF')}');
+    final markerColor = hexRgb(
+      '${_get(elem, 'marker_color', _get(elem, 'color', '#FFFFFF'))}',
+    );
+    rect(
+      x0,
+      y0,
+      x0 + wPx,
+      y0 + hPx,
+      hexRgb('${_get(elem, 'track_color', '#303030')}'),
+    );
+    final depth = waypoint?.depth;
+    final yNow = depth == null ? null : yAt(depth);
+    final fill = elem['fill_color'];
+    if (yNow != null && truthy(fill) && yNow > y0) {
+      rect(x0, y0, x0 + wPx, yNow, hexRgb('$fill'));
+    }
+
+    // The ticks and their numbers, in the display's unit.
+    final font = fonts.get(
+      _max(6, _round(_number(elem, 'font_size', 16) * scale)),
+      elem['font_family'],
+      elem['font_weight'],
+    );
+    final labels = elem['tick_labels'] != false;
+    final rangeShown = u.depth(range, units);
+    for (final tick in depthMeterTicks(
+      rangeShown,
+      depthMeterStep(elem, rangeShown),
+    )) {
+      final y = yAt(u.depthToMetres(tick, units));
+      final top = y - line ~/ 2;
+      if (numbersLeft) {
+        rect(x0 - tickLen, top, x0, top + line, color);
+      } else {
+        rect(x0 + wPx, top, x0 + wPx + tickLen, top + line, color);
+      }
+      if (!labels) {
+        continue;
+      }
+      final label = pyFormatFixed(tick, tick == tick.roundToDouble() ? 0 : 1);
+      final (left, inkTop, right, inkBottom) = font.getbbox(label);
+      text(
+        numbersLeft
+            ? x0 - tickLen - labelGap - right
+            : x0 + wPx + tickLen + labelGap - left,
+        y - (inkTop + inkBottom) / 2,
+        label,
+        font,
+        color,
+      );
+    }
+
+    if (yNow != null) {
+      // The marker on the side without numbers, its tip at the track.
+      final tip = numbersLeft ? x0 + wPx + gap : x0 - gap;
+      final base = numbersLeft ? tip + markerPx : tip - markerPx;
+      polygon([
+        (base.toDouble(), yNow - markerPx / 2),
+        (tip.toDouble(), yNow.toDouble()),
+        (base.toDouble(), yNow + markerPx / 2),
+      ], markerColor);
+      rect(x0, yNow - line, x0 + wPx, yNow + line, markerColor);
+    }
+
+    if (truthy(elem['time']) && waypoint != null) {
+      final timeFont = fonts.get(
+        _max(
+          6,
+          _round(
+            _number(
+                  elem,
+                  'time_font_size',
+                  _number(elem, 'font_size', 16) * 1.5,
+                ) *
+                scale,
+          ),
+        ),
+        elem['font_family'],
+        elem['font_weight'],
+      );
+      final value = formatTelemetryValue(
+        'dive_time',
+        waypoint.diveTime ?? waypoint.timeSinceStart,
+        units,
+        ctx.rule('display'),
+      );
+      final (left, inkTop, right, _) = timeFont.getbbox(value);
+      text(
+        x0 + wPx / 2 - (left + right) / 2,
+        y0 + hPx + markerPx / 2 + gap * 2 - inkTop,
+        value,
+        timeFont,
+        color,
+      );
     }
   }
 

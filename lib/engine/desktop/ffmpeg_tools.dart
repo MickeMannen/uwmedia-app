@@ -174,6 +174,11 @@ class FfmpegTools {
     return out;
   }
 
+  /// The codec of the file's first sound stream; empty for a file
+  /// without sound (or one that cannot be asked).
+  Future<String> audioCodec(String path) async =>
+      firstProbeLine(await _probe(probeAudioCodecArgs(path)));
+
   /// The length of the file in seconds.
   Future<double> duration(String path) async {
     final seconds = parseDuration(await _answer(probeDurationArgs(path), path));

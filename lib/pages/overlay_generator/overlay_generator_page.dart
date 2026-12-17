@@ -297,6 +297,7 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
               return;
             }
             setState(() => controller = made);
+            _customPath.text = made.customPathText;
             made
               ..addListener(_runWatch)
               ..loadLogChoices();

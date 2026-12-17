@@ -29,6 +29,8 @@ const trueSizeReferenceMm = 81.0;
 const bundledPictureWidthsMm = <String, double>{
   'garmin/x50i': 98.3,
   'garmin/mk3i': 62,
+  // The handset is 94.4 x 63 x 19.8 mm (owner, 2026-12-16).
+  'halcyon/symbios': 94.4,
   'shearwater/perdix_2': 81,
   'shearwater/perdix_3': 81,
   'shearwater/petrel': 83,

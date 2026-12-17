@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/metadata/tag_editor.dart';
 import 'package:uwmedia_app/engine/media_file_dates.dart';
 import 'package:uwmedia_app/engine/media_library.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
@@ -18,6 +19,7 @@ import 'package:uwmedia_app/pages/shared/save_to.dart';
 import 'package:uwmedia_app/pages/tag_editor_lite/tag_editor_lite_controller.dart';
 import 'package:uwmedia_app/pages/tag_editor_lite/tag_editor_lite_page.dart';
 
+import '../core/metadata/raw_dates_test.dart' show tiff;
 import '../helpers/tools.dart';
 
 const _sony = 'test/fixtures/media/photo/jpeg_3x2_2mp.jpg';
@@ -166,6 +168,28 @@ void main() {
     await c.saveCopies('Trip');
     expect(c.status, 'Nothing changed to save.');
     c.dispose();
+  });
+
+  test("a camera's RAW file is shown with its date, and never changed "
+      '(spec §10.194)', () async {
+    final raw = p.join(tmp.path, 'picked', 'DSC09702.ARW');
+    File(raw).writeAsBytesSync(tiff(offset: '+08:00'));
+    library.picked = [photo, raw];
+    final c = make();
+    await c.pick();
+    expect(c.items.map((i) => i.name), ['DSC0001.JPG', 'DSC09702.ARW']);
+    final item = c.items[1];
+    expect(item.readOnly, isTrue);
+    expect(item.error, isNull);
+    expect(liteDateText(item.local), '2026:12:09 08:56:15');
+    expect(item.offset, 480);
+    expect(item.tags['EXIF:Model'], 'ILCE-6700');
+    // Its date is not set, and a shift of all passes it over.
+    expect(c.setDate(1, '2026:12:09 09:00:00', null), rawReadOnlyText);
+    expect(c.shiftAll(1, 0, null), isNull);
+    expect(c.items[0].pending, isNotNull);
+    expect(item.pending, isNull);
+    expect(c.status, startsWith('1 file(s) shifted'));
   });
 
   test('an offset kept as it is; a second pick; files without dates', () async {

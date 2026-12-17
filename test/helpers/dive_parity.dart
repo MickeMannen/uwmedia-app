@@ -39,9 +39,16 @@ const _floatFields = [
 ///
 /// The deliberate differences from Python (spec §10.8) are counted, not
 /// hidden: a waypoint whose depth or temperature is `null` in the port
-/// where Python has its 0.0 default, and a tank without a reading. Returns
+/// where Python has its 0.0 default, and a tank without a reading; and
+/// (spec §10.198) a SAC where Python has a gap after its first SAC. Returns
 /// how many of each there were.
-({int depthless, int templess, int pressureless, int zeroDefaults})
+({
+  int depthless,
+  int templess,
+  int pressureless,
+  int zeroDefaults,
+  int sacGapsFilled,
+})
 expectDiveMatchesPython(
   Dive dive,
   Map<String, dynamic> want, {
@@ -68,6 +75,8 @@ expectDiveMatchesPython(
   var templess = 0;
   var pressureless = 0;
   var zeroDefaults = 0;
+  var sacSeen = false;
+  var sacGapsFilled = 0;
   for (var w = 0; w < gotWaypoints.length; w++) {
     final gotWp = gotWaypoints[w];
     final wantWp = Map<String, dynamic>.of(wantWaypoints[w]);
@@ -82,6 +91,17 @@ expectDiveMatchesPython(
         wantWp.remove(field);
         zeroDefaults += 1;
       }
+    }
+    if (wantWp.containsKey('pressure_sac')) {
+      sacSeen = true;
+    } else if (sacSeen && gotWp.containsKey('pressure_sac')) {
+      // A gap in the SAC of an unevenly sampled log, which the port
+      // fills and Python leaves empty (spec §10.198).
+      gotWp.remove('pressure_sac');
+      if (!wantWp.containsKey('air_remaining')) {
+        gotWp.remove('air_remaining');
+      }
+      sacGapsFilled += 1;
     }
     for (final name in _floatFields) {
       final wantValue = wantWp.remove(name) as num?;
@@ -145,5 +165,6 @@ expectDiveMatchesPython(
     templess: templess,
     pressureless: pressureless,
     zeroDefaults: zeroDefaults,
+    sacGapsFilled: sacGapsFilled,
   );
 }

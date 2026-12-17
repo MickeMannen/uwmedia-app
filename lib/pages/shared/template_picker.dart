@@ -143,14 +143,17 @@ class TemplatePicker extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The templates listed again after a save in the Overlay Designer, and
-  /// the first brand picked (Python's `reloadTemplates`).
+  /// The templates listed again after a save in the Overlay Designer or
+  /// a user overlay removed. The picker stays on its choice as far as it
+  /// is still there ([restore]; Python's `reloadTemplates` went to the
+  /// first brand: roadmap v0.3.0 M1).
   void reload() {
+    final kept = choice;
     final list = relist;
     if (list != null) {
       templates = list();
     }
-    reset();
+    restore(kept);
   }
 
   /// The first brand and its first choices.

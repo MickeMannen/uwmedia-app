@@ -93,6 +93,7 @@ class SaveToButton extends StatefulWidget {
     this.folders = const PlatformResultFolders(),
     this.albums = photoAlbums,
     this.enabled = true,
+    this.line = false,
   });
 
   final ConfigStore config;
@@ -103,6 +104,10 @@ class SaveToButton extends StatefulWidget {
 
   /// Off during a run.
   final bool enabled;
+
+  /// One row: the button "Save to" with where the results go beside
+  /// it, in place of the button with its line under it.
+  final bool line;
 
   @override
   State<SaveToButton> createState() => _SaveToButtonState();
@@ -173,15 +178,42 @@ class _SaveToButtonState extends State<SaveToButton> {
             child: const Text(saveToFolderChoice),
           ),
         ],
-        builder: (context, menu, _) => OutlinedButton.icon(
-          icon: const Icon(Icons.save_alt_outlined),
-          label: const Text(saveToLabel),
-          onPressed: widget.enabled
+        builder: (context, menu, _) {
+          final open = widget.enabled
               ? () => menu.isOpen ? menu.close() : menu.open()
-              : null,
-        ),
+              : null;
+          return widget.line
+              ? Row(
+                  spacing: 10,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('save to line'),
+                      icon: const Icon(Icons.save_alt_outlined, size: 18),
+                      label: const Text('Save to'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: open,
+                    ),
+                    Expanded(
+                      child: Text(
+                        saveToText(_folder, _album),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                )
+              : OutlinedButton.icon(
+                  icon: const Icon(Icons.save_alt_outlined),
+                  label: const Text(saveToLabel),
+                  onPressed: open,
+                );
+        },
       ),
-      Text(saveToText(_folder, _album), style: const TextStyle(fontSize: 12)),
+      if (!widget.line)
+        Text(saveToText(_folder, _album), style: const TextStyle(fontSize: 12)),
     ],
   );
 }

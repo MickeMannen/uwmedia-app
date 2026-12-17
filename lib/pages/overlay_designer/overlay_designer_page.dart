@@ -406,6 +406,31 @@ class _OverlayDesignerPageState extends State<OverlayDesignerPage> {
     ],
   );
 
+  // The width a dropdown needs to show the longest of [names] whole
+  // (owner, 2026-12-16: the depth meters' names were cut off; spec
+  // §10.199 d), between [least] and [most].
+  double _fitted(
+    Iterable<String> names, {
+    required double least,
+    required double most,
+  }) {
+    final style = DefaultTextStyle.of(context).style;
+    final scaler = MediaQuery.textScalerOf(context);
+    var widest = 0.0;
+    for (final name in names) {
+      final painter = TextPainter(
+        text: TextSpan(text: name, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      widest = painter.width > widest ? painter.width : widest;
+      painter.dispose();
+    }
+    // The arrow and some air beside the text.
+    return (widest + 40).clamp(least, most);
+  }
+
   Widget _cascade(DesignerController c) => Wrap(
     spacing: 12,
     runSpacing: 4,
@@ -419,7 +444,13 @@ class _OverlayDesignerPageState extends State<OverlayDesignerPage> {
           c.computerChoices,
           c.selectComputer,
         ),
-      _combo('Page', c.selectedPage, c.pageChoices, c.selectPage, width: 170),
+      _combo(
+        'Page',
+        c.selectedPage,
+        c.pageChoices,
+        c.selectPage,
+        width: _fitted(c.pageChoices.keys, least: 170, most: 340),
+      ),
       if (c.variantChoices.isNotEmpty)
         _combo(
           'Variant',
@@ -1092,6 +1123,7 @@ const _addKinds = {
   'tank_switch_arrows': 'Tank switch arrows',
   'arc': 'Arc gauge',
   'segment_bar': 'Segment bar',
+  'depth_meter': 'Depth meter',
 };
 
 // The kinds the dialog's field picker is shown for.
@@ -1133,6 +1165,10 @@ class _AddElementDialogState extends State<_AddElementDialog> {
           'by the field over Range min - max (raw units: seconds for NDL / '
           'TTS, bar for a tank, m/min for the ascent rate). Put its label '
           'and value inside as text elements.',
+    'depth_meter' =>
+      "An upright depth scale from the surface to the dive's greatest "
+          'depth and a tenth more, with a marker at the depth now; the '
+          'dive time can stand under it.',
     'segment_bar' =>
       'Vertical stack of segments lit from the bottom by the field over '
           "Range min - max (Suunto's ascent bar: 5 segments, 0-10 m/min, one "

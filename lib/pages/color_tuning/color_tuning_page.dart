@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_params.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/engine/media_library.dart';
@@ -29,10 +30,20 @@ typedef PickImage = Future<String?> Function(String initialDirectory);
 Future<String?> _systemPickImage(String initialDirectory) async =>
     (await fs.openFile(
       initialDirectory: initialDirectory,
-      acceptedTypeGroups: const [
+      acceptedTypeGroups: [
         fs.XTypeGroup(
           label: 'Images',
-          extensions: ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp'],
+          extensions: [
+            'jpg',
+            'jpeg',
+            'png',
+            'tif',
+            'tiff',
+            'bmp',
+            'webp',
+            // Cameras' RAW files (spec §10.179).
+            for (final ending in rawExtensions) ending.substring(1),
+          ],
         ),
       ],
     ))?.path;

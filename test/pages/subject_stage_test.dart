@@ -400,9 +400,41 @@ void main() {
     // The whole picture as shot: no window.
     s.setShape(ShareShape.asShot);
     expect(s.window, isNull);
+    final rest = s.restAt;
     s.moveWindow(0.1, 0.1);
-    expect(s.restAt, 1);
+    expect(s.restAt, rest);
     s.dispose();
+  });
+
+  test('another size or shape keeps the window on its spot of the picture '
+      '(spec §10.163)', () {
+    // Where it rests.
+    final s = windowed()..moveWindow(0.1, 0);
+    expect(s.window!.center.dx, closeTo(0.6, 1e-3));
+    s.setWindowSize(0.5);
+    expect(s.window!.center.dx, closeTo(0.6, 1e-3));
+    expect(s.window!.center.dy, closeTo(0.5, 1e-3));
+    s.setShape(ShareShape.portraitCropped);
+    expect(s.window!.center.dx, closeTo(0.6, 1e-3));
+    s.dispose();
+
+    // A keyframe set by hand, and the place between two.
+    final k = windowed()
+      ..setWindowSize(0.5)
+      ..centreWindowOn(0.3, 0.4, keyframe: true);
+    expect(k.track.keyframes.single.byHand, isTrue);
+    final before = k.window!.center;
+    expect(before.dx, closeTo(0.3, 1e-3));
+    expect(before.dy, closeTo(0.4, 1e-3));
+    k.setWindowSize(0.8);
+    expect(k.window!.center.dx, closeTo(0.3, 2e-3));
+    expect(k.window!.center.dy, closeTo(0.4, 2e-3));
+    // As far as the edges allow: the largest square has no room up and
+    // down.
+    k.setWindowSize(1);
+    expect(k.window!.center.dx, closeTo(0.3, 2e-3));
+    expect(k.window!.center.dy, closeTo(0.5, 1e-3));
+    k.dispose();
   });
 
   testWidgets('keyframes: added where the video stands, moved, removed', (

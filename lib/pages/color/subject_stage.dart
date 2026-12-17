@@ -41,7 +41,8 @@ abstract interface class FramePlayer {
 /// time the clock has come to (never less than a frame of [fps] on from
 /// the one before): what plays where the engine has no player, with
 /// fewer frames the slower a frame comes. From [from] up to [until]
-/// seconds, while [live] says so.
+/// seconds, while [live] says so. At [speed] times the clock (2 plays
+/// twice as fast).
 Stream<(double, RgbImage)> grabbedFrames(
   Future<RgbImage?> Function(double seconds, int width, int height) frameAt, {
   required double from,
@@ -50,6 +51,7 @@ Stream<(double, RgbImage)> grabbedFrames(
   required int width,
   required int height,
   required bool Function() live,
+  double speed = 1,
 }) async* {
   final watch = Stopwatch()..start();
   var at = from;
@@ -59,7 +61,7 @@ Stream<(double, RgbImage)> grabbedFrames(
       return;
     }
     yield (at, frame);
-    at = math.max(at + 1 / fps, from + watch.elapsedMicroseconds / 1e6);
+    at = math.max(at + 1 / fps, from + watch.elapsedMicroseconds / 1e6 * speed);
   }
 }
 
@@ -234,18 +236,47 @@ class SubjectStage extends ChangeNotifier {
     if (value == _shape || !shapes.contains(value)) {
       return;
     }
-    _shape = value;
-    // Another shape's window is another window: the largest again.
-    _windowSize = 1;
-    // The followed keyframes are for the window's size: made again.
-    _applyFollowed();
+    _resized(() {
+      _shape = value;
+      // Another shape's window is another window: the largest again.
+      _windowSize = 1;
+    });
     notifyListeners();
   }
 
   void setWindowSize(double value) {
-    _windowSize = value.clamp(minCropSize, 1.0);
-    _applyFollowed();
+    _resized(() => _windowSize = value.clamp(minCropSize, 1.0));
     notifyListeners();
+  }
+
+  // The window's width and height, fractions of the picture; the whole
+  // picture when all of it is kept.
+  // (From the window's own size, not from a rectangle's edges, whose
+  // difference is rounded with where the window stands.)
+  (double, double) get _windowShare {
+    final crop = shapeCrop(_shape, width, height, size: _windowSize);
+    return crop == null ? (1, 1) : (crop.width / width, crop.height / height);
+  }
+
+  // The window given another shape or size by [change]: where it rests
+  // and its keyframes stay on their spots of the picture (spec §10.163),
+  // and the followed keyframes are made again for the window's size.
+  void _resized(void Function() change) {
+    final (oldW, oldH) = _windowShare;
+    change();
+    final (newW, newH) = _windowShare;
+    final (at, atY) = cropPlaceKept(
+      _restAt,
+      _restAtY,
+      oldW: oldW,
+      oldH: oldH,
+      newW: newW,
+      newH: newH,
+    );
+    _restAt = at;
+    _restAtY = atY;
+    _track = _track.keptFor(oldW: oldW, oldH: oldH, newW: newW, newH: newH);
+    _applyFollowed();
   }
 
   void setSmoothness(double value) {
@@ -464,15 +495,15 @@ class SubjectStage extends ChangeNotifier {
   // that side go with them: the subject is followed again there (spec
   // §10.155).
   void _applyFollowed({double? from, FollowWay? way}) {
-    final now = window;
-    if (_followed.isEmpty || now == null) {
+    if (_followed.isEmpty || window == null) {
       return;
     }
+    final (windowWidth, windowHeight) = _windowShare;
     _track = trackWithFollowed(
       _track,
       _followed,
-      windowWidth: now.width,
-      windowHeight: now.height,
+      windowWidth: windowWidth,
+      windowHeight: windowHeight,
       replaced: from == null
           ? null
           : (t) =>

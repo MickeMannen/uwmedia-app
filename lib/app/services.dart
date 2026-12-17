@@ -59,8 +59,11 @@ class Capabilities {
     this.movingCrop = true,
     this.subjectTracker = false,
     this.framePlayer = false,
+    this.quickFrames = false,
     this.updateCheck = true,
     this.shareSheet = false,
+    this.engineJoins = false,
+    this.engineFades = false,
     bool? externalTools,
   }) : externalTools = externalTools ?? desktop,
        nativeFrames = nativeFrames ?? nativeVideo;
@@ -79,9 +82,15 @@ class Capabilities {
     movingCrop: true,
     subjectTracker: Platform.isMacOS || Platform.isIOS,
     framePlayer: Platform.isIOS,
+    // Android's exact frame is decoded from the key frame before it,
+    // seconds for a 4K clip; its retriever gives the key frame at once.
+    quickFrames: Platform.isAndroid,
     // The phones only (owner, 2026-12-02, after the Mac's test: no
     // sharing from the desktop apps).
     shareSheet: Platform.isIOS || Platform.isAndroid,
+    // The Apple engine and Android's join parts; only Apple's fades.
+    engineJoins: Platform.isMacOS || Platform.isIOS || Platform.isAndroid,
+    engineFades: Platform.isMacOS || Platform.isIOS,
     externalTools:
         (Platform.isMacOS || Platform.isWindows || Platform.isLinux) &&
         !(storeBuild && Platform.isMacOS),
@@ -97,6 +106,16 @@ class Capabilities {
   /// (`docs/0.2_fixing.md` FIX11): the phones. On a computer a file to
   /// send is shown in its folder.
   final bool shareSheet;
+
+  /// Whether the system's own media engine joins the parts of a video
+  /// (spec §10.167), and whether it fades one into the next.
+  final bool engineJoins;
+  final bool engineFades;
+
+  /// Whether several parts of a video are written as one here: by
+  /// ffmpeg where it is, else by the engine. And whether with a fade.
+  bool get partsJoined => externalTools || engineJoins;
+  bool get partsFaded => externalTools || engineFades;
 
   final bool desktop;
 
@@ -149,6 +168,11 @@ class Capabilities {
   /// engine does; Android's gives a frame at a time, so a video plays
   /// with fewer frames there. (The desktops play by ffmpeg.)
   final bool framePlayer;
+
+  /// Whether the phone's engine has a quick frame beside the exact one
+  /// (the key frame nearest by, spec §10.184): Android's, whose exact
+  /// frame is slow. Shown while the mark of a video is dragged.
+  final bool quickFrames;
 
   /// ffmpeg and exiftool as programs the app starts: every desktop
   /// build but the Mac App Store's ([storeBuild]), which has only the

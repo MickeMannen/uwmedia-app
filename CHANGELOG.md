@@ -4,6 +4,120 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [Unreleased]
+
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- Color, Overlay Generator on iPhone, Android and the Mac App Store version: a photo's result now keeps the camera, the lens and the exposure details (shutter time, aperture, ISO, focal length) of the original, not only its date. This holds for RAW photos too.
+- Tag Editor: RAW photos are now listed, so you can see their date and camera. They are shown only: a RAW file is never changed, and the batch actions skip them and say how many.
+- Overlays: the Halcyon Symbios Handset, with its main screen, detailed screen, info screen, depth chart and bottom timer, and the two-tank versions for sidemount. Its screens are made from the manual; the compass and the list of deco stops are left out, as a dive log does not hold them.
+- Color: a page of its own for a video, "Video…" under the preview (on
+  a phone the tab "Edit"). The
+  picture across the whole page, a timeline with small pictures of the
+  video and the dive's depth drawn over them, a zoom for long videos,
+  and buttons to step a frame at a time: easier to find a place than in
+  the small preview.
+- Color, the Video page: a part is made with "Mark". Press it where
+  the part starts and again where it ends (or the other way round); the
+  timeline shows the place marked and what the part would keep. Inside
+  a part the button is "Split". "Undo" forgets a place marked.
+- Android, Color: the picture follows the mark of a video while it is
+  dragged (a quick frame first, the exact one when the mark rests); it
+  lagged well behind the finger.
+- Color, the Video page on a phone: two fingers on the timeline zoom it,
+  and with the phone on its side the picture fills the screen, with the
+  timeline under it. Upright, every button has a place of its own and
+  is greyed when it has nothing to do, so none moves while you play and
+  mark.
+- Color, videos: several parts of one video written as one video. On the
+  Video page a part is added, split or removed at the mark, each part
+  can follow its own subject (the steps open inside the page), and the
+  parts are joined with a plain cut
+  or a short fade. "Play the result" plays them one after the
+  other. On a computer the parts are also listed beside the picture, and
+  a click on one goes to it. The window's close button there goes
+  back to the Color page instead of closing the app. On every system; on Android the parts are joined with a cut
+  only.
+- Color: cameras' RAW photos (Sony ARW, Canon CR2, Nikon NEF, Fujifilm
+  RAF, Olympus ORF, Panasonic RW2, Pentax PEF, DNG) open as photos and
+  are written as JPEG; the RAW file is never changed. On a Mac and an
+  iPhone the system develops the RAW data, on Windows and Linux the
+  LibRaw library shipped with the app (it does not straighten the
+  lens's distortion); on Android the camera's own JPEG inside the file
+  is used for now, and the run says so. Where the RAW data is
+  developed, the white balance is the app's own, set on the RAW data
+  and not on the finished picture.
+  Color Tuning, the Overlay Designer's background and the Overlay
+  Generator take RAW photos too.
+- Color, Overlay Generator: of a RAW + JPEG pair (two files of one name
+  from a camera set to save both) one is taken: the RAW file where the RAW
+  data is developed, the JPEG on Android for now. The run says
+  which was left out. A RAW photo picked from Photos is taken as RAW
+  where Photos offers it.
+- Settings: "RAW photos", where the RAW data is developed: develop a RAW photo
+  with the app's own white balance (as before) or with the camera's.
+- Dive Logs: "Subsurface's cloud", a new place to fetch dives from. Give
+  the mail address and the password of your Subsurface "Cloud storage"
+  account once, and "Fetch" brings your log as it is there. The account
+  is kept in the system's store for secrets, and the app only reads
+  from the cloud.
+- Settings (Mac, Windows, Linux): "Video format", what the Color page
+  writes its videos as. H.265 (HEVC) as before, H.264 for a video that
+  must play everywhere (with a higher bit rate, so the picture is as
+  good), or ProRes 422 for a video you go on to edit, in a MOV file.
+- Overlays: a depth meter, an upright scale from the surface to the
+  dive's greatest depth with a clear marker at the depth now, made for
+  the edge of a portrait video. Four come with the app under Generic,
+  "Depth meter": at the left or the right edge, with or without the
+  dive time under the scale. In the Overlay Designer it is a new kind
+  of element to add to any overlay.
+- Overlays: a strip along the left or the right edge of a portrait
+  video, the height of the picture: the depth, a scale down to the
+  dive's greatest depth with a marker at the depth now, then the dive
+  time, NDL or stop, temperature and tank pressure. Under Generic,
+  "Depth meter".
+
+### Changed
+- Color on iPhone and Android: a new page. "Select media" at the top chooses your photos and videos. The picture stays in view, with one tool at a time under it: Color (a small picture of each choice: Off, Auto, the stronger "vivid", and your own profiles), Overlays, Crop and Size, and "Edit" opens the Video page for one video, where its parts are set and a subject is followed. The dive and the clock offset open from the line under the picture, and the button at the foot says what it does ("Save 12 files"). Under a video there is one play button and a timeline with small pictures of the video and the dive's depth; a part of the video is set under "Edit".
+- Color: less text on the page, most of all on a phone. On a computer the button to follow a subject is named "Follow" and stands beside the picture's shape, and the lines on how to zoom and on what happens to the originals are now behind an info mark (tap it, or hold the pointer over it).
+- Overlays, Halcyon Symbios: two screens for rebreather dives, "CCR Main Screen" (the mode CC or BO, the gas, and the pO2 in place of the tank pressure) and "CCR Detailed Screen" (the three pO2 sensors, the setpoint, the diluent's and the oxygen's pressure with their bars). The heading and the second time to the surface are left out.
+- Color: with a RAW + JPEG pair among the chosen files, the line under the source now says which of the two is taken ("2 photos found. RAW + JPEG pair detected, RAW is used"). Before, only the run's log said it.
+- Color: the line under the source says how many of the chosen photos are RAW ("1 RAW photo found", "5 photos (2 RAW) found"), also after a pick from Photos, whose own window does not mark RAW.
+- Color and the Video page: a new bar to play a video from, with a large Play button, round buttons to step a frame back and on, the time shown large, and a choice of speed (half, normal, twice). On the Video page "Original" shows the video without the colour correction.
+- Color and the Video page: the overlays and watermarks are now shown while a video plays, with the dive's values following the video. "Overlays" on the player bar switches them off while playing.
+
+- Overlay Generator: the overlay picker remembers what it stands on
+  (brand, computer, page, tank setup, and "Custom…" with its file) the
+  next time the app is started, also when nothing was added; and it
+  stays on its choice after a save in the Overlay Designer instead of
+  jumping to the first brand. The Color page's picker stays too.
+
+### Fixed
+
+- Overlays: SAC, VSAC and the gas time no longer flash between a number and "--" (or "wait") with a dive log whose samples are not evenly spaced, such as Subsurface's export of a Garmin dive. In the preview and in the written video.
+- Overlay Designer: the "Page" list is as wide as its longest name, so the depth meters' names are no longer cut off.
+- Color, Overlay Generator: with a whole dive log in one large file
+  (Subsurface's export, or the fetch from its cloud) the preview and
+  each file of a run waited while the whole log was read again: a
+  minute on a phone with 555 dives. Only the matched dive is read now.
+- Dive Logs: a log that holds two dives starting at the same second (the
+  same dive kept twice, as Subsurface does for two computers) stopped the
+  page from being drawn. Both dives are listed now.
+- Color, videos: the colour no longer swings when something colourful
+  passes the camera. A school of yellow fish in front of open water
+  could turn the water dark for a few seconds; now one odd moment is
+  ignored and a real change of light or depth is followed smoothly
+  over some seconds. For every profile.
+- Color: dragging the picture after "Follow a subject…" moves the
+  window's whole way, so the subject can be put a little off the
+  middle through the whole video; before, the drag did nothing that
+  could be seen.
+- Color and "Follow a subject…": a crop window you placed by hand stays
+  on the same spot of the picture when you zoom or change its shape;
+  before, it slid away from what you had put it on.
+
 ## [0.2.8] - 2026-12-14
 
 No changes to the app since 0.2.7. The first full release since 0.2.5:

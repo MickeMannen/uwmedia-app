@@ -28,6 +28,7 @@ import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
+import 'package:uwmedia_app/pages/color/video_page.dart';
 import 'package:uwmedia_app/pages/convertion/convertion_controller.dart';
 import 'package:uwmedia_app/pages/convertion/convertion_page.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_controller.dart';
@@ -475,6 +476,85 @@ void main() {
       await _wait(tester, () => designer.hasDocument);
       await _settle(tester, seconds: 3);
       await _screen(tester, 'desktop-overlay-designer-garmin-mk3i.png');
+    }
+
+    // -- the player: the Color page and the Video page (spec §10.189) ---
+    // Not for the website: for looking at the bar a video is played
+    // from, on a wide window and a narrow one. LOG is any dive log.
+    if (_part == 'player') {
+      for (final (name, window) in [
+        ('wide', const Size(1280, 860)),
+        ('narrow', const Size(520, 900)),
+      ]) {
+        final made = services('player-$name', desktop: true);
+        await show(made, window);
+        final c = await _controller<ColorController>(tester, ColorPage);
+        await c.setSource(source.path);
+        await _wait(tester, () => c.previewImage != null && c.scrubEnabled);
+        c.colorChecked = true;
+        await c.scrubTo((c.scrubMaximum * 0.35).round());
+        await _settle(tester);
+        await _screen(tester, 'player-color-$name.png');
+        // Played with an overlay on it (spec §10.190): a picture of it,
+        // and how many pictures a second the page showed, with the
+        // overlays and without.
+        c.picker
+          ..selectBrand('garmin')
+          ..selectComputer('mk3i')
+          ..selectPage('main');
+        expect(await c.addPickedOverlay(), isTrue);
+        await _settle(tester);
+        for (final overlays in [true, false]) {
+          c.playOverlays = overlays;
+          await c.scrubTo(0);
+          var shown = 0;
+          void count() => shown++;
+          c.addListener(count);
+          final watch = Stopwatch()..start();
+          final going = c.play();
+          for (var i = 0; i < 30; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            await Future<void>.delayed(const Duration(milliseconds: 84));
+          }
+          final seconds = watch.elapsedMilliseconds / 1000;
+          final reached = c.scrubSeconds;
+          c.removeListener(count);
+          if (overlays) {
+            await _screen(tester, 'player-playing-$name.png');
+          }
+          await c.pausePlay();
+          await going;
+          debugPrint(
+            'played $name, overlays $overlays: '
+            '${(shown / seconds).toStringAsFixed(1)} pictures a second, '
+            '${reached.toStringAsFixed(2)} s of video in '
+            '${seconds.toStringAsFixed(2)} s',
+          );
+        }
+        c.playOverlays = true;
+        await _settle(tester, seconds: 1);
+        final open = find.byKey(const ValueKey('open video page'));
+        await tester.ensureVisible(open);
+        await tester.tap(open);
+        await _settle(tester, seconds: 3);
+        // The Video page is a route of its own, over the app's window:
+        // its own picture, at the test window's size.
+        final route = tester.renderObject<RenderRepaintBoundary>(
+          find
+              .ancestor(
+                of: find.byType(VideoPage),
+                matching: find.byType(RepaintBoundary),
+              )
+              .first,
+        );
+        final image = await route.toImage(pixelRatio: 2);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        File(p.join(_out, 'player-video-$name.png'))
+            .writeAsBytesSync(bytes!.buffer.asUint8List());
+        image.dispose();
+        await tester.tap(find.byKey(const ValueKey('video page done')));
+        await _settle(tester, seconds: 1);
+      }
     }
 
     // -- the Mac App Store: five screenshots ----------------------------

@@ -14,6 +14,7 @@ import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
 import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/hud_fonts.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/ttf_font.dart';
@@ -144,7 +145,7 @@ void main() {
                     )
                   : null,
               outputSize: OutputSize.original(cut, track: way),
-              parts: {clip: ?part},
+              parts: {if (part != null) clip: VideoParts.one(part)},
               hwAccel: false,
             ),
             heard,

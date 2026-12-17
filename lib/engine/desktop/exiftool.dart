@@ -18,6 +18,7 @@ import 'package:uwmedia_app/core/app_paths.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/exiftool_commands.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
@@ -30,6 +31,9 @@ const exiftoolMissingMessage =
     "page, or install ExifTool and ensure it's on your PATH.";
 
 /// The exiftool at [executable].
+/// What a write into a camera's RAW file is refused with.
+const rawNeverWrittenMessage = 'A RAW file is never changed';
+
 class Exiftool {
   Exiftool(this.executable, {this.configDir = userCacheDir});
 
@@ -157,6 +161,11 @@ class Exiftool {
   Future<void> setTags(String path, Map<String, Object?> tags) async {
     if (tags.isEmpty) {
       return;
+    }
+    // A camera's RAW file is never changed (spec §10.172, §10.192),
+    // whoever asks.
+    if (isRawPath(path)) {
+      throw const EngineException(rawNeverWrittenMessage);
     }
     final result = await execute(exiftoolSetTagsArgs(path, tags));
     if (result == null) {

@@ -1,0 +1,208 @@
+{
+  "manufacturer": "Generic",
+  "model": "Depth meter",
+  "hud_skin": {
+    "type": "shape",
+    "anchor": "MIDDLE_RIGHT",
+    "ref_offset_x": -16.0,
+    "ref_offset_y": 0.0,
+    "opacity": 0.55,
+    "width": 190,
+    "height": 1760,
+    "color": "#000000",
+    "corner_radius": 24,
+    "linked_elements": [
+      {
+        "id": "label_depth",
+        "field": "custom:DEPTH",
+        "rel_x": 0.5,
+        "rel_y": 0.0284,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle"
+      },
+      {
+        "id": "depth",
+        "field": "depth",
+        "rel_x": 0.5,
+        "rel_y": 0.0597,
+        "color": "#FFFFFF",
+        "font_size": 56,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 150,
+        "unit_suffix": true,
+        "unit_scale": 0.45,
+        "unit_dx": 0.0,
+        "unit_dy": 0.0,
+        "align_unit": true
+      },
+      {
+        "id": "meter",
+        "type": "depth_meter",
+        "field": "depth",
+        "rel_x": 0.6,
+        "rel_y": 0.108,
+        "width": 14,
+        "height": 900,
+        "font_size": 26,
+        "marker_size": 24,
+        "color": "#FFFFFF",
+        "track_color": "#5A5A5A",
+        "marker_color": "#FFD400",
+        "side": "left"
+      },
+      {
+        "id": "label_time",
+        "field": "custom:TIME",
+        "rel_x": 0.5,
+        "rel_y": 0.6705,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle"
+      },
+      {
+        "id": "time",
+        "field": "dive_time",
+        "rel_x": 0.5,
+        "rel_y": 0.7017,
+        "color": "#FFFFFF",
+        "font_size": 52,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 170
+      },
+      {
+        "id": "label_ndl_ndl",
+        "field": "custom:NDL",
+        "rel_x": 0.5,
+        "rel_y": 0.7614,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "hide_in_states": [
+          "deco"
+        ]
+      },
+      {
+        "id": "ndl_ndl",
+        "field": "ndl",
+        "rel_x": 0.5,
+        "rel_y": 0.7926,
+        "color": "#FFFFFF",
+        "font_size": 52,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 170,
+        "hide_in_states": [
+          "deco"
+        ]
+      },
+      {
+        "id": "label_ndl_stop",
+        "field": "custom:STOP",
+        "rel_x": 0.5,
+        "rel_y": 0.7614,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "hide_in_states": [
+          "normal",
+          "clear",
+          "safety_stop"
+        ]
+      },
+      {
+        "id": "ndl_stop",
+        "field": "deco_stop_depth",
+        "rel_x": 0.5,
+        "rel_y": 0.7926,
+        "color": "#FFFFFF",
+        "font_size": 52,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 150,
+        "unit_suffix": true,
+        "unit_scale": 0.45,
+        "unit_dx": 0.0,
+        "unit_dy": 0.0,
+        "hide_in_states": [
+          "normal",
+          "clear",
+          "safety_stop"
+        ],
+        "align_unit": true
+      },
+      {
+        "id": "label_temp",
+        "field": "custom:TEMP",
+        "rel_x": 0.5,
+        "rel_y": 0.8523,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle"
+      },
+      {
+        "id": "temp",
+        "field": "temp",
+        "rel_x": 0.5,
+        "rel_y": 0.8835,
+        "color": "#FFFFFF",
+        "font_size": 52,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 150,
+        "unit_suffix": true,
+        "unit_scale": 0.45,
+        "unit_dx": 0.0,
+        "unit_dy": 0.0,
+        "align_unit": true
+      },
+      {
+        "id": "label_tank",
+        "field": "custom:TANK",
+        "rel_x": 0.5,
+        "rel_y": 0.9432,
+        "color": "#9FD8F0",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle"
+      },
+      {
+        "id": "tank",
+        "field": "primary_tank_pressure",
+        "rel_x": 0.5,
+        "rel_y": 0.9727,
+        "color": "#FFFFFF",
+        "font_size": 52,
+        "scale": 1.0,
+        "align": "center",
+        "valign": "middle",
+        "max_width": 150,
+        "unit_suffix": true,
+        "unit_scale": 0.45,
+        "unit_dx": 0.0,
+        "unit_dy": 0.0,
+        "align_unit": true
+      }
+    ]
+  },
+  "design_width": 1080,
+  "design_height": 1920
+}

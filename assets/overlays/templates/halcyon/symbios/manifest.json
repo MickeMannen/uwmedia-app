@@ -1,0 +1,68 @@
+{
+  "manufacturer": "Halcyon",
+  "model": "Symbios Handset",
+  "pages": [
+    {
+      "id": "main",
+      "name": "Main Screen"
+    },
+    {
+      "id": "detail",
+      "name": "Detailed Screen"
+    },
+    {
+      "id": "info",
+      "name": "Info Screen"
+    },
+    {
+      "id": "depth_chart",
+      "name": "Depth Chart"
+    },
+    {
+      "id": "bottom_timer",
+      "name": "Bottom Timer"
+    },
+    {
+      "id": "ccr_main",
+      "name": "CCR Main Screen"
+    },
+    {
+      "id": "ccr_detail",
+      "name": "CCR Detailed Screen"
+    }
+  ],
+  "notes": {
+    "verified": [
+      "Main screen (Symbios Handset manual v2.1.26, p.19-21 figures): four cells; the depth large with its small decimal under the greatest depth in blue; TIME over the dive time with small seconds; the gas with BAR after it over the tank pressure; NDL over its minutes",
+      "Main screen in deco (p.21, p.23): the stop's depth over the time to the surface in minutes, an arrow and TTS in blue beside them; at the safety stop SAFETY over the countdown (p.20-21)",
+      "Detailed screen (p.19-21): DEPTH and TIME on top, the gas and NDL (in deco STOP and TTS, at the safety stop SAFETY and its countdown) in the middle, BAR and ASC (the ascent speed) below",
+      "Info screen (p.19): MAX, the date over the time of day, AVG, TEMP, CNS % and the gradient factors",
+      "Depth chart (p.15): DEPTH and TIME, the dive's profile filled in blue, BAR and GF SUR",
+      "Bottom timer (p.26): DEPTH, TIME, the gas over the pressure and STOP over the stopwatch",
+      "Sidemount (p.27): the gas in blue over the two pressures with the left and right marks (main screen); the left tank's BAR and the right tank's side by side (detailed screen); the left bar the left tank, the right bar the right tank",
+      "The bars beside the scales (p.20): the tank pressure at the left over 0 to 300 bar, the ascent speed at the right over 0 to 18 m/min",
+      "Air reads NX21 (p.19-20); the pressure flashes red and white below 50 bar (p.20, p.31); a 3 minute safety stop counted between 3 and 6 m (p.21-22)",
+      "The handset is 94.4 x 63 x 19.8 mm with a 2.4 inch screen of 320 x 240 pixels (the maker's data); the labels are pure blue",
+      "CCR main screen (p.24): as the main screen, with the mode (CC, BO on bailout) and the gas at the top and PO2 over the pO2 breathed in the lower left cell",
+      "CCR detailed screen (p.24-25): DEPTH and TIME; the three pO2 sensors; NDL, in deco STOP and TTS; the diluent's pressure, SP with the setpoint over the mode and the gas, the oxygen's pressure; the left bar the diluent, the right bar the oxygen"
+    ],
+    "assumed": [
+      "The skin is a picture of the handset with its screen painted black; the scales and the cells' lines are drawn on it (tool/overlay_skins/halcyon_skins.dart), their places measured on the manual's figures",
+      "The safety stop is armed by a dive past 10 m",
+      "The depth flashes red and white more than 0.5 m above the deco stop, where the handset flashes the stop's depth",
+      "Bottom timer: the stopwatch shows the dive time, as a log holds no stopwatch",
+      "CCR: the first tank of the log is the diluent and the second the oxygen",
+      "CCR: a pO2 below 0.3 bar flashes red and white as one above 1.6 does (the handset flashes it red and blue); a sensor that disagrees with the other two is grey"
+    ],
+    "not_shown": [
+      "The compass tape of the detailed screen and the heading (COMP) in the custom field: a dive log holds no heading, so the rows of that screen are spread over the tape's place",
+      "The deco screen (p.16, p.22) with the next three stops: a log holds the next stop only. The gradient factor chart, the GPS, buddy, DPV and wireless screens, the rebreather screens, the surface screen and the menus",
+      "Info screen: OTU (not in a log) and the battery; the date as 03-Mar-20 where the handset writes 2023-06-27, the time of day without seconds",
+      "The safety stop's countdown with small seconds; the stop's time of the DSD + DST layouts (p.16)",
+      "The custom field's other contents (p.12-14): it shows the gas and the tank pressure",
+      "The pop-up messages (SWITCH SIDE, CEILING VIOL, the gas switch), the depth flashing past a gas's MOD, the yellow of the training mode",
+      "CCR: the heading of the detailed screen; the second time to the surface (on bailout) beside the first; the gas as 21 over 00 (it reads NX21); the CCR FSP screen with its compass tape (p.26); the scrubber, the batteries and the buddy's rebreather"
+    ],
+    "_about": "What this template reproduces of the real screen and what it does not; the pages are those printed on the manual's pages (one less than the PDF's)"
+  }
+}

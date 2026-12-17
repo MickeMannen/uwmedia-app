@@ -77,6 +77,8 @@ class StartStopButton extends StatelessWidget {
     required this.onStartStop,
     this.busyElsewhere,
     this.height = 40,
+    this.startLabel = 'Start',
+    this.startIcon = Icons.play_arrow,
   });
 
   final bool running;
@@ -86,14 +88,18 @@ class StartStopButton extends StatelessWidget {
   final String? busyElsewhere;
   final double height;
 
+  /// What the button says and shows while nothing runs.
+  final String startLabel;
+  final IconData startIcon;
+
   @override
   Widget build(BuildContext context) {
     final blocked = !running && busyElsewhere != null;
     final button = SizedBox(
       height: height,
       child: FilledButton.icon(
-        icon: Icon(running ? Icons.stop : Icons.play_arrow),
-        label: Text(running ? 'Stop' : 'Start'),
+        icon: Icon(running ? Icons.stop : startIcon),
+        label: Text(running ? 'Stop' : startLabel),
         onPressed: blocked ? null : onStartStop,
       ),
     );
@@ -111,12 +117,22 @@ class RunStartBar extends StatelessWidget {
     required this.onStartStop,
     this.lines = const [],
     this.busyElsewhere,
+    this.startLabel = 'Start',
+    this.startIcon = Icons.play_arrow,
+    this.above,
   });
 
   final bool running;
   final VoidCallback onStartStop;
   final List<String> lines;
   final String? busyElsewhere;
+
+  /// What the button says and shows while nothing runs.
+  final String startLabel;
+  final IconData startIcon;
+
+  /// What stands over the button, under the [lines].
+  final Widget? above;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -139,11 +155,14 @@ class RunStartBar extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: mutedText, fontSize: 12),
                   ),
+            ?above,
             StartStopButton(
               running: running,
               onStartStop: onStartStop,
               busyElsewhere: busyElsewhere,
               height: 44,
+              startLabel: startLabel,
+              startIcon: startIcon,
             ),
           ],
         ),

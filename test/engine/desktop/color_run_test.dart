@@ -115,6 +115,9 @@ void main() {
           return fresh;
         },
         hwAccel: false,
+        // Each analysis as it is: these tests are of the LUTs themselves
+        // (the steadying has its own, below and in color_engine_test).
+        steady: false,
       );
       // Under water: red mostly gone, a blue-green cast.
       const cast = 'colorchannelmixer=rr=0.25:gg=0.8:bb=0.9';
@@ -216,6 +219,7 @@ void main() {
         engine: run.engine,
         tempDir: run.tempDir,
         hwAccel: false,
+        steady: false,
         part: (start: 3.5, end: 5.0),
       );
       // The clip is its part to the run.
@@ -335,6 +339,36 @@ void main() {
         expect(await desktopSample(none.path, tools, fresh), isNull);
       });
     });
+
+    test('a run as the app makes it holds the analyses steady (spec '
+        '§10.166): the change of cast is crossed step by step', () async {
+      final held = ColorRun(
+        tools: tools,
+        engine: run.engine,
+        tempDir: run.tempDir,
+        hwAccel: false,
+      );
+      final clip = await held.probe(changing);
+      final own = await run.analyze(changing, clip);
+      final analysis = await held.analyze(changing, clip);
+      expect(analysis.frames, own.frames);
+      expect(analysis.filters, steadyFilters(own.filters));
+      // Two casts are two LUTs as analysed, and more as held: no step
+      // goes all the way.
+      expect(distinctFilters(own.frames, own.filters), hasLength(2));
+      expect(
+        distinctFilters(analysis.frames, analysis.filters).length,
+        greaterThan(2),
+      );
+      final out = p.join(tmp.path, 'changing_held.mp4');
+      final stats = await held.processVideoLut(
+        input: changing,
+        output: out,
+        creationDate: naive(2026, 5, 20, 22, 58, 22),
+      );
+      expect(stats.luts, greaterThan(2));
+      expect(await tools.countedFrames(out), 150);
+    }, skip: skip);
 
     test('a clip whose cast changes gets a LUT for each', () async {
       final out = p.join(tmp.path, 'changing_color.mp4');

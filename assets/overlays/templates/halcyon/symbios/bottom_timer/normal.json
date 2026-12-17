@@ -1,0 +1,219 @@
+{
+  "manufacturer": "Halcyon",
+  "model": "Symbios Handset",
+  "design_width": 1920,
+  "design_height": 1080,
+  "rules": {
+    "tank_pressure": [],
+    "tank_reserve": {
+      "default_bar": 50,
+      "critical_default_bar": 50,
+      "reserve_color": "#FF0000",
+      "critical_color": "#FF0000",
+      "critical_blink": true,
+      "style": "text"
+    },
+    "ascent_rate": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "display": {
+      "depth_decimals": {
+        "metric": 1,
+        "imperial": 0
+      },
+      "air_text": "NX21"
+    },
+    "ceiling_broken": null,
+    "badge_states": {
+      "safety_stop": null,
+      "deco": null,
+      "clear": null
+    },
+    "_source": "Symbios Handset manual v2.1.26 p.26 (the page printed on it): no decompression is worked out in bottom timer mode; the pressure flashes red and white below 50 bar (p.20)"
+  },
+  "hud_skin": {
+    "type": "image",
+    "anchor": "BOTTOM_LEFT",
+    "ref_offset_x": 16.0,
+    "ref_offset_y": -16.0,
+    "opacity": 1.0,
+    "path": "normal.png",
+    "scale": 0.5,
+    "screen": {
+      "x0": 0.1,
+      "y0": 0.1147,
+      "x1": 0.905,
+      "y1": 0.8853,
+      "shape": "rect"
+    },
+    "linked_elements": [
+      {
+        "id": "label_depth",
+        "field": "custom:DEPTH",
+        "rel_x": 0.188,
+        "rel_y": 0.18529,
+        "color": "#0000FF",
+        "font_size": 58,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "depth",
+        "field": "depth",
+        "rel_x": 0.432,
+        "rel_y": 0.47353,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.45,
+        "small_suffix_align": "baseline",
+        "max_width": 236
+      },
+      {
+        "id": "label_time",
+        "field": "custom:TIME",
+        "rel_x": 0.712,
+        "rel_y": 0.18529,
+        "color": "#0000FF",
+        "font_size": 58,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "dive_time",
+        "field": "dive_time",
+        "rel_x": 0.712,
+        "rel_y": 0.47353,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "m:ss",
+        "small_suffix": "seconds",
+        "small_suffix_scale": 0.45,
+        "small_suffix_align": "baseline",
+        "max_width": 250
+      },
+      {
+        "id": "gasmix",
+        "field": "gasmix",
+        "rel_x": 0.188,
+        "rel_y": 0.51471,
+        "color": "#0000FF",
+        "font_size": 62,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0,
+        "uppercase": true,
+        "unit_suffix": true,
+        "unit_kind": "pressure",
+        "unit_scale": 0.4,
+        "unit_color": "#0000FF",
+        "max_width": 250,
+        "label": "The gas with the pressure's unit after it (manual p.19)"
+      },
+      {
+        "id": "pressure",
+        "field": "primary_tank_pressure",
+        "rel_x": 0.42,
+        "rel_y": 0.79559,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "max_width": 232
+      },
+      {
+        "id": "label_stop",
+        "field": "custom:STOP",
+        "rel_x": 0.712,
+        "rel_y": 0.51471,
+        "color": "#0000FF",
+        "font_size": 58,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "stopwatch",
+        "field": "dive_time",
+        "rel_x": 0.712,
+        "rel_y": 0.79559,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "m:ss",
+        "small_suffix": "seconds",
+        "small_suffix_scale": 0.45,
+        "small_suffix_align": "baseline",
+        "max_width": 250,
+        "label": "The stopwatch: the dive time, as a log holds no stopwatch (manual p.26)"
+      },
+      {
+        "id": "tank_bar",
+        "field": "primary_tank_pressure",
+        "type": "segment_bar",
+        "rel_x": 0.168,
+        "rel_y": 0.17353,
+        "width": 8,
+        "height": 437,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 300,
+        "step": false,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "Tank pressure, 0 to 300 bar, beside the left scale (manual p.20)"
+      },
+      {
+        "id": "ascent_bar",
+        "field": "ascent_rate",
+        "type": "segment_bar",
+        "rel_x": 0.724,
+        "rel_y": 0.17353,
+        "width": 8,
+        "height": 437,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 18,
+        "step": false,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "Ascent speed, 0 to 18 m/min, beside the right scale (manual p.20)"
+      }
+    ]
+  }
+}

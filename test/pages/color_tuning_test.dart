@@ -16,6 +16,7 @@ import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_params.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/yaml_text.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/pages/color_tuning/color_tuning_controller.dart';
 import 'package:uwmedia_app/pages/color_tuning/color_tuning_page.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
@@ -141,6 +142,23 @@ void main() {
       expect(saved.keys, ['my reef of']);
 
       await c.loadImage(p.join(tmp.path, 'none.png'));
+      expect(c.statusText, startsWith('Could not load:'));
+
+      // A camera's RAW file is developed first (spec §10.179): what the
+      // developer gives is the picture shown.
+      final raw = File(p.join(tmp.path, 'DSC00001.ARW'))
+        ..writeAsStringSync('raw data');
+      rawDeveloper = (path) async {
+        expect(path, raw.path);
+        return File(_sample).readAsBytesSync();
+      };
+      addTearDown(() => rawDeveloper = null);
+      await c.loadImage(raw.path);
+      expect(c.statusText, raw.path);
+      expect((c.originalImage!.width, c.originalImage!.height), (450, 600));
+      // Without a developer and with no JPEG inside, it says so.
+      rawDeveloper = null;
+      await c.loadImage(raw.path);
       expect(c.statusText, startsWith('Could not load:'));
       c.dispose();
     });

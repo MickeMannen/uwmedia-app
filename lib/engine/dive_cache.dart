@@ -17,6 +17,8 @@ import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 
@@ -31,6 +33,21 @@ typedef FilesParser = Future<List<FileDives>> Function(
 // paths and the tank names only.
 Future<List<FileDives>> _parseOnIsolate(List<String> paths, TankConfig tanks) =>
     Isolate.run(() => [for (final path in paths) parseLogFileAt(path, tanks)]);
+
+/// Reads one dive of a large log without the others
+/// ([parseOneDiveAt]); by default on another isolate.
+typedef OneDiveParser = Future<Dive?> Function(
+  String path,
+  TankConfig tanks,
+  DiveEntry entry,
+);
+
+Future<Dive?> _oneOnIsolate(String path, TankConfig tanks, DiveEntry entry) {
+  final (start, end, samples) = (entry.start, entry.end, entry.samples);
+  return Isolate.run(
+    () => parseOneDiveAt(path, tanks, start: start, end: end, samples: samples),
+  );
+}
 
 /// How many samples the app's cache keeps: some 280 hour-long dives
 /// logged every second on a computer, half of that on a phone. It was a
@@ -60,10 +77,14 @@ const diveSampleBytes = 1250;
 final DiveCache diveCache = DiveCache();
 
 class DiveCache {
-  DiveCache({int? maxWaypoints, this.parser = _parseOnIsolate, int? workers})
-    : maxWaypoints = maxWaypoints ?? defaultMaxWaypoints,
-      workers =
-          workers ?? math.max(1, math.min(4, Platform.numberOfProcessors - 1));
+  DiveCache({
+    int? maxWaypoints,
+    this.parser = _parseOnIsolate,
+    this.oneParser = _oneOnIsolate,
+    int? workers,
+  }) : maxWaypoints = maxWaypoints ?? defaultMaxWaypoints,
+       workers =
+           workers ?? math.max(1, math.min(4, Platform.numberOfProcessors - 1));
 
   /// The samples kept at most; the logs used longest ago go first.
   final int maxWaypoints;
@@ -71,6 +92,36 @@ class DiveCache {
   /// How many isolates parse at once.
   final int workers;
   final FilesParser parser;
+  final OneDiveParser oneParser;
+
+  // The dives read one at a time out of large logs, the last few.
+  final Map<String, (String, Future<Dive?>)> _ones = {};
+  static const _onesKept = 6;
+
+  /// The dive of [entry] read by itself out of its log, where the log
+  /// is a large one that is not held whole (spec §10.187): a video is
+  /// matched to one dive, and a diver's whole log in one file took a
+  /// minute to read on a phone, again for every video as it is past
+  /// what the cache holds. `null` where the whole file is to be read
+  /// ([files]): it is held already, or the dive cannot be had by itself.
+  Future<Dive?> one(DiveEntry entry, TankConfig tanks) async {
+    final path = entry.path;
+    final mark = '${_fileMark(path)}\n${_tankMark(tanks)}';
+    if (_entries[path]?.mark == mark) {
+      return null;
+    }
+    final key = '$path\n${entry.start}\n${entry.end}\n${entry.samples}';
+    if (_ones[key] case (final was, final dive) when was == mark) {
+      return dive;
+    }
+    final dive = oneParser(path, tanks, entry);
+    _ones.remove(key);
+    _ones[key] = (mark, dive);
+    while (_ones.length > _onesKept) {
+      _ones.remove(_ones.keys.first);
+    }
+    return dive;
+  }
 
   final Map<String, _Entry> _entries = {};
   int _clock = 0;
@@ -83,7 +134,10 @@ class DiveCache {
   int get heldFiles => _entries.length;
 
   /// Forgets everything.
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    _ones.clear();
+  }
 
   /// What each of the files at [paths] gives, in their order: from the
   /// cache where the file and [tanks] are as they were when it was read,

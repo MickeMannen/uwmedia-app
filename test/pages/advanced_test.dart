@@ -17,12 +17,15 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/parsers/fit_reader.dart';
 import 'package:uwmedia_app/core/parsers/garmin.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/native_tools.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/pages/advanced/advanced_controller.dart';
 import 'package:uwmedia_app/pages/advanced/advanced_page.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
@@ -279,6 +282,43 @@ void main() {
     config.updateSettings({videoEngineKey: videoEngineNative});
     expect(services.nativeVideoEngine, isNull);
     config.updateSettings({videoEngineKey: null});
+
+    // What the Color page's videos are written as (spec §10.169): HEVC
+    // until another is chosen, and the choice is kept.
+    expect(find.text('Video format'), findsOneWidget);
+    expect(videoFormatIn(config.settings()), VideoFormat.hevc);
+    await tester.ensureVisible(find.byKey(const ValueKey('video format')));
+    await tester.tap(find.byKey(const ValueKey('video format')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(VideoFormat.prores.label).last);
+    await tester.pumpAndSettle();
+    expect(config.settings()[videoFormatKey], 'prores');
+    expect(videoFormatIn(config.settings()), VideoFormat.prores);
+    config.updateSettings({videoFormatKey: null});
+
+    // Whose white balance a RAW photo is developed with (spec §10.180):
+    // offered only where the RAW data is developed, the app's own until
+    // the camera's is chosen, and in force at once.
+    expect(find.text('RAW photos'), findsNothing);
+    rawDeveloper = (path) async => null;
+    addTearDown(() {
+      rawDeveloper = null;
+      rawBalance = true;
+    });
+    await shown(nativeVideo: false);
+    expect(find.text('RAW photos'), findsOneWidget);
+    expect(rawBalanceIn(config.settings()), isTrue);
+    await tester.ensureVisible(find.text("The camera's"));
+    await tester.tap(find.text("The camera's"));
+    await tester.pumpAndSettle();
+    expect(config.settings()[rawBalanceKey], rawBalanceCamera);
+    expect(rawBalanceIn(config.settings()), isFalse);
+    expect(rawBalance, isFalse);
+    await tester.tap(find.text("The app's white balance"));
+    await tester.pumpAndSettle();
+    expect(config.settings()[rawBalanceKey], isNull);
+    expect(rawBalance, isTrue);
+    rawDeveloper = null;
 
     services = await shown(nativeVideo: true);
     expect(find.text('Video engine'), findsOneWidget);

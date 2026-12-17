@@ -10,6 +10,8 @@ import 'dart:typed_data';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
@@ -743,6 +745,20 @@ String h264EncoderFor(String encoder) => switch (encoder) {
   _ => 'libx264',
 };
 
+/// The ProRes encoder that goes with the HEVC [encoder] a run would use:
+/// the Mac's own where the run uses the Mac's (hardware where the Mac has
+/// it), ffmpeg's elsewhere.
+String proresEncoderFor(String encoder) =>
+    encoder == encoderVideoToolbox ? 'prores_videotoolbox' : 'prores_ks';
+
+/// The encoder a run writes [format] with (spec §10.169), [encoder]
+/// being the HEVC one it would use.
+String encoderForFormat(VideoFormat format, String encoder) => switch (format) {
+  VideoFormat.hevc => encoder,
+  VideoFormat.h264 => h264EncoderFor(encoder),
+  VideoFormat.prores => proresEncoderFor(encoder),
+};
+
 /// The picture filter of a copy for sharing: the crop when there is one,
 /// then the scale to [frame]'s size, between bars when the shapes differ
 /// by more than rounding. [sourceW] by [sourceH] is the source's picture.
@@ -1005,6 +1021,10 @@ List<String> partInputArgs(double start, double end) => [
 /// file's own time, the encoder and the pixel format (10 bits kept for a
 /// 10-bit source). With [h264] (an output size for sharing, spec §10.51)
 /// the encoder is an H.264 one: no HEVC tag, 8 bits, the sound as AAC.
+/// With another [format] than HEVC (spec §10.169) the encoder is that
+/// format's ([encoderForFormat]): H.264 with 8 bits and the sound as it
+/// is, or ProRes 422 with 10 bits and no bit rate of ours (the output is
+/// then a MOV).
 List<String> colorOutputArgs({
   required String output,
   required DateTime creationDate,
@@ -1013,19 +1033,254 @@ List<String> colorOutputArgs({
   int? sourceBitrate,
   int? tzOffsetMins,
   bool h264 = false,
+  VideoFormat format = VideoFormat.hevc,
+  List<String>? sound,
 }) => [
-  if (sourceBitrate != null) ...['-b:v', '$sourceBitrate'],
-  ...h264
+  if (sourceBitrate != null && format != VideoFormat.prores) ...[
+    '-b:v',
+    '$sourceBitrate',
+  ],
+  ...h264 || format != VideoFormat.hevc
       ? _tagging.where((arg) => arg != '-tag:v' && arg != 'hvc1')
       : _tagging,
   ...creationTimeArgs(creationDate, tzOffsetMins),
   ...videoCodecArgs(encoder),
+  if (format == VideoFormat.prores) ...[
+    '-profile:v',
+    // ProRes 422, by the Mac's encoder's name for it and by ffmpeg's.
+    encoder == 'prores_videotoolbox' ? 'standard' : '2',
+  ],
   '-pix_fmt',
-  tenBit && !h264 ? 'p010le' : 'yuv420p',
-  '-acodec',
-  if (h264) ...['aac', '-b:a', '128k'] else 'copy',
+  format == VideoFormat.prores
+      ? (encoder == 'prores_videotoolbox' ? 'p210le' : 'yuv422p10le')
+      : tenBit && !h264 && format == VideoFormat.hevc
+      ? 'p010le'
+      : 'yuv420p',
+  if (sound != null)
+    ...sound
+  else ...[
+    '-acodec',
+    if (h264) ...['aac', '-b:a', '128k'] else 'copy',
+  ],
   output,
 ];
+
+// --- A video joined from its parts (spec §10.167) ---------------------------
+
+/// The sound arguments of a run that writes the picture only: one part
+/// of several, whose sound the join takes from the source.
+const noSoundArgs = ['-an'];
+
+/// The command that writes [output] as the picture of [input] alone,
+/// copied as it is.
+List<String> pictureOnlyArgs({
+  required String input,
+  required String output,
+  bool h264 = false,
+}) => [
+  '-y',
+  '-nostats',
+  '-loglevel',
+  'error',
+  '-i',
+  input,
+  '-map',
+  '0:v:0',
+  '-an',
+  '-c:v',
+  'copy',
+  if (!h264) ...['-tag:v', 'hvc1'],
+  output,
+];
+
+/// How the sound of a video joined from parts is written, the source's
+/// being of [codec] ([probeAudioCodecArgs]' answer): uncompressed sound
+/// stays as it is, any other is written as AAC (a part's sound starts and
+/// ends between two of the source's packets, so it cannot be copied).
+/// Empty for a source without sound.
+List<String> joinSoundArgs(String? codec, {bool h264 = false}) {
+  final name = firstProbeLine(codec);
+  if (name.isEmpty) {
+    return const [];
+  }
+  return soundPutBack(name) && !h264
+      ? ['-c:a', name]
+      : ['-c:a', 'aac', '-b:a', h264 ? '128k' : '192k'];
+}
+
+/// The text of the list ffmpeg's concat reader joins part files by: each
+/// file's path and how long its picture is, [lengths] in seconds.
+String partsListText(
+  List<String> files,
+  List<double> lengths, {
+  bool windowsPaths = false,
+}) {
+  final lines = ['ffconcat version 1.0'];
+  for (final (i, path) in files.indexed) {
+    final quoted = (windowsPaths ? path.replaceAll(r'\', '/') : path)
+        .replaceAll("'", r"'\''");
+    lines
+      ..add("file '$quoted'")
+      ..add('duration ${pyFormatFixed(lengths[i], 6)}');
+  }
+  return '${lines.join('\n')}\n';
+}
+
+/// The filter graph that makes the sound of a joined video, and the label
+/// of its result: the sound of each part (inputs [firstInput] on, the
+/// source read from each part's start) made exactly as long as the part's
+/// picture, with silence where it is shorter, then one after the other,
+/// or each faded into the next over [fade] seconds.
+(String graph, String label) partsSoundGraph(
+  List<double> lengths, {
+  required int firstInput,
+  double? fade,
+}) {
+  final links = <String>[];
+  for (final (i, length) in lengths.indexed) {
+    final d = pyFormatFixed(length, 6);
+    links.add(
+      '[${firstInput + i}:a:0]apad=whole_dur=$d,atrim=duration=$d,'
+      'asetpts=PTS-STARTPTS[pa$i]',
+    );
+  }
+  if (lengths.length == 1) {
+    return (links.join(';'), '[pa0]');
+  }
+  if (fade == null || fade <= 0) {
+    links.add(
+      '${[for (var i = 0; i < lengths.length; i++) '[pa$i]'].join()}'
+      'concat=n=${lengths.length}:v=0:a=1[pas]',
+    );
+    return (links.join(';'), '[pas]');
+  }
+  var last = '[pa0]';
+  for (var i = 1; i < lengths.length; i++) {
+    final out = i == lengths.length - 1 ? '[pas]' : '[pax$i]';
+    links.add(
+      '$last[pa$i]acrossfade=d=${pyFormatFixed(fade, 6)}:c1=tri:c2=tri$out',
+    );
+    last = out;
+  }
+  return (links.join(';'), '[pas]');
+}
+
+/// The inputs that read the sound of each of [parts] from [source].
+List<String> _partSoundInputs(
+  String source,
+  List<({double start, double end})> parts,
+  List<double> lengths,
+) => [
+  for (final (i, part) in parts.indexed) ...[
+    '-ss',
+    part.start.toStringAsFixed(3),
+    '-t',
+    pyFormatFixed(lengths[i], 6),
+    '-vn',
+    '-i',
+    source,
+  ],
+];
+
+/// The command that joins the part files of [listPath]
+/// ([partsListText]: the picture of each part, written without sound)
+/// into [output] with a plain cut: the picture copied as it is, the
+/// sound of each part read from [source] and written by [sound]
+/// ([joinSoundArgs]; empty for a source without sound). [parts] are the
+/// parts' places in the source, [lengths] their pictures' lengths.
+List<String> joinCutArgs({
+  required String listPath,
+  required String source,
+  required List<({double start, double end})> parts,
+  required List<double> lengths,
+  required List<String> sound,
+  required String output,
+  required DateTime creationDate,
+  int? tzOffsetMins,
+  bool h264 = false,
+  bool debug = false,
+}) {
+  // [h264]: the picture is not HEVC (H.264 or ProRes), so no HEVC tag.
+  final hasSound = sound.isNotEmpty;
+  final (graph, label) = partsSoundGraph(lengths, firstInput: 1);
+  return [
+    '-y',
+    if (!debug) ...['-nostats', '-loglevel', 'error'],
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    listPath,
+    if (hasSound) ..._partSoundInputs(source, parts, lengths),
+    if (hasSound) ...['-filter_complex', graph],
+    '-map',
+    '0:v:0',
+    if (hasSound) ...['-map', label],
+    '-c:v',
+    'copy',
+    ...sound,
+    ...h264
+        ? _tagging.where((arg) => arg != '-tag:v' && arg != 'hvc1')
+        : _tagging,
+    ...creationTimeArgs(creationDate, tzOffsetMins),
+    output,
+  ];
+}
+
+/// The command that joins the part [files] (each the picture of a part,
+/// written without sound) into one video with a fade of [fade] seconds
+/// from each into the next: the pictures decoded, faded and encoded anew
+/// by [outputArgs] ([colorOutputArgs] with the join's sound, or
+/// [noSoundArgs]), the sound of each part read from [source] and faded
+/// the same when [hasSound]. All files are of one size and [fps].
+List<String> joinFadeArgs({
+  required List<String> files,
+  required String source,
+  required List<({double start, double end})> parts,
+  required List<double> lengths,
+  required double fade,
+  required double fps,
+  required bool hasSound,
+  required List<String> outputArgs,
+  bool debug = false,
+}) {
+  final links = <String>[];
+  for (var i = 0; i < files.length; i++) {
+    links.add(
+      '[$i:v:0]fps=${pyFormatFixed(fps, 3)},settb=AVTB,'
+      'setpts=PTS-STARTPTS[pv$i]',
+    );
+  }
+  final offsets = fadeOffsets(lengths, fade);
+  var last = '[pv0]';
+  for (var i = 1; i < files.length; i++) {
+    final out = i == files.length - 1 ? '[pvs]' : '[pvx$i]';
+    links.add(
+      '$last[pv$i]xfade=transition=fade:'
+      'duration=${pyFormatFixed(fade, 6)}:'
+      'offset=${pyFormatFixed(offsets[i - 1], 6)}$out',
+    );
+    last = out;
+  }
+  final (soundGraph, soundLabel) = partsSoundGraph(
+    lengths,
+    firstInput: files.length,
+    fade: fade,
+  );
+  return [
+    '-y',
+    if (!debug) ...['-nostats', '-loglevel', 'error'],
+    for (final file in files) ...['-i', file],
+    if (hasSound) ..._partSoundInputs(source, parts, lengths),
+    '-filter_complex',
+    [links.join(';'), if (hasSound) soundGraph].join(';'),
+    '-map',
+    '[pvs]',
+    if (hasSound) ...['-map', soundLabel],
+    ...outputArgs,
+  ];
+}
 
 /// The colour-only command (Python `process_video_lut`): the source
 /// through the `-vf` value of [lut3dFilter].

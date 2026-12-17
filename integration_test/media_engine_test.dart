@@ -13,15 +13,23 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/color_profiles.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/engine/compare_pictures.dart';
+import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
+    show EngineException;
 import 'package:uwmedia_app/engine/media_file_dates.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
+import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 
 import 'platform_check/screens.dart';
 
@@ -210,6 +218,88 @@ void main() {
       expect(agree, greaterThanOrEqualTo(points.length - 1), reason: name);
       if (x0 > 8) {
         expect(_pixel(got, 2, box.$2 ~/ 2).$1, lessThan(24), reason: 'padding');
+      }
+    }
+  });
+
+  testWidgets('two parts of a video joined by the engine: a cut, and a fade '
+      'where it fades (spec §10.167)', (tester) async {
+    final clipFile = await _clipPath(tester);
+    final tmp = (await getTemporaryDirectory()).path;
+    final clip = await engine.probe(clipFile);
+    // Two seconds made green all over and three made blue.
+    final parts = <String>[];
+    for (final (i, (start, end, r, g, b)) in [
+      (1.0, 3.0, 0, 255, 0),
+      (5.0, 8.0, 0, 0, 255),
+    ].indexed) {
+      final output = '$tmp/join_part_$i.mp4';
+      await engine.encode(
+        EncodeJob(
+          input: clipFile,
+          output: output,
+          frameWidth: clip.width,
+          frameHeight: clip.height,
+          fit: (640, 360),
+          bitrate: 2000000,
+          luts: [(seconds: 0, lut: _flatLut(lutSize, r, g, b))],
+          part: (start: start, end: end),
+        ),
+      );
+      parts.add(output);
+    }
+    bool green((int, int, int) c) => c.$2 > 150 && c.$1 < 90 && c.$3 < 90;
+    bool blue((int, int, int) c) => c.$3 > 150 && c.$1 < 90 && c.$2 < 90;
+    Future<(int, int, int)> middle(String file, double seconds) async {
+      final frame = await engine.frameAt(
+        file,
+        seconds,
+        maxWidth: 320,
+        maxHeight: 180,
+        exact: true,
+      );
+      return _pixel(frame!, frame.width ~/ 2, frame.height ~/ 2);
+    }
+
+    // A cut: five seconds, green to the join and blue from it.
+    final cut = '$tmp/joined_cut.mp4';
+    final percents = <double>[];
+    await engine.join(parts, cut, onProgress: percents.add);
+    final joined = await engine.probe(cut);
+    debugPrint(
+      'joined with a cut: ${joined.durationSeconds} s, '
+      '${joined.totalFrames} frames, ${joined.width}x${joined.height}',
+    );
+    expect(joined.durationSeconds, closeTo(5, 0.15));
+    expect((joined.width, joined.height), (640, 360));
+    expect(green(await middle(cut, 1)), isTrue);
+    expect(green(await middle(cut, 1.8)), isTrue);
+    expect(blue(await middle(cut, 2.2)), isTrue);
+    expect(blue(await middle(cut, 4.5)), isTrue);
+    expect(percents.last, 100);
+
+    // A fade of half a second: half a second shorter, and in the middle
+    // of the fade as much green as blue. Android's engine cuts only.
+    final fade = '$tmp/joined_fade.mp4';
+    if (Platform.isAndroid) {
+      await expectLater(
+        engine.join(parts, fade, fade: 0.5),
+        throwsA(isA<EngineException>()),
+      );
+    } else {
+      await engine.join(parts, fade, fade: 0.5);
+      final faded = await engine.probe(fade);
+      debugPrint('joined with a fade: ${faded.durationSeconds} s');
+      expect(faded.durationSeconds, closeTo(4.5, 0.15));
+      expect(green(await middle(fade, 1)), isTrue);
+      expect(blue(await middle(fade, 3)), isTrue);
+      final (_, g, b) = await middle(fade, 1.75);
+      expect(g, inInclusiveRange(60, 200));
+      expect(b, inInclusiveRange(60, 200));
+    }
+    for (final file in [...parts, cut, fade]) {
+      if (File(file).existsSync()) {
+        File(file).deleteSync();
       }
     }
   });
@@ -467,6 +557,136 @@ void main() {
     final line = _pixel(got, w ~/ 2, h ~/ 2);
     debugPrint('compare: the line $line');
     expect([line.$1, line.$2, line.$3], everyElement(greaterThan(150)));
+  });
+
+  // A camera's RAW file developed by the system's own decoder (spec
+  // §10.172): run with --dart-define=RAW=<a RAW file> (the owner's are
+  // private, so it does nothing without one).
+  testWidgets("a RAW file developed by the system's decoder", (tester) async {
+    const raw = String.fromEnvironment('RAW');
+    if (raw.isEmpty || !(Platform.isMacOS || Platform.isIOS)) {
+      return;
+    }
+    // A folder of RAW files with OUT set: each developed into OUT, for a
+    // study of them (nothing is checked).
+    if (FileSystemEntity.isDirectorySync(raw)) {
+      expect(_out, isNotEmpty, reason: 'a folder needs --dart-define=OUT=');
+      Directory(_out).createSync(recursive: true);
+      for (final file in Directory(raw).listSync().whereType<File>()) {
+        if (!isRawPath(file.path)) {
+          continue;
+        }
+        final name = file.uri.pathSegments.last;
+        final stem = '$_out/${name.substring(0, name.lastIndexOf('.'))}';
+        final kit = await HudKit.load();
+        final profiles = mergedColorProfiles(
+          await rootBundle.loadString('assets/color.yaml'),
+          null,
+        );
+        final run = PhotoRun(
+          renderer: kit.renderer,
+          painter: kit.painter,
+          engine: ColorEngine(
+            ColorProfile.fromMap(profiles['default']!.cast<String, dynamic>()),
+          ),
+          autoColor: true,
+        );
+        // The same without the colour engine's own brightening (its
+        // exposure factor held at 1, no darkness under 0): the exposure
+        // comes from the RAW data alone (owner, 2026-12-16).
+        final plainProfile = ColorProfile.fromMap({
+          ...profiles['default']!.cast<String, dynamic>(),
+          'exposure_min': 1.0,
+          'exposure_max': 1.0,
+          'darkness': 0.0,
+        });
+        final plainRun = PhotoRun(
+          renderer: kit.renderer,
+          painter: kit.painter,
+          engine: ColorEngine(plainProfile),
+          autoColor: true,
+        );
+        final only = const String.fromEnvironment('ONLY');
+        // With the camera's white balance and with the engine's own, set
+        // in the development (spec §10.175); each also through Color
+        // (Auto), from 8 bits.
+        rawDeveloper = systemRawDeveloper;
+        rawDeepDeveloper = null;
+        // And with the exposure set on the RAW data too (spec §10.188).
+        for (final (tag, balance, exposure, by) in [
+          ('shot', false, false, run),
+          ('balanced', true, false, run),
+          ('exposed', true, true, run),
+          ('exposed_only', true, true, plainRun),
+        ]) {
+          if (only.isNotEmpty && !only.split(',').contains(tag)) {
+            continue;
+          }
+          rawBalance = balance;
+          rawExposure = exposure;
+          final gains = await rawBalanceGains(file.path);
+          final made = await systemRawDeveloper(file.path);
+          double? factor;
+          if (made != null) {
+            File('${stem}_$tag.png').writeAsBytesSync(made);
+            // The brightening the colour engine would add by itself.
+            final codec = await ui.instantiateImageCodec(
+              made,
+              targetWidth: 600,
+            );
+            final small = (await codec.getNextFrame()).image;
+            final rgba = (await small.toByteData(
+              format: ui.ImageByteFormat.rawStraightRgba,
+            ))!.buffer.asUint8List();
+            final rgb = Uint8List(small.width * small.height * 3);
+            for (var i = 0, o = 0; o < rgb.length; i += 4, o += 3) {
+              rgb[o] = rgba[i];
+              rgb[o + 1] = rgba[i + 1];
+              rgb[o + 2] = rgba[i + 2];
+            }
+            factor = by.engine!
+                .analyze(RgbImage(small.width, small.height, rgb))
+                .exposure;
+            small.dispose();
+          }
+          await by.processFile(file.path, '${stem}_${tag}_color.jpg');
+          debugPrint(
+            'developed $name ($tag): gains $gains, the engine\'s exposure '
+            'factor ${factor?.toStringAsFixed(2)}',
+          );
+        }
+        rawBalance = true;
+        rawExposure = false;
+        rawDeveloper = null;
+      }
+      return;
+    }
+    final watch = Stopwatch()..start();
+    final developed = await systemRawDeveloper(raw);
+    expect(developed, isNotNull);
+    final codec = await ui.instantiateImageCodec(developed!);
+    final image = (await codec.getNextFrame()).image;
+    debugPrint(
+      'developed ${raw.split('/').last}: ${image.width}x${image.height}, '
+      '${developed.length} bytes, ${watch.elapsedMilliseconds} ms',
+    );
+    // A PNG: nothing lost on the way to the colour correction.
+    expect(developed.sublist(1, 4), 'PNG'.codeUnits);
+    expect(image.width, greaterThan(2000));
+    // Not black, not white: a picture.
+    final small = await ui.instantiateImageCodec(developed, targetWidth: 64);
+    final pixels = (await (await small.getNextFrame()).image.toByteData())!;
+    var sum = 0;
+    for (var i = 0; i < pixels.lengthInBytes; i += 4) {
+      sum +=
+          pixels.getUint8(i) + pixels.getUint8(i + 1) + pixels.getUint8(i + 2);
+    }
+    final mean = sum / (pixels.lengthInBytes / 4 * 3);
+    debugPrint('  mean level $mean');
+    expect(mean, inInclusiveRange(10, 245));
+    image.dispose();
+    // A file that is no RAW picture: no answer, not an error.
+    expect(await systemRawDeveloper('/nonexistent/none.arw'), isNull);
   });
 
   testWidgets('probe, frames, and every kind of encode', (tester) async {

@@ -25,6 +25,27 @@ const double defaultReserveBar = 50.0;
 
 double _ambientAta(double depthM) => 1.0 + pyMax(0.0, depthM) / 10.0;
 
+/// Drops from [history] what the window ending at [t] no longer needs:
+/// every sample before the window, or with [anchored] every sample before
+/// the newest one at or before the window's start (with even samples the
+/// same sample).
+void _keepWindow(
+  List<(int, double, double)> history,
+  int t,
+  int windowSec, {
+  required bool anchored,
+}) {
+  if (anchored) {
+    while (history.length > 1 && history[1].$1 <= t - windowSec) {
+      history.removeAt(0);
+    }
+  } else {
+    while (history.isNotEmpty && history.first.$1 < t - windowSec) {
+      history.removeAt(0);
+    }
+  }
+}
+
 double? _totalPressure(Waypoint wp) {
   final readings = [
     for (final tank in wp.tanks.values)
@@ -36,14 +57,23 @@ double? _totalPressure(Waypoint wp) {
 /// Sets `pressureSac` (bar/min) and `airRemaining` (seconds) on every
 /// waypoint that has neither, from the tank pressures on them. The
 /// waypoints must be in time order. Values a log carries are left alone.
+///
+/// As in Python, a sample gets a value only where another lies exactly
+/// [windowSec] before it, which holds for a log sampled evenly. With
+/// [anchored] the rate is taken from the newest sample at or before the
+/// window's start, so a log sampled unevenly has a value at every sample
+/// past its first value (spec §10.198); `parseLogFile` runs that second
+/// pass over the gaps this one left.
 void fillSacAndGtr(
   List<Waypoint> waypoints, {
   double reserveBar = defaultReserveBar,
   int windowSec = sacWindowSec,
   int warmupSec = sacWarmupSec,
+  bool anchored = false,
 }) {
   // (seconds, total pressure, ambient) of the samples inside the window.
   final history = <(int, double, double)>[];
+  var valueSeen = false;
   for (final wp in waypoints) {
     final t = wp.timeSinceStart;
     // A sample without a depth is at the surface here, as in the deco pass:
@@ -55,10 +85,14 @@ void fillSacAndGtr(
     }
     final ambient = _ambientAta(depth);
     history.add((t, pressure, ambient));
-    while (history.isNotEmpty && history.first.$1 < t - windowSec) {
-      history.removeAt(0);
-    }
+    _keepWindow(history, t, windowSec, anchored: anchored);
     if (wp.pressureSac != null) {
+      valueSeen = true;
+      continue;
+    }
+    if (anchored && !valueSeen) {
+      // Only the gaps after the first value: before it the log says
+      // "wait", its own way.
       continue;
     }
     if (t < warmupSec || history.length < 2) {
@@ -66,8 +100,10 @@ void fillSacAndGtr(
     }
     final (t0, p0, _) = history.first;
     final span = t - t0;
-    if (span < windowSec) {
-      // The computer says "wait" until it has the full window.
+    if (span < windowSec || span > 2 * windowSec) {
+      // The computer says "wait" until it has the full window. (Longer
+      // than twice the window: the readings stopped for a while, and
+      // only with [anchored].)
       continue;
     }
     final avgAmbient = pySum(history.map((h) => h.$3)) / history.length;
@@ -126,15 +162,13 @@ void fillVolumeSac(
     }
     final t = wp.timeSinceStart;
     history.add((t, gas, _ambientAta(wp.depth ?? 0.0)));
-    while (history.isNotEmpty && history.first.$1 < t - windowSec) {
-      history.removeAt(0);
-    }
+    _keepWindow(history, t, windowSec, anchored: true);
     if (t < warmupSec || history.length < 2) {
       continue;
     }
     final (t0, g0, _) = history.first;
     final span = t - t0;
-    if (span < windowSec) {
+    if (span < windowSec || span > 2 * windowSec) {
       continue;
     }
     final avgAmbient = pySum(history.map((h) => h.$3)) / history.length;

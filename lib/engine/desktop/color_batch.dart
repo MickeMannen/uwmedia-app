@@ -19,12 +19,17 @@ import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
+import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
+import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/engine/space_estimate.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/engine/written_note.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/model/dive_choice.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
@@ -44,6 +49,7 @@ import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
 
@@ -116,7 +122,12 @@ class ColorBatchSettings {
     this.outputSize,
     this.parts = const {},
     this.compare,
+    this.videoFormat = VideoFormat.hevc,
   });
+
+  /// What the videos are written as (spec §10.169); a copy for sharing
+  /// is H.264 whatever this says.
+  final VideoFormat videoFormat;
 
   /// Before and after the colour correction in one picture (spec
   /// §10.94): a split photo or video, or a photo's wipe video; `null`
@@ -168,10 +179,11 @@ class ColorBatchSettings {
   /// §10.51). Photos keep theirs.
   final OutputSize? outputSize;
 
-  /// The part to write of a video, by its source file (spec §10.71): a
-  /// video not named is written whole. Only the runs through the
+  /// The parts to write of a video, by its source file (spec §10.71,
+  /// §10.167): a video not named is written whole, one with several
+  /// parts as one video of them, joined. Only the runs through the
   /// runner's media engine take it.
-  final Map<String, ClipPart> parts;
+  final Map<String, VideoParts> parts;
 
   bool get colorCorrect => colorProfile != null;
 
@@ -357,15 +369,31 @@ HudLayerSource overlayLayerSource(OverlayInstance overlay) {
   );
 }
 
-/// The part of [source] the run [settings] writes; `null` for all of it.
-ClipPart? partOf(ColorBatchSettings settings, String source) {
+/// The parts of [source] the run [settings] writes; `null` for all of
+/// it.
+VideoParts? partsOf(ColorBatchSettings settings, String source) {
   for (final MapEntry(:key, :value) in settings.parts.entries) {
     if (p.equals(key, source)) {
-      return value;
+      return value.parts.isEmpty ? null : value;
     }
   }
   return null;
 }
+
+/// The first part of [source] the run [settings] writes (its only one,
+/// but for a video of several parts); `null` for all of it.
+ClipPart? partOf(ColorBatchSettings settings, String source) =>
+    partsOf(settings, source)?.parts.first.clip;
+
+/// What a run says of a video of several parts on a system whose engine
+/// cannot join them yet.
+const partsNotJoinedMessage =
+    'Several parts of one video cannot be written as one video on this '
+    'system yet.';
+
+/// How much of a file's progress the joining of its parts is, in percent:
+/// a cut copies the picture, a fade encodes it anew.
+double joinProgressShare(PartJoin join) => join == PartJoin.fade ? 30 : 4;
 
 class ColorBatch {
   ColorBatch({
@@ -379,6 +407,8 @@ class ColorBatch {
     this.nativeFrames = true,
     this.nativeFallback = false,
     this.nativeMovingCrop = true,
+    this.joinsParts = true,
+    this.nativeProRes = true,
     int? workers,
   }) : workers = workers ?? math.min(4, Platform.numberOfProcessors);
 
@@ -397,6 +427,14 @@ class ColorBatch {
   /// decoder for) goes to ffmpeg, with a line that says so. Only where
   /// ffmpeg is there beside the engine.
   final bool nativeFallback;
+
+  /// Whether [native] writes ProRes (spec §10.169): the Mac's does,
+  /// Windows' has no encoder for it, where ffmpeg writes it.
+  final bool nativeProRes;
+
+  /// Whether several parts of a video can be joined into one (spec
+  /// §10.167): where ffmpeg is there, whichever engine writes the parts.
+  final bool joinsParts;
 
   /// Whether [native] moves a crop window through a video (spec
   /// §10.122). Where it does not and ffmpeg is there ([nativeFallback]),
@@ -483,7 +521,12 @@ class ColorBatch {
         );
       }
       outputDir = settings.output;
-      files = picked ?? batchFiles(source);
+      // Of a RAW + JPEG pair one file is taken (spec §10.182).
+      final settled = settledPairs(picked ?? batchFiles(source));
+      files = settled.files;
+      for (final left in settled.left) {
+        listener.message(pairLeftMessage(left));
+      }
     } else {
       final output = settings.output;
       if (p.extension(output).isEmpty ||
@@ -698,9 +741,26 @@ class ColorBatch {
       creationDate: creationDate,
       forcedFilename: forcedFilename,
     );
+    // The format the video is written in when it is written anew (a
+    // video with nothing to change is copied as it is).
+    final format =
+        isVideoPath(source) &&
+            (settings.colorCorrect ||
+                layers.isNotEmpty ||
+                size != null ||
+                partsOf(settings, source) != null)
+        ? settings.videoFormat
+        : VideoFormat.hevc;
+    if (isRawPath(source)) {
+      // A RAW photo is written as a JPEG (spec §10.172).
+      filename = p.setExtension(filename, '.jpg');
+    }
     if (size != null && size.h264) {
       // A copy for sharing is an MP4 whatever the source is.
       filename = p.setExtension(filename, '.mp4');
+    } else if (videoFormatExtension(format) case final ending?) {
+      // ProRes goes into a MOV.
+      filename = p.setExtension(filename, ending);
     }
     if (compare != null) {
       filename = compareFilename(filename, video: wipe);
@@ -741,10 +801,36 @@ class ColorBatch {
     // A part of the video (spec §10.71, §10.75) is written anew even
     // when nothing else is changed.
     // A comparison is ten seconds of the video at most.
-    final ownPart = isVideoPath(source) ? partOf(settings, source) : null;
+    var ownParts = isVideoPath(source) ? partsOf(settings, source) : null;
+    if (ownParts != null && ownParts.parts.length > 1) {
+      // Several parts (spec §10.167): in the video's order and inside it.
+      try {
+        ownParts = ownParts.within(await tools.ffmpeg.duration(source));
+      } on EngineException {
+        // The run itself says what is wrong with the file.
+      }
+    }
+    final firstPart = ownParts == null || ownParts.parts.isEmpty
+        ? null
+        : ownParts.parts.first;
+    final ownPart = firstPart?.clip;
     final part = compare != null && isVideoPath(source)
         ? compareClipPart(ownPart)
         : ownPart;
+    // Written part by part and joined; a comparison is of the first part.
+    final several =
+        compare == null && ownParts != null && ownParts.parts.length > 1
+        ? ownParts
+        : null;
+    // The size with a part's own way through the picture.
+    final runSize = size;
+    OutputSize? sizeOf(VideoPart? part) {
+      final way = part?.track;
+      return runSize == null || way == null
+          ? runSize
+          : runSize.withWay(way, smoothness: part?.smoothness);
+    }
+
     final drawn = layersToDraw(layers, matched: dive != null);
     final overlays = layers.isNotEmpty;
     final auto = settings.autoColor && colorCorrect;
@@ -765,34 +851,185 @@ class ColorBatch {
     try {
       void progress(double percent) => listener.progress(name, percent);
       final native = this.native;
-      // Written by the engine; false when it is not asked, or could not
-      // and ffmpeg is there to do it ([nativeFallback]).
-      var byEngine = false;
-      // A window that moves, on an engine that cannot move one: ffmpeg's.
-      final movesBeyondEngine =
-          !nativeMovingCrop &&
-          nativeFallback &&
-          isVideoPath(source) &&
-          (size?.track?.moves ?? false);
-      if (movesBeyondEngine && native != null) {
-        listener.message(
-          '$name: written by FFmpeg (the engine cannot move the crop '
-          'window yet)',
-        );
-      }
-      if (isVideoPath(source) &&
-          native != null &&
-          !movesBeyondEngine &&
-          (colorCorrect || overlays || size != null || part != null)) {
-        final profile = settings.colorProfile;
-        final before = _nativeTurn;
-        final turn = Completer<void>();
-        _nativeTurn = turn.future;
-        try {
-          await before;
-          if (control.stopped) {
-            throw const RunStopped();
+      // One video written from the source: all of it or [part], in
+      // [size]. As one of several parts ([joined]) the picture alone,
+      // which the join gives its sound and its metadata.
+      Future<void> writeVideo(
+        String targetPath,
+        ClipPart? part,
+        OutputSize? size,
+        void Function(double percent) progress, {
+        bool joined = false,
+      }) async {
+        // Written by the engine; false when it is not asked, or could not
+        // and ffmpeg is there to do it ([nativeFallback]).
+        var byEngine = false;
+        // A window that moves, on an engine that cannot move one: ffmpeg's.
+        final movesBeyondEngine =
+            !nativeMovingCrop &&
+            nativeFallback &&
+            isVideoPath(source) &&
+            (size?.track?.moves ?? false);
+        if (movesBeyondEngine && native != null) {
+          listener.message(
+            '$name: written by FFmpeg (the engine cannot move the crop '
+            'window yet)',
+          );
+        }
+        // ProRes, on an engine that has no encoder for it: ffmpeg's.
+        final proresBeyondEngine =
+            format == VideoFormat.prores &&
+            !(size?.h264 ?? false) &&
+            !nativeProRes &&
+            nativeFallback;
+        if (proresBeyondEngine && native != null) {
+          listener.message(
+            '$name: written by FFmpeg (the engine does not write ProRes)',
+          );
+        }
+        if (isVideoPath(source) &&
+            native != null &&
+            !movesBeyondEngine &&
+            !proresBeyondEngine &&
+            (colorCorrect || overlays || size != null || part != null)) {
+          final profile = settings.colorProfile;
+          final before = _nativeTurn;
+          final turn = Completer<void>();
+          _nativeTurn = turn.future;
+          try {
+            await before;
+            if (control.stopped) {
+              throw const RunStopped();
+            }
+            final lines =
+                await MobileVideoRun(
+                  engine: native,
+                  tempDir: tempDir,
+                  renderer: renderer,
+                  painter: painter,
+                  units: units,
+                  movingCrop: nativeMovingCrop,
+                  sound: joined ? null : tools.ffmpeg,
+                  format: format,
+                ).process(
+                  input: source,
+                  output: targetPath,
+                  color: !colorCorrect
+                      ? null
+                      : ColorEngine(profile ?? ColorProfile.fromMap(const {})),
+                  layers: drawn,
+                  dive: dive,
+                  matchDate: matchDate,
+                  size: size,
+                  part: part,
+                  compare: compare,
+                  onProgress: progress,
+                  control: control,
+                );
+            for (final line in lines) {
+              listener.message('$name: $line');
+            }
+            byEngine = true;
+          } on EngineException catch (e) {
+            if (!nativeFallback) {
+              rethrow;
+            }
+            listener.message(
+              '$name: written by FFmpeg (the engine could not: ${e.message})',
+            );
+          } finally {
+            turn.complete();
           }
+          if (byEngine && !joined) {
+            await _copyMetadata(source, targetPath, listener);
+          }
+        }
+        if (byEngine) {
+          // Done above.
+        } else {
+          if (colorCorrect && !overlays && size == null && compare == null) {
+            await _colorRun(settings, part, !joined, format).processVideoLut(
+              input: source,
+              output: targetPath,
+              creationDate: creationDate,
+              tzOffsetMins: tzOffsetMins,
+              onProgress: progress,
+              control: control,
+            );
+          } else if (colorCorrect || overlays || size != null || part != null) {
+            await OverlayRun(
+              color: _colorRun(settings, part, !joined, format),
+              renderer: renderer,
+              painter: painter,
+              units: units,
+            ).processVideo(
+              input: source,
+              output: targetPath,
+              creationDate: creationDate,
+              layers: layers,
+              dive: dive,
+              // The dive is followed from the part's start.
+              matchDate: part == null
+                  ? matchDate
+                  : matchDate.add(
+                      Duration(microseconds: (part.start * 1e6).round()),
+                    ),
+              tzOffsetMins: tzOffsetMins,
+              colorCorrect: colorCorrect,
+              size: size,
+              compare: compare,
+              onProgress: progress,
+              control: control,
+            );
+          } else {
+            // Nothing to change: the video as it is, by the engine when the
+            // videos are its, else (or when it cannot) by ffmpeg.
+            var copied = false;
+            if (native != null) {
+              try {
+                await native.copy(source, targetPath);
+                for (final line in copyVideoDates(source, targetPath)) {
+                  listener.message('$name: $line');
+                }
+                progress(100);
+                copied = true;
+              } on EngineException catch (e) {
+                listener.message(
+                  '$name: copied by FFmpeg (the engine could not: ${e.message})',
+                );
+              }
+            }
+            if (!copied) {
+              await tools.ffmpeg.processVideo(
+                input: source,
+                output: targetPath,
+                creationDate: creationDate,
+                hwAccel: settings.hwAccel,
+                tzOffsetMins: tzOffsetMins,
+                onProgress: progress,
+                onStarted: control.running,
+              );
+            }
+          }
+          if (settings.hwAccel &&
+              part == null &&
+              (colorCorrect || overlays || size != null)) {
+            await _warnOfLostFrames(source, targetPath, listener);
+          }
+          if (!joined) {
+            await _copyMetadata(source, targetPath, listener);
+          }
+        }
+      }
+
+      if (isVideoPath(source) && several != null) {
+        if (!joinsParts) {
+          // No ffmpeg (the Mac's store build): the engine writes the
+          // parts and joins them itself.
+          if (native == null) {
+            throw const EngineException(partsNotJoinedMessage);
+          }
+          final profile = settings.colorProfile;
           final lines =
               await MobileVideoRun(
                 engine: native,
@@ -801,113 +1038,93 @@ class ColorBatch {
                 painter: painter,
                 units: units,
                 movingCrop: nativeMovingCrop,
-                sound: tools.ffmpeg,
-              ).process(
+                format: format,
+              ).processParts(
                 input: source,
                 output: targetPath,
+                parts: VideoParts([
+                  for (final part in several.parts)
+                    VideoPart(
+                      part.start,
+                      part.end,
+                      track: part.track ?? runSize?.track,
+                      smoothness: part.smoothness,
+                    ),
+                ], join: several.join),
                 color: !colorCorrect
                     ? null
                     : ColorEngine(profile ?? ColorProfile.fromMap(const {})),
                 layers: drawn,
                 dive: dive,
                 matchDate: matchDate,
-                size: size,
-                part: part,
-                compare: compare,
+                size: runSize,
                 onProgress: progress,
                 control: control,
               );
           for (final line in lines) {
             listener.message('$name: $line');
           }
-          byEngine = true;
-        } on EngineException catch (e) {
-          if (!nativeFallback) {
-            rethrow;
-          }
-          listener.message(
-            '$name: written by FFmpeg (the engine could not: ${e.message})',
-          );
-        } finally {
-          turn.complete();
-        }
-        if (byEngine) {
           await _copyMetadata(source, targetPath, listener);
-        }
-      }
-      if (byEngine) {
-        // Done above.
-      } else if (isVideoPath(source)) {
-        if (colorCorrect && !overlays && size == null && compare == null) {
-          await _colorRun(settings, part).processVideoLut(
-            input: source,
-            output: targetPath,
-            creationDate: creationDate,
-            tzOffsetMins: tzOffsetMins,
-            onProgress: progress,
-            control: control,
-          );
-        } else if (colorCorrect || overlays || size != null || part != null) {
-          await OverlayRun(
-            color: _colorRun(settings, part),
-            renderer: renderer,
-            painter: painter,
-            units: units,
-          ).processVideo(
-            input: source,
-            output: targetPath,
-            creationDate: creationDate,
-            layers: layers,
-            dive: dive,
-            // The dive is followed from the part's start.
-            matchDate: part == null
-                ? matchDate
-                : matchDate.add(
-                    Duration(microseconds: (part.start * 1e6).round()),
-                  ),
-            tzOffsetMins: tzOffsetMins,
-            colorCorrect: colorCorrect,
-            size: size,
-            compare: compare,
-            onProgress: progress,
-            control: control,
-          );
         } else {
-          // Nothing to change: the video as it is, by the engine when the
-          // videos are its, else (or when it cannot) by ffmpeg.
-          var copied = false;
-          if (native != null) {
-            try {
-              await native.copy(source, targetPath);
-              for (final line in copyVideoDates(source, targetPath)) {
-                listener.message('$name: $line');
+          final work = tempDir('uwmedia_parts_');
+          try {
+            final whole = several.parts.fold(
+              0.0,
+              (sum, part) => sum + part.seconds,
+            );
+            final joinShare = joinProgressShare(several.join);
+            final files = <String>[];
+            var before = 0.0;
+            for (final (i, part) in several.parts.indexed) {
+              if (control.stopped) {
+                throw const RunStopped();
               }
-              progress(100);
-              copied = true;
-            } on EngineException catch (e) {
-              listener.message(
-                '$name: copied by FFmpeg (the engine could not: ${e.message})',
+              final file = p.join(
+                work.path,
+                'part_$i${p.extension(targetPath)}',
               );
+              final share = part.seconds / whole;
+              final done = before;
+              await writeVideo(
+                file,
+                part.clip,
+                sizeOf(part),
+                (percent) => progress(
+                  (100 - joinShare) * (done + share * percent / 100),
+                ),
+                joined: true,
+              );
+              before += share;
+              files.add(file);
             }
-          }
-          if (!copied) {
-            await tools.ffmpeg.processVideo(
-              input: source,
+            if (control.stopped) {
+              throw const RunStopped();
+            }
+            await _joinParts(
+              source: source,
+              files: files,
+              parts: several,
               output: targetPath,
               creationDate: creationDate,
-              hwAccel: settings.hwAccel,
               tzOffsetMins: tzOffsetMins,
+              h264: runSize != null && runSize.h264,
+              format: format,
+              hwAccel: settings.hwAccel,
+              control: control,
+              progressFrom: 100 - joinShare,
               onProgress: progress,
-              onStarted: control.running,
             );
+          } finally {
+            try {
+              work.deleteSync(recursive: true);
+            } on FileSystemException {
+              // The sweep at the next start takes it.
+            }
           }
+          await _copyMetadata(source, targetPath, listener);
         }
-        if (settings.hwAccel &&
-            part == null &&
-            (colorCorrect || overlays || size != null)) {
-          await _warnOfLostFrames(source, targetPath, listener);
-        }
-        await _copyMetadata(source, targetPath, listener);
+      } else if (isVideoPath(source)) {
+        await writeVideo(targetPath, part, sizeOf(firstPart), progress);
       } else if (wipe) {
         // A photo's wipe video: its two pictures, then the frames.
         final pair =
@@ -919,7 +1136,7 @@ class ColorBatch {
               autoColor: auto,
               onAutoColor: autoChosen,
             ).pair(
-              File(source).readAsBytesSync(),
+              await photoBytes(source),
               layers: drawn,
               dive: dive,
               matchDate: matchDate,
@@ -962,7 +1179,12 @@ class ColorBatch {
           }
         }
         await _copyMetadata(source, targetPath, listener);
-      } else if (colorCorrect || overlays || photoCut != null) {
+      } else if (colorCorrect ||
+          overlays ||
+          photoCut != null ||
+          isRawPath(source)) {
+        // A RAW file is developed whatever else is asked: it is written
+        // as a JPEG (spec §10.172).
         final profile = settings.colorProfile;
         try {
           for (final line
@@ -987,6 +1209,10 @@ class ColorBatch {
             listener.message('$name: $line');
           }
         } on EngineException catch (e) {
+          if (isRawPath(source)) {
+            // A RAW file is never copied under a JPEG's name.
+            rethrow;
+          }
           // A picture that cannot be read (or written as its type) is
           // copied as it is, as Python does.
           listener.message('Error: Could not process $name ($e); copied.');
@@ -1010,8 +1236,134 @@ class ColorBatch {
     return (file: name, status: FileStatus.done, error: null, path: targetPath);
   }
 
-  ColorRun _colorRun(ColorBatchSettings settings, [ClipPart? part]) => ColorRun(
+  // The part [files] (each written by the run's own way, the picture of
+  // one of [parts]) joined into [output] (spec §10.167): with a plain cut
+  // the pictures are copied, with a fade encoded once more; the sound is
+  // made from the source's for each part.
+  Future<void> _joinParts({
+    required String source,
+    required List<String> files,
+    required VideoParts parts,
+    required String output,
+    required DateTime creationDate,
+    required int? tzOffsetMins,
+    required bool h264,
+    required VideoFormat format,
+    required bool hwAccel,
+    required RunControl control,
+    required double progressFrom,
+    required void Function(double percent) onProgress,
+  }) async {
+    final ffmpeg = tools.ffmpeg;
+    // A copy for sharing is H.264 whatever the run's format is.
+    final written = h264 ? VideoFormat.h264 : format;
+    final hevc = written == VideoFormat.hevc;
+    final fps = await ffmpeg.fps(files.first);
+    final pictures = <String>[];
+    final lengths = <double>[];
+    for (final file in files) {
+      var picture = file;
+      if ((await ffmpeg.audioCodec(file)).isNotEmpty) {
+        // Written with its sound (the system's own engine): the picture
+        // alone is joined.
+        picture = '${p.withoutExtension(file)}_picture${p.extension(file)}';
+        await ffmpeg.run(
+          pictureOnlyArgs(input: file, output: picture, h264: !hevc),
+          onStarted: control.running,
+        );
+        File(file).deleteSync();
+      }
+      final frames = await ffmpeg.countedFrames(picture);
+      lengths.add(
+        frames != null && fps > 0
+            ? frames / fps
+            : await ffmpeg.duration(picture),
+      );
+      pictures.add(picture);
+    }
+    final sound = joinSoundArgs(await ffmpeg.audioCodec(source), h264: h264);
+    final clips = [for (final part in parts.parts) part.clip];
+    if (parts.join == PartJoin.cut) {
+      final list = p.join(p.dirname(pictures.first), 'parts.ffconcat');
+      File(list).writeAsStringSync(
+        partsListText(
+          pictures,
+          lengths,
+          windowsPaths: ffmpeg.os == EngineOs.windows,
+        ),
+      );
+      await ffmpeg.run(
+        joinCutArgs(
+          listPath: list,
+          source: source,
+          parts: clips,
+          lengths: lengths,
+          sound: sound,
+          output: output,
+          creationDate: creationDate,
+          tzOffsetMins: tzOffsetMins,
+          h264: !hevc,
+        ),
+        progress: EncodeProgress(
+          duration: lengths.fold<double>(0, (sum, length) => sum + length),
+          rangeStart: progressFrom,
+        ),
+        onProgress: onProgress,
+        onStarted: control.running,
+      );
+      return;
+    }
+    final fade = fadeFor(lengths);
+    final encoder = await ffmpeg.encoder(hwAccel: hwAccel);
+    var tenBit = false;
+    int? bitrate;
+    try {
+      tenBit = isTenBit(await ffmpeg.pixFmt(pictures.first));
+      bitrate = await ffmpeg.bitrate(pictures.first);
+    } on EngineException {
+      // Written as 8 bits at the encoder's own rate.
+    }
+    await ffmpeg.run(
+      joinFadeArgs(
+        files: pictures,
+        source: source,
+        parts: clips,
+        lengths: lengths,
+        fade: fade,
+        fps: fps,
+        hasSound: sound.isNotEmpty,
+        outputArgs: colorOutputArgs(
+          output: output,
+          creationDate: creationDate,
+          encoder: encoderForFormat(written, encoder),
+          tenBit: tenBit,
+          sourceBitrate: bitrate,
+          tzOffsetMins: tzOffsetMins,
+          h264: h264,
+          format: h264 ? VideoFormat.hevc : format,
+          sound: sound.isEmpty ? noSoundArgs : sound,
+        ),
+      ),
+      progress: EncodeProgress(
+        duration:
+            lengths.fold<double>(0, (sum, length) => sum + length) -
+            (lengths.length - 1) * fade,
+        rangeStart: progressFrom,
+      ),
+      onProgress: onProgress,
+      onStarted: control.running,
+    );
+  }
+
+  ColorRun _colorRun(
+    ColorBatchSettings settings, [
+    ClipPart? part,
+    bool sound = true,
+    VideoFormat format = VideoFormat.hevc,
+  ]) => ColorRun(
     part: part,
+    sound: sound,
+    format: format,
     tools: tools.ffmpeg,
     engine: ColorEngine(
       settings.colorProfile ?? ColorProfile.fromMap(const {}),

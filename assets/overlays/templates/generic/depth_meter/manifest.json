@@ -1,0 +1,30 @@
+{
+  "manufacturer": "Generic",
+  "model": "Depth meter",
+  "pages": [
+    {
+      "id": "left",
+      "name": "At the left edge"
+    },
+    {
+      "id": "left_time",
+      "name": "At the left edge, with the dive time"
+    },
+    {
+      "id": "right",
+      "name": "At the right edge"
+    },
+    {
+      "id": "right_time",
+      "name": "At the right edge, with the dive time"
+    },
+    {
+      "id": "strip_left",
+      "name": "Strip along the left edge"
+    },
+    {
+      "id": "strip_right",
+      "name": "Strip along the right edge"
+    }
+  ]
+}

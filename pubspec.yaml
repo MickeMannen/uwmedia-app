@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.2.8+18
+version: 0.3.0+19
 
 environment:
   sdk: ^3.13.5
@@ -58,6 +58,9 @@ dependencies:
   path_provider_windows: ^2.3.0
   xdg_directories: ^1.1.0
   flutter_secure_storage: ^11.2.0
+  # The names of git's objects (SHA-1), for the reader of Subsurface's
+  # cloud (lib/core/git/git_fetch.dart, spec §10.170).
+  crypto: ^3.0.8
   hooks: ^2.2.0
   code_assets: ^2.2.0
   native_toolchain_c: ^0.19.6
@@ -87,7 +90,6 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-  crypto: ^3.0.8
   fake_async: ^1.3.3
 
 # For information on the generic Dart part of this file, see the
@@ -144,6 +146,13 @@ flutter:
     - assets/overlays/templates/garmin/x50i/main/
     - assets/overlays/templates/garmin/x50i/main/sidemount/
     - assets/overlays/templates/garmin/x50i/main/single_tank/
+    - assets/overlays/templates/generic/depth_meter/
+    - assets/overlays/templates/generic/depth_meter/left/
+    - assets/overlays/templates/generic/depth_meter/left_time/
+    - assets/overlays/templates/generic/depth_meter/right/
+    - assets/overlays/templates/generic/depth_meter/right_time/
+    - assets/overlays/templates/generic/depth_meter/strip_left/
+    - assets/overlays/templates/generic/depth_meter/strip_right/
     - assets/overlays/templates/generic/depth_temp/
     - assets/overlays/templates/generic/depth_temp/compact/
     - assets/overlays/templates/generic/depth_temp/standard/
@@ -166,6 +175,18 @@ flutter:
     - assets/overlays/templates/generic/simple/row_dark/single_tank/
     - assets/overlays/templates/generic/simple/row_light/sidemount/
     - assets/overlays/templates/generic/simple/row_light/single_tank/
+    - assets/overlays/templates/halcyon/symbios/
+    - assets/overlays/templates/halcyon/symbios/ccr_detail/
+    - assets/overlays/templates/halcyon/symbios/ccr_main/
+    - assets/overlays/templates/halcyon/symbios/bottom_timer/
+    - assets/overlays/templates/halcyon/symbios/depth_chart/
+    - assets/overlays/templates/halcyon/symbios/detail/
+    - assets/overlays/templates/halcyon/symbios/detail/sidemount/
+    - assets/overlays/templates/halcyon/symbios/detail/single_tank/
+    - assets/overlays/templates/halcyon/symbios/info/
+    - assets/overlays/templates/halcyon/symbios/main/
+    - assets/overlays/templates/halcyon/symbios/main/sidemount/
+    - assets/overlays/templates/halcyon/symbios/main/single_tank/
     - assets/overlays/templates/shearwater/perdix_2/
     - assets/overlays/templates/shearwater/perdix_2/cc/
     - assets/overlays/templates/shearwater/perdix_2/gauge/

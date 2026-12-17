@@ -151,4 +151,99 @@ void main() {
       expect(logged[40].volumeSac, 15.0);
     });
   });
+
+  group('a log that is not sampled evenly (spec §10.198)', () {
+    // Samples 10 s apart, but for one of 7 s: after it no sample has
+    // another exactly two minutes before it for two minutes.
+    List<Waypoint> uneven() {
+      final t0 = naive(2026);
+      final times = <int>[];
+      for (var t = 0; t <= 600; t += t == 200 ? 7 : 10) {
+        times.add(t);
+      }
+      return [
+        for (final t in times)
+          Waypoint(
+            timestamp: t0.add(Duration(seconds: t)),
+            depth: 20.0,
+            timeSinceStart: t,
+            tanks: {'T1': TankData(pressureBar: 200.0 - 3.0 * t / 60.0)},
+          ),
+      ];
+    }
+
+    test('the Python way leaves gaps, the second pass fills them', () {
+      final waypoints = uneven();
+      fillSacAndGtr(waypoints);
+      final after = waypoints.where((wp) => wp.timeSinceStart >= 120);
+      expect(after.where((wp) => wp.pressureSac == null), isNotEmpty);
+
+      fillSacAndGtr(waypoints, anchored: true);
+      expect(after.where((wp) => wp.pressureSac == null), isEmpty);
+      expect(after.where((wp) => wp.airRemaining == null), isEmpty);
+      // 3 bar a minute at 3 ata: 1 bar a minute at the surface.
+      for (final wp in after) {
+        expect(wp.pressureSac, closeTo(1.0, 0.011));
+      }
+      // Nothing before the first value.
+      expect(
+        waypoints
+            .where((wp) => wp.timeSinceStart < 120)
+            .every((wp) => wp.pressureSac == null),
+        isTrue,
+      );
+    });
+
+    test('an evenly sampled log is the same with and without it', () {
+      final plain = _dive(20, barPerMin: 3);
+      final both = _dive(20, barPerMin: 3);
+      fillSacAndGtr(plain);
+      fillSacAndGtr(both);
+      fillSacAndGtr(both, anchored: true);
+      expect(
+        [for (final wp in both) (wp.pressureSac, wp.airRemaining)],
+        [for (final wp in plain) (wp.pressureSac, wp.airRemaining)],
+      );
+    });
+
+    test('a log that says "wait" at its start is not filled there', () {
+      final waypoints = uneven();
+      for (final wp in waypoints) {
+        // The log's own SAC, from four minutes on.
+        if (wp.timeSinceStart >= 240) {
+          wp.pressureSac = 1.5;
+        }
+      }
+      fillSacAndGtr(waypoints, anchored: true);
+      expect(
+        waypoints
+            .where((wp) => wp.timeSinceStart < 240)
+            .every((wp) => wp.pressureSac == null),
+        isTrue,
+      );
+    });
+
+    test('no value over a hole of more than two windows', () {
+      final waypoints = uneven();
+      for (final wp in waypoints) {
+        if (wp.timeSinceStart > 150 && wp.timeSinceStart < 450) {
+          wp.tanks = {};
+        }
+      }
+      fillSacAndGtr(waypoints);
+      fillSacAndGtr(waypoints, anchored: true);
+      final first = waypoints.firstWhere((wp) => wp.timeSinceStart >= 450);
+      expect(first.pressureSac, isNull);
+    });
+
+    test('VSAC has no gaps either', () {
+      final waypoints = uneven();
+      fillVolumeSac(waypoints, {'T1': 12.0});
+      final after = waypoints.where((wp) => wp.timeSinceStart >= 120);
+      expect(after.where((wp) => wp.volumeSac == null), isEmpty);
+      for (final wp in after) {
+        expect(wp.volumeSac, closeTo(12.0, 0.15));
+      }
+    });
+  });
 }

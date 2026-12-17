@@ -116,6 +116,7 @@ bool _appRegistered = false;
 const toolLicenses = {
   'FFmpeg': 'FFMPEG_LICENSE.txt',
   'ExifTool': 'EXIFTOOL_LICENSE.txt',
+  'LibRaw': 'LIBRAW_LICENSE.txt',
   'GNU General Public License v3': 'GPLV3_LICENSE.txt',
 };
 const toolManifest = 'assets/licenses/BINARY_MANIFEST.json';

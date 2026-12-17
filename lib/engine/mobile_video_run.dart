@@ -23,6 +23,8 @@ import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/hud_layers.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
@@ -160,7 +162,19 @@ class MobileVideoRun {
     this.units = UnitSystem.metric,
     this.movingCrop = true,
     this.sound,
+    this.steady = true,
+    this.format = VideoFormat.hevc,
   });
+
+  /// What the run's videos are written as on a computer (spec §10.169);
+  /// a copy for sharing is H.264 whatever this says, and a phone has
+  /// HEVC only.
+  final VideoFormat format;
+
+  /// Whether a clip's analyses are held steady before they become its
+  /// LUTs ([steadyFilters], spec §10.166); off only where each analysis
+  /// is wanted as it is (the tests of the LUTs themselves).
+  final bool steady;
 
   final MobileMediaEngine engine;
 
@@ -215,7 +229,7 @@ class MobileVideoRun {
       }
       onProgress?.call(analysisProgressEnd * (n + 1) / wanted.length);
     }
-    return (frames: frames, filters: filters);
+    return (frames: frames, filters: steady ? steadyFilters(filters) : filters);
   }
 
   /// Writes [input] to [output] colour-corrected by [color] (when given)
@@ -376,6 +390,9 @@ class MobileVideoRun {
         );
         pictures = (mask: written[0], line: written[1]);
       }
+      // A copy for sharing: H.264 at its own rate.
+      final share = frame != null && size!.h264;
+      final rate = frame?.bitrate ?? clip.bitrate;
       await _encode(
         EncodeJob(
           input: input,
@@ -385,8 +402,12 @@ class MobileVideoRun {
           fit: frame == null ? null : (frame.width, frame.height),
           crop: frame?.crop,
           cropMoves: moves,
-          h264: frame != null && size!.h264,
-          bitrate: frame?.bitrate ?? clip.bitrate,
+          h264: share || format == VideoFormat.h264,
+          prores: !share && format == VideoFormat.prores,
+          // The run's own H.264 has the rate that gives HEVC's picture.
+          bitrate: !share && format == VideoFormat.h264 && rate != null
+              ? h264BitrateFor(rate)
+              : rate,
           luts: luts,
           // From one analysed frame to the next.
           lutFade: sampleStep(fps) / fps,
@@ -464,6 +485,103 @@ class MobileVideoRun {
         ...?await sound?.putSoundBack(input, output, control: control),
       ...copyVideoDates(input, output),
     ];
+  }
+
+  /// Several [parts] of [input] as one video at [output], by the engine
+  /// alone (spec §10.167): each part written as [process] writes one,
+  /// with its own way for the window, into a working folder, and the
+  /// files then joined by the engine with a cut or a fade. The sound is
+  /// the engine's (AAC). Gives the lines worth showing. Throws an
+  /// [EngineException] when the engine cannot join (or cannot fade), and
+  /// [RunStopped].
+  Future<List<String>> processParts({
+    required String input,
+    required String output,
+    required VideoParts parts,
+    ColorEngine? color,
+    List<HudLayerSource> layers = const [],
+    Dive? dive,
+    DateTime? matchDate,
+    OutputSize? size,
+    void Function(double percent)? onProgress,
+    void Function()? onRestart,
+    RunControl? control,
+  }) async {
+    final work = tempDir('uwmedia_parts_');
+    final lines = <String>{};
+    try {
+      final lengths = [for (final part in parts.parts) part.seconds];
+      final whole = lengths.fold(0.0, (sum, length) => sum + length);
+      final joinShare = parts.join == PartJoin.fade ? 30.0 : 4.0;
+      final files = <String>[];
+      var before = 0.0;
+      final one = MobileVideoRun(
+        engine: engine,
+        tempDir: tempDir,
+        renderer: renderer,
+        painter: painter,
+        units: units,
+        movingCrop: movingCrop,
+        steady: steady,
+        format: format,
+      );
+      for (final (i, part) in parts.parts.indexed) {
+        if (control?.stopped ?? false) {
+          throw const RunStopped();
+        }
+        final file = p.join(work.path, 'part_$i${p.extension(output)}');
+        final share = whole > 0 ? part.seconds / whole : 0.0;
+        final done = before;
+        final way = part.track;
+        lines.addAll(
+          await one.process(
+            input: input,
+            output: file,
+            color: color,
+            layers: layers,
+            dive: dive,
+            matchDate: matchDate,
+            size: size == null || way == null
+                ? size
+                : size.withWay(way, smoothness: part.smoothness),
+            part: part.clip,
+            onProgress: (percent) => onProgress?.call(
+              (100 - joinShare) * (done + share * percent / 100),
+            ),
+            onRestart: onRestart,
+            control: control,
+          ),
+        );
+        before += share;
+        files.add(file);
+      }
+      control?.runningWith(engine.cancel);
+      if (control?.stopped ?? false) {
+        throw const RunStopped();
+      }
+      try {
+        await engine.join(
+          files,
+          output,
+          fade: parts.join == PartJoin.fade ? fadeFor(lengths) : 0,
+          onProgress: (percent) =>
+              onProgress?.call(100 - joinShare + joinShare * percent / 100),
+        );
+      } on RunStopped {
+        _remove(output);
+        rethrow;
+      } on EngineException {
+        _remove(output);
+        rethrow;
+      }
+      return [...lines, ...copyVideoDates(input, output)];
+    } finally {
+      try {
+        work.deleteSync(recursive: true);
+      } on FileSystemException {
+        // The sweep at the next start takes it.
+      }
+    }
   }
 
   Future<EncodeResult> _encode(

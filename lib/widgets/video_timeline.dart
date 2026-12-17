@@ -7,6 +7,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:uwmedia_app/app/theme.dart';
@@ -64,9 +65,40 @@ class VideoTimeline extends StatefulWidget {
     this.minPart = 1,
     this.stretches = const [],
     this.marks = const [],
+    this.others = const [],
+    this.marked,
+    this.pictures = const [],
+    this.depths = const [],
+    this.depthText,
+    this.height = videoTimelineHeight,
     this.enabled = true,
     super.key,
   });
+
+  /// The other parts the run keeps beside the one with the handles (spec
+  /// §10.167): bands without handles, numbered with it in the video's
+  /// order.
+  final List<({double start, double end})> others;
+
+  /// A place marked as one end of a part that is not made yet (the
+  /// Video page's "Mark", spec §10.186): a line there, and a light band
+  /// from it to the mark.
+  final double? marked;
+
+  /// Small pictures of the video along the ruler, spread evenly over its
+  /// whole length; none for a plain ruler.
+  final List<ui.Image> pictures;
+
+  /// The dive's depth through the video (seconds into it, metres), drawn
+  /// as a curve over the ruler, deeper lower; none for no curve.
+  final List<({double seconds, double depth})> depths;
+
+  /// How a depth in metres is written beside the curve (the user's
+  /// units); metres with one decimal when not given.
+  final String Function(double metres)? depthText;
+
+  /// The line's height: higher with pictures on the ruler.
+  final double height;
 
   /// The video's length, and where it stands.
   final double seconds;
@@ -196,7 +228,7 @@ class _VideoTimelineState extends State<VideoTimeline> {
         onHorizontalDragEnd: on ? (_) => _up() : null,
         onHorizontalDragCancel: on ? _cancel : null,
         child: SizedBox(
-          height: videoTimelineHeight,
+          height: widget.height,
           child: CustomPaint(
             painter: _TimelinePainter(
               seconds: widget.seconds,
@@ -209,6 +241,11 @@ class _VideoTimelineState extends State<VideoTimeline> {
               handles: widget.onPart != null,
               stretches: widget.stretches,
               marks: widget.marks,
+              others: widget.others,
+              marked: widget.marked,
+              pictures: widget.pictures,
+              depths: widget.depths,
+              depthText: widget.depthText,
               enabled: on,
               textStyle: DefaultTextStyle.of(context).style,
             ),
@@ -231,9 +268,22 @@ class _TimelinePainter extends CustomPainter {
     required this.handles,
     required this.stretches,
     required this.marks,
+    required this.others,
+    required this.marked,
+    required this.pictures,
+    required this.depths,
+    required this.depthText,
     required this.enabled,
     required this.textStyle,
   });
+
+  final String Function(double metres)? depthText;
+
+  final List<({double seconds, double depth})> depths;
+
+  final double? marked;
+  final List<({double start, double end})> others;
+  final List<ui.Image> pictures;
 
   final double seconds;
   final double position;
@@ -305,11 +355,44 @@ class _TimelinePainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..color = _track,
       );
+    // The video's pictures along the ruler, each over its own stretch.
+    if (pictures.isNotEmpty && seconds > 0 && length > 0) {
+      canvas
+        ..save()
+        ..clipRRect(
+          RRect.fromRectAndRadius(ruler.deflate(1), const Radius.circular(5)),
+        );
+      final each = seconds / pictures.length;
+      final paint = Paint()
+        ..filterQuality = FilterQuality.low
+        ..color = Colors.white.withValues(alpha: 0.85 * fade);
+      for (final (i, picture) in pictures.indexed) {
+        if ((i + 1) * each < from || i * each > until) {
+          continue;
+        }
+        final left = inset + (i * each - from) / span * length;
+        final right = inset + ((i + 1) * each - from) / span * length;
+        final box = Rect.fromLTRB(left, ruler.top, right, ruler.bottom);
+        // The middle of the picture, as much as fills its stretch.
+        final pw = picture.width.toDouble(), ph = picture.height.toDouble();
+        final scale = math.max(box.width / pw, box.height / ph);
+        final sw = box.width / scale, sh = box.height / scale;
+        canvas.drawImageRect(
+          picture,
+          Rect.fromLTWH((pw - sw) / 2, (ph - sh) / 2, sw, sh),
+          box,
+          paint,
+        );
+      }
+      canvas.restore();
+    }
     // The ticks: five small ones to a named one.
     final step = timelineStep(span, length);
     final small = step / 5;
     final tick = Paint()
-      ..color = const Color(0xFF6B6B6B)
+      ..color = pictures.isEmpty
+          ? const Color(0xFF6B6B6B)
+          : const Color(0xFFD0D0D0)
       ..strokeWidth = 1;
     final first = (from / small).ceil();
     for (var i = first; i * small <= until + 1e-9; i++) {
@@ -325,22 +408,100 @@ class _TimelinePainter extends CustomPainter {
           canvas,
           timelineTime(i * small, tenths: step < 1),
           Offset(at + 4, ruler.top + 4),
+          color: pictures.isEmpty ? mutedText : Colors.white,
         );
       }
     }
+    // The dive's depth through the video: the surface at the ruler's
+    // top third, the greatest depth shown near its foot.
+    final shown = [
+      for (final point in depths)
+        if (point.seconds >= from && point.seconds <= until) point,
+    ];
+    if (shown.length > 1) {
+      var least = shown.first.depth, most = shown.first.depth;
+      for (final point in shown) {
+        least = math.min(least, point.depth);
+        most = math.max(most, point.depth);
+      }
+      // A flat stretch is a line in the middle, not one blown up.
+      final range = math.max(most - least, 2.0);
+      final mid = (most + least) / 2;
+      final top = ruler.top + 16, foot = ruler.bottom - 16;
+      double y(double depth) =>
+          (top + foot) / 2 + (depth - mid) / range * (foot - top);
+      final curve = Path()
+        ..moveTo(x(shown.first.seconds), y(shown.first.depth));
+      for (final point in shown.skip(1)) {
+        curve.lineTo(x(point.seconds), y(point.depth));
+      }
+      canvas
+        ..drawPath(
+          curve,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3
+            ..color = Colors.black.withValues(alpha: 0.55 * fade),
+        )
+        ..drawPath(
+          curve,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5
+            ..color = const Color(0xFF7FD4FF).withValues(alpha: fade),
+        );
+      _text(
+        canvas,
+        depthText?.call(most) ?? '${most.toStringAsFixed(1)} m',
+        Offset(ruler.right - 52, ruler.bottom - 30),
+        color: const Color(0xFF7FD4FF),
+      );
+    }
     // What the run does not keep is dimmed on the ruler.
-    final dim = Paint()..color = const Color(0x99171717);
-    if (start > from) {
+    final dim = Paint()
+      ..color = pictures.isEmpty
+          ? const Color(0x99171717)
+          : const Color(0xB8171717);
+    // Every part, in the video's order; the one with the handles among
+    // them.
+    final kept = [...others, (start: start, end: end)]
+      ..sort((a, b) => a.start.compareTo(b.start));
+    var dimFrom = from;
+    for (final part in kept) {
+      if (part.start > dimFrom) {
+        canvas.drawRect(
+          Rect.fromLTRB(x(dimFrom), ruler.top, x(part.start), ruler.bottom),
+          dim,
+        );
+      }
+      dimFrom = math.max(dimFrom, part.end);
+    }
+    if (dimFrom < until) {
       canvas.drawRect(
-        Rect.fromLTRB(ruler.left, ruler.top, x(start), ruler.bottom),
+        Rect.fromLTRB(x(dimFrom), ruler.top, ruler.right, ruler.bottom),
         dim,
       );
     }
-    if (end < until) {
+    // A part being marked: its first end, and what it would keep.
+    final waiting = marked;
+    if (waiting != null) {
+      final a = x(math.min(waiting, position).clamp(from, until));
+      final b = x(math.max(waiting, position).clamp(from, until));
       canvas.drawRect(
-        Rect.fromLTRB(x(end), ruler.top, ruler.right, ruler.bottom),
-        dim,
+        Rect.fromLTRB(a, ruler.top, b, ruler.bottom),
+        Paint()..color = _part.withValues(alpha: 0.22 * fade),
       );
+      if (waiting >= from && waiting <= until) {
+        canvas.drawRect(
+          Rect.fromLTRB(
+            x(waiting) - 1.5,
+            ruler.top,
+            x(waiting) + 1.5,
+            ruler.bottom,
+          ),
+          Paint()..color = _part.withValues(alpha: fade),
+        );
+      }
     }
     // Stretches along the ruler's foot, and the marks on it.
     for (final stretch in stretches) {
@@ -382,6 +543,34 @@ class _TimelinePainter extends CustomPainter {
         );
       }
     }
+    // The other parts' bands, each with its number.
+    for (final (i, other) in kept.indexed) {
+      if (other.start == start && other.end == end) {
+        continue;
+      }
+      if (other.end < from || other.start > until) {
+        continue;
+      }
+      final box = Rect.fromLTRB(
+        x(other.start),
+        bandTop + 2,
+        math.max(x(other.end), x(other.start) + 3),
+        bandTop + bandHeight - 2,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(box, const Radius.circular(3)),
+        Paint()..color = part.withValues(alpha: 0.5 * fade),
+      );
+      if (box.width > 14) {
+        _text(
+          canvas,
+          '${i + 1}',
+          Offset(box.center.dx, box.top),
+          color: const Color(0xFF241A00),
+          centred: true,
+        );
+      }
+    }
     // The part's band, a handle at each end, dotted lines down from them.
     final band = Rect.fromLTRB(x(start), bandTop, x(end), bandTop + bandHeight);
     canvas.drawRRect(
@@ -417,9 +606,12 @@ class _TimelinePainter extends CustomPainter {
     }
     if (band.width > 96) {
       final tenths = end - start < 60;
+      final number = others.isEmpty
+          ? ''
+          : '${kept.indexWhere((p) => p.start == start && p.end == end) + 1}:  ';
       _text(
         canvas,
-        '${timelineTime(start, tenths: tenths)} – '
+        '$number${timelineTime(start, tenths: tenths)} – '
         '${timelineTime(end, tenths: tenths)}',
         Offset(band.center.dx, band.top + 2),
         color: const Color(0xFF241A00),

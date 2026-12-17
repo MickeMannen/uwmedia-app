@@ -27,6 +27,18 @@ operating it.
   Garmin and never changes anything there. "Forget the key" removes the
   key from the device. What Garmin does with the requests is under
   Garmin's privacy policy.
+- **Fetch from Subsurface's cloud** (only if you set it up). On the Dive
+  Logs page you can give the app the mail address and the password of
+  your Subsurface "Cloud storage" account. They are kept in your
+  system's own store for secrets and are sent to Subsurface's cloud
+  servers only (`ssrf-cloud-eu.subsurface-divelog.org`,
+  `ssrf-cloud-us.subsurface-divelog.org` or
+  `cloud.subsurface-divelog.org`), when you press "Fetch". The app then
+  asks for your dive log as it is there and keeps it on the device. It
+  only reads from the cloud and never changes anything there. "Forget
+  the account" removes the mail address and the password from the
+  device. What Subsurface's cloud does with the requests is under
+  Subsurface's privacy policy.
 - **Dive computers over Bluetooth.** When you look for dive computers or
   download from one, the app talks to the computer over Bluetooth, on
   the spot. That is a radio link between your device and the dive
@@ -46,8 +58,8 @@ Nothing else leaves the device. The tools packaged with the desktop app
 
 Your settings, the dive logs you import, fetch or download, the list of
 your Garmin dives, and the overlay templates you make are saved in the
-app's own folders on the device; the Garmin key in the system's store for
-secrets. Removing the app's data removes them.
+app's own folders on the device; the Garmin key and the account of
+Subsurface's cloud in the system's store for secrets. Removing the app's data removes them.
 
 ## Questions
 

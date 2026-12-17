@@ -623,4 +623,65 @@ void main() {
       });
     });
   });
+
+  group("a clip's analyses held steady (spec §10.166)", () {
+    Float32List f(double v) => Float32List.fromList(List.filled(11, v));
+    List<double> firsts(List<Float32List> filters) => [
+      for (final filter in filters) filter[0],
+    ];
+
+    test('one analysis, or none, is left as it is', () {
+      expect(steadyFilters([]), isEmpty);
+      final one = [f(0.4)];
+      expect(identical(steadyFilters(one), one), isTrue);
+    });
+
+    test('a clip that does not change is not changed', () {
+      final held = steadyFilters([for (var i = 0; i < 6; i++) f(0.8)]);
+      for (final v in firsts(held)) {
+        expect(v, closeTo(0.8, 1e-6));
+      }
+    });
+
+    test('one odd analysis has no say', () {
+      // A school of fish in one frame of open water.
+      final held = steadyFilters([
+        f(0.9), f(0.9), f(0.9), f(0.4), f(0.9), f(0.9), f(0.9), //
+      ]);
+      for (final v in firsts(held)) {
+        expect(v, closeTo(0.9, 1e-6));
+      }
+    });
+
+    test('a real change is crossed in steps, three tenths of the way '
+        'each', () {
+      final held = firsts(
+        steadyFilters([
+          for (var i = 0; i < 4; i++) f(0.2),
+          for (var i = 0; i < 6; i++) f(1.0),
+        ]),
+      );
+      // The median of five turns where three of the five are the new
+      // cast: at the first analysis of it (two before, itself and two
+      // after are 0.2, 0.2, 1, 1, 1).
+      for (var i = 0; i < 4; i++) {
+        expect(held[i], closeTo(0.2, 1e-6));
+      }
+      expect(held[4], closeTo(0.2 + 0.8 * 0.3, 1e-6));
+      expect(held[5], closeTo(held[4] + (1.0 - held[4]) * 0.3, 1e-6));
+      for (var i = 4; i < held.length; i++) {
+        expect(held[i], greaterThan(held[i - 1]));
+        expect(held[i], lessThan(1.0));
+      }
+      expect(held.last, greaterThan(0.85));
+    });
+
+    test('each number by itself', () {
+      final a = Float32List.fromList([0.1, 0.9]);
+      final b = Float32List.fromList([0.9, 0.9]);
+      final held = steadyFilters([a, a, a, b, a, a]);
+      expect(held[3][0], closeTo(0.1, 1e-6));
+      expect(held[3][1], closeTo(0.9, 1e-6));
+    });
+  });
 }

@@ -26,12 +26,15 @@ import 'package:uwmedia_app/core/crop/subject_follow.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/engine/space_estimate.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/image_size.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/hud/true_size.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/naming/clock_offset.dart';
 import 'package:uwmedia_app/core/naming/filename_formats.dart';
@@ -51,6 +54,8 @@ import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
+import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
@@ -131,6 +136,22 @@ const _videoSuffixes = {'.mp4', '.mov', '.m4v', '.mkv', '.avi'};
 
 /// The preview reads frames of these; other videos show no frame.
 const _previewVideoSuffixes = {'.mp4', '.mov'};
+
+/// An engine that also has a quick frame: the key frame nearest to a
+/// time, read the system's fastest way and with its colours a shade
+/// off. Shown while a mark is dragged, the frame itself after it (spec
+/// §10.184); never what a result is made from.
+abstract interface class QuickFrames {
+  /// Whether it has one where the app runs.
+  bool get quickFrames;
+
+  Future<RgbImage?> quickFrameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  );
+}
 
 /// What the page needs of the media engine.
 abstract interface class ColorPageEngine {
@@ -297,6 +318,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     this.watermarkStore,
     this.keptLogsDir,
     this.compareOffered = false,
+    this.partsJoined = false,
+    bool? partsFaded,
+    this.videoFormatOffered = false,
     this.subjectTracker,
     this.freeSpace,
     double Function()? clock,
@@ -304,6 +328,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     Future<RgbImage> Function((ColorProfile, RgbImage) job)? correct,
     Future<ColorShader?> Function()? shader,
   }) : timer = RunTimer(clock ?? _stopwatchClock()),
+       partsFaded = partsFaded ?? partsJoined,
        _now = now ?? naiveNow,
        _correct = correct ?? ((job) => compute(correctedSample, job)),
        _shader = shader ?? previewShader(correct) {
@@ -603,12 +628,15 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   }
 
   // The files a run would take, as far as they are there.
-  List<String>? _sourceList() {
+  List<String>? _sourceList() => _sourceSettled()?.files;
+
+  // [_sourceList] with what was left out of each RAW + JPEG pair.
+  ({List<String> files, List<(String, String)> left})? _sourceSettled() {
     if (_sourceFiles.isNotEmpty) {
-      return [
+      return settledPairs([
         for (final file in _sourceFiles)
           if (File(file).existsSync()) file,
-      ];
+      ]);
     }
     final value = _source.trim();
     if (value.isEmpty) {
@@ -616,12 +644,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
     if (FileSystemEntity.isDirectorySync(value)) {
       try {
-        return batchFiles(value);
+        // As the run takes them: one file of a RAW + JPEG pair.
+        return settledPairs(batchFiles(value));
       } on FileSystemException {
         return null;
       }
     }
-    return File(value).existsSync() ? [value] : null;
+    return File(value).existsSync() ? (files: [value], left: const []) : null;
   }
 
   /// Without [remember] the output is for this session only (a working
@@ -697,7 +726,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       compare: compare != null,
       wipe: compare != null && compare.wipe,
       partFraction: _part != null && videoSeconds > 0
-          ? (part.end - part.start) / videoSeconds
+          ? partList.fold(0.0, (sum, p) => sum + p.end - p.start) / videoSeconds
           : null,
     );
   }
@@ -786,10 +815,14 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
   }
 
+  /// How many files a run would take; `null` while that is not known.
+  int? get runFileCount => _sourceList()?.length;
+
   /// "3 videos, 12 photos found" for the source, as a run would take it.
   String get sourceCountText {
-    final files = _sourceList();
-    if (files == null) {
+    final settled = _sourceSettled();
+    final files = settled?.files;
+    if (settled == null || files == null) {
       return '';
     }
     if (files.isEmpty) {
@@ -799,11 +832,20 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         .where((f) => _videoSuffixes.contains(p.extension(f).toLowerCase()))
         .length;
     final photos = files.length - videos;
+    // How many are a camera's RAW files: the system's picker of Photos
+    // does not mark them (owner, 2026-12-16; spec §10.202).
+    final raws = files.where(isRawPath).length;
+    final plural = photos != 1 ? 's' : '';
     final parts = [
       if (videos > 0) '$videos video${videos != 1 ? 's' : ''}',
-      if (photos > 0) '$photos photo${photos != 1 ? 's' : ''}',
+      if (photos > 0)
+        raws == 0
+            ? '$photos photo$plural'
+            : raws == photos
+            ? '$photos RAW photo$plural'
+            : '$photos photo$plural ($raws RAW)',
     ];
-    return '${parts.join(', ')} found';
+    return '${parts.join(', ')} found${pairsTakenText(settled.left)}';
   }
 
   // -- dives and the preview ------------------------------------------------
@@ -828,6 +870,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   int _matchTicket = 0;
   bool _divesLoading = false;
   int? _scrubWanted;
+  bool _scrubQuick = false;
   bool _scrubbing = false;
 
   // The photos the slider goes through, when the source is several files
@@ -1110,6 +1153,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       // empty slider: "Invalid argument(s): 0", the iPhone's log of
       // 2026-11-19).
       _part = null;
+      _others.clear();
+      _markedAt = null;
       _partEndMoved = null;
       _partView = null;
       _videoPath = null;
@@ -1211,6 +1256,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       // Another video: its own part. And none in a run of several files
       // (owner, 2026-11-19).
       _part = null;
+      _others.clear();
+      _markedAt = null;
       _partEndMoved = null;
       _partView = null;
     }
@@ -1239,7 +1286,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   Future<ui.Image?> _photo(String path) async {
     try {
       final codec = await ui.instantiateImageCodec(
-        File(path).readAsBytesSync(),
+        // A RAW file developed, or the camera's JPEG in it (spec §10.172).
+        await photoBytes(path),
         targetWidth: previewWorkingWidth,
       );
       final image = (await codec.getNextFrame()).image;
@@ -1305,7 +1353,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// slider follows at once; frames are read one at a time, the latest
   /// asked for next. With several photos as the source the slider goes
   /// through them instead, and [index] is the photo's.
-  Future<void> scrubTo(int index) async {
+  ///
+  /// [dragged]: the mark is being dragged. Where the engine has a quick
+  /// frame (the key frame nearest by, [ColorEngine.frameAt]) it is shown
+  /// first, and the frame itself when no newer place has been asked for
+  /// meanwhile: the picture keeps up with the finger, and what stands
+  /// when it rests is the frame the run starts from (spec §10.184).
+  Future<void> scrubTo(int index, {bool dragged = false}) async {
     // The slider moved: a preview that plays stops.
     _stopPlaying();
     if (_videoPath == null) {
@@ -1318,6 +1372,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _scrubTimeText = clockText(index ~/ _fps);
     notifyListeners();
     _scrubWanted = index;
+    _scrubQuick = dragged;
     if (_scrubbing) {
       return;
     }
@@ -1331,19 +1386,46 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           break;
         }
         final ticket = _previewTicket;
+        final tools = await engine();
+        final quick =
+            _scrubQuick &&
+            tools is QuickFrames &&
+            (tools as QuickFrames).quickFrames;
         RgbImage? rgb;
         try {
           final size = _grabbed;
-          rgb = await (await engine()).frameAt(
-            path,
-            want / _fps,
-            size?.width ?? _viewW.toInt(),
-            size?.height ?? _viewH.toInt(),
-          );
+          final width = size?.width ?? _viewW.toInt();
+          final height = size?.height ?? _viewH.toInt();
+          rgb = quick
+              ? await (tools as QuickFrames).quickFrameAt(
+                  path,
+                  want / _fps,
+                  width,
+                  height,
+                )
+              : await tools.frameAt(path, want / _fps, width, height);
         } on Exception {
           rgb = null;
         }
+        if (quick && _scrubWanted == null) {
+          // Nothing newer was asked for: the frame itself next.
+          _scrubWanted = want;
+          _scrubQuick = false;
+        }
         if (rgb == null || ticket != _previewTicket || _disposed) {
+          continue;
+        }
+        if (quick) {
+          // Shown and no more: the frame the page works from (the
+          // subject, the window, the picture's size) stays the last one
+          // read exactly.
+          final image = await _imageOf(_shaped(rgb, seconds: want / _fps));
+          if (ticket != _previewTicket || _disposed) {
+            image.dispose();
+            continue;
+          }
+          _setFrame(image);
+          await _compose();
           continue;
         }
         final shaped = _shaped(rgb, seconds: want / _fps);
@@ -1374,9 +1456,20 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   double get scrubSeconds => _elapsed;
 
   /// The video shown at [seconds], within the part the run keeps.
-  Future<void> scrubToSeconds(double seconds) => scrubTo(
-    (seconds * _fps).round().clamp(scrubFrom, math.max(scrubFrom, scrubUntil)),
-  );
+  Future<void> scrubToSeconds(double seconds, {bool dragged = false}) {
+    if (_markFree) {
+      // On the Video page the mark goes anywhere; the part it comes to
+      // stand in is the one chosen.
+      _chooseAt(seconds);
+    }
+    return scrubTo(
+      (seconds * _fps).round().clamp(
+        scrubFrom,
+        math.max(scrubFrom, scrubUntil),
+      ),
+      dragged: dragged,
+    );
+  }
 
   /// Whether the preview can be played: a video is shown and no run goes.
   bool get canPlay => _videoPath != null && _scrubEnabled && !_running;
@@ -1393,8 +1486,54 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
   }
 
+  /// The speed the preview is played at: 1 is the video's own, 0.5 half
+  /// of it, 2 twice (spec §10.189). A change while it plays goes on from
+  /// the frame shown.
+  double get playSpeed => _playSpeed;
+  double _playSpeed = 1;
+  bool _replay = false;
+  set playSpeed(double value) {
+    if (value == _playSpeed || value <= 0) {
+      return;
+    }
+    _playSpeed = value;
+    notifyListeners();
+  }
+
+  /// Whether the Video page shows the video without the colour
+  /// correction, the still frame and while it plays (spec §10.189). It
+  /// stays until it is switched back, unlike [showOriginal].
+  bool get playOriginal => _playOriginal;
+  bool _playOriginal = false;
+  set playOriginal(bool value) {
+    if (value != _playOriginal) {
+      _playOriginal = value;
+      notifyListeners();
+    }
+  }
+
+  /// Whether the overlays are drawn while the preview plays (spec
+  /// §10.190); the still frame always has them.
+  bool get playOverlays => _playOverlays;
+  bool _playOverlays = true;
+  set playOverlays(bool value) {
+    if (value != _playOverlays) {
+      _playOverlays = value;
+      notifyListeners();
+    }
+  }
+
+  /// Whether there is an overlay or a watermark to draw while playing.
+  bool get hasPlayLayers => _videoPath != null && _layers().isNotEmpty;
+
   /// Plays from where the slider stands, or stops there.
-  Future<void> togglePlay() => _playing ? pausePlay() : play();
+  Future<void> togglePlay() async {
+    if (_playing) {
+      await pausePlay();
+    } else {
+      await play();
+    }
+  }
 
   /// Stops at the frame shown: the still frame comes back, with the
   /// overlays.
@@ -1408,25 +1547,84 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// Plays the video in the preview from where the slider stands (from
   /// the part's start when it stands at its end), to the end of the part
   /// the run writes: the picture as the window cuts it, with the colour
-  /// correction as it is set, the slider and the time going along. The
-  /// overlays are not drawn while it plays; they come back with the
-  /// still frame when it stops. Without sound.
-  Future<void> play() async {
-    final path = _videoPath;
-    if (path == null || _playing || !canPlay) {
-      return;
+  /// correction as it is set, the slider and the time going along, and
+  /// the overlays with the dive's values of each frame's time (spec
+  /// §10.190). Without sound. With the mark free (the
+  /// Video page) it plays on from the mark to the video's end, through
+  /// what is kept and what is not. Whether it played to its end (not
+  /// stopped on the way).
+  Future<bool> play() async {
+    if (_videoPath == null || _playing || !canPlay) {
+      return false;
     }
+    while (true) {
+      _replay = false;
+      final ended = await _playOnce();
+      // A change of the speed: on from the frame shown.
+      if (!_replay || _disposed || _videoPath == null) {
+        return ended;
+      }
+    }
+  }
+
+  Future<bool> _playOnce() async {
+    final path = _videoPath;
+    if (path == null) {
+      return false;
+    }
+    final speed = _playSpeed;
     final ticket = ++_playTicket;
     _playing = true;
     notifyListeners();
-    final until = part.end;
+    final free = _markFree && !_playingWritten;
+    final until = free ? videoSeconds : part.end;
     var from = _elapsed;
-    if (from >= until - 2 / _fps || from < part.start) {
+    if (free) {
+      if (from >= until - 2 / _fps) {
+        from = 0;
+      }
+    } else if (from >= until - 2 / _fps || from < part.start) {
       from = part.start;
     }
+    var stopped = false;
     var last = _scrubValue;
+    // The overlays as one picture, drawn anew only when the dive's
+    // sample changes (about once a second), and laid over each frame.
+    ui.Image? layer;
+    Object? layerOf;
     try {
       final tools = await engine();
+      final layers = _layers();
+      Future<ui.Image> overlaid(ui.Image base, double at) async {
+        final sample = _sampleAt(at);
+        final key = (sample?.timestamp, base.width, base.height);
+        if (layer == null || layerOf != key) {
+          final fresh = await overlayPicture(
+            base.width,
+            base.height,
+            (clear) => tools.overlaid(
+              clear,
+              layers,
+              // Made-up values while no dive is matched, as on the
+              // still frame.
+              _dive != null
+                  ? (sample == null ? null : _dive!.shown(sample))
+                  : Waypoint(
+                      timestamp: _now(),
+                      timeSinceStart: 0,
+                      depth: 10.5,
+                      temp: 22.0,
+                    ),
+              _dive?.waypoints,
+            ),
+          );
+          layer?.dispose();
+          layer = fresh;
+          layerOf = key;
+        }
+        return laidOver(base, layer!);
+      }
+
       // The whole picture at the stage's play width; the window is cut
       // out of each frame as out of the still one.
       final source = _grabbed;
@@ -1434,7 +1632,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       final sourceH = source?.height ?? _viewH.toInt();
       final w = math.max(2, math.min(subjectPlayWidth, sourceW) ~/ 2 * 2);
       final h = math.max(2, (w * sourceH / sourceW / 2).round() * 2);
-      final rate = _fps > 30 ? _fps / 2 : math.max(1.0, _fps);
+      // As many frames a second on the page at every speed, where the
+      // video has them: twice the speed reads every other frame.
+      final shown = _fps > 30 ? _fps / 2 : math.max(1.0, _fps);
+      final rate = (shown / speed).clamp(1.0, math.max(1.0, _fps)).toDouble();
       final frames = tools is FramePlayer && (tools as FramePlayer).plays
           ? (tools as FramePlayer).playFrames(path, from, rate, w, h)
           : grabbedFrames(
@@ -1446,6 +1647,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
               width: w,
               height: h,
               live: () => ticket == _playTicket && !_disposed,
+              speed: speed,
             );
       final watch = Stopwatch()..start();
       SubjectLook? look;
@@ -1453,7 +1655,15 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       var looking = false;
       var first = true;
       await for (final (at, frame) in frames) {
-        if (ticket != _playTicket || _disposed || at > until) {
+        if (ticket != _playTicket || _disposed) {
+          stopped = true;
+          break;
+        }
+        if (at > until) {
+          break;
+        }
+        if (_playSpeed != speed) {
+          _replay = true;
           break;
         }
         final shaped = _shaped(frame, seconds: at);
@@ -1476,16 +1686,28 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
                 .whenComplete(() => looking = false),
           );
         }
-        final due = ((at - from) * 1e6).round() - watch.elapsedMicroseconds;
+        final due =
+            ((at - from) / speed * 1e6).round() - watch.elapsedMicroseconds;
         if (due > 0) {
           await Future<void>.delayed(Duration(microseconds: due));
         }
         if (ticket != _playTicket || _disposed) {
+          stopped = true;
           break;
         }
-        final image = await _subjectImage(shaped, look);
+        var image = await _subjectImage(shaped, _playOriginal ? null : look);
+        if (_playOverlays && layers.isNotEmpty) {
+          try {
+            final drawn = await overlaid(image, at);
+            image.dispose();
+            image = drawn;
+          } on Object {
+            // Shown without the overlays.
+          }
+        }
         if (ticket != _playTicket || _disposed) {
           image.dispose();
+          stopped = true;
           break;
         }
         _preview?.dispose();
@@ -1497,13 +1719,58 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       }
     } on Exception {
       // What could not be played stops where it was.
+      stopped = true;
     } finally {
-      if (ticket == _playTicket && !_disposed) {
+      layer?.dispose();
+      if (_replay && ticket == _playTicket && !_disposed) {
+        // Played on at the new speed, from the frame shown.
+      } else if (ticket == _playTicket && !_disposed) {
         // The end: the still frame of where it stopped, overlays and all.
+        if (free) {
+          _chooseAt(last / _fps);
+        }
         await scrubTo(last);
       } else if (!_disposed) {
+        stopped = true;
         notifyListeners();
       }
+    }
+    return !stopped;
+  }
+
+  bool _playingWritten = false;
+
+  /// Plays what the run writes of the video: its parts one after the
+  /// other, from the first (spec §10.167); one part or the whole video
+  /// as [play] does. Each part with its own window.
+  Future<void> playWritten() async {
+    if (_playing || !canPlay) {
+      return;
+    }
+    final list = partList;
+    if (list.length < 2) {
+      if (_part != null) {
+        _scrubValue = scrubFromOf(part);
+      }
+      _playingWritten = true;
+      try {
+        await play();
+      } finally {
+        _playingWritten = false;
+      }
+      return;
+    }
+    _playingWritten = true;
+    try {
+      for (var i = 0; i < list.length; i++) {
+        _choose(i);
+        _scrubValue = scrubFromOf(list[i]);
+        if (!await play() || _disposed) {
+          break;
+        }
+      }
+    } finally {
+      _playingWritten = false;
     }
   }
 
@@ -1539,23 +1806,26 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   // The first sample at or after the frame's time on the computer's
   // clock, as the Python page takes it.
   void _syncWaypoint(double elapsed) {
+    final sample = _sampleAt(elapsed);
+    _waypoint = sample == null ? null : _dive!.shown(sample);
+  }
+
+  // The dive's sample for the video at [elapsed] seconds; none without a
+  // dive or away from its samples (its values "--", spec §10.10).
+  Waypoint? _sampleAt(double elapsed) {
     final dive = _dive;
     if (dive == null || _creationDate == null) {
-      _waypoint = null;
-      return;
+      return null;
     }
     final target = _matchTime().add(
       Duration(microseconds: (elapsed * 1e6).round()),
     );
-    // Away from the dive's samples: none, its values "--" (spec §10.10).
-    _waypoint = dive.getWaypointNear(target) == null
+    return dive.getWaypointNear(target) == null
         ? null
-        : dive.shown(
-            dive.waypoints
-                    .where((w) => !w.timestamp.isBefore(target))
-                    .firstOrNull ??
-                dive.waypoints.last,
-          );
+        : dive.waypoints
+                  .where((w) => !w.timestamp.isBefore(target))
+                  .firstOrNull ??
+              dive.waypoints.last;
   }
 
   // -- overlays ----------------------------------------------------------------
@@ -1629,6 +1899,446 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   ClipPart? _part;
 
+  // -- several parts of the video (spec §10.167) ------------------------
+
+  /// Whether this system writes several parts of a video as one video.
+  final bool partsJoined;
+
+  /// Whether it joins them with a fade too (Android's engine cuts only).
+  final bool partsFaded;
+
+  /// Whether the videos' format is a setting here (a computer, spec
+  /// §10.169); elsewhere they are HEVC.
+  final bool videoFormatOffered;
+
+  // The parts beside the one chosen ([_part]), each with the following
+  // done in it and where its window rests.
+  final List<_PartWork> _others = [];
+
+  PartJoin _join = PartJoin.cut;
+
+  /// How the parts are joined in the video written.
+  PartJoin get partJoin => partsFaded ? _join : PartJoin.cut;
+  set partJoin(PartJoin join) {
+    if (join != _join && !_running && partsFaded) {
+      _join = join;
+      notifyListeners();
+    }
+  }
+
+  /// The parts the run writes, in the video's order; empty for the whole
+  /// video.
+  List<ClipPart> get partList => _part == null
+      ? const []
+      : ([for (final other in _others) other.clip, _part!]
+          ..sort((a, b) => a.start.compareTo(b.start)));
+
+  /// The number of the part chosen in [partList] (the one the page's
+  /// part buttons, its window and "Follow a subject…" work on); `null`
+  /// for the whole video.
+  int? get partIndex => _part == null ? null : partList.indexOf(_part!);
+
+  /// "3 parts, 1:42 of 6:10".
+  String get partsText => partsSummary(_runParts, videoSeconds);
+
+  /// Whether part [index] of [partList] has a subject followed in it.
+  bool partFollowed(int index) {
+    final clip = partList[index];
+    if (clip == _part) {
+      return _subjectWay?.moves ?? false;
+    }
+    final work = _others.firstWhere((other) => other.clip == clip);
+    return work.of == _videoPath && work.track.moves;
+  }
+
+  /// The shown video's file name; `null` without a video.
+  String? get videoName => _videoPath == null ? null : p.basename(_videoPath!);
+
+  /// [count] small pictures of the shown video, spread evenly over its
+  /// length (the middle of each stretch), [height] high, as the camera
+  /// shot them: for the Video page's timeline. Fewer where a frame
+  /// cannot be read; none without a video. The caller disposes of them.
+  Future<List<ui.Image>> timelinePictures(int count, {int height = 54}) async {
+    final path = _videoPath;
+    final length = videoSeconds;
+    if (path == null || count < 1 || length <= 0) {
+      return const [];
+    }
+    final frame = _grabbed;
+    final w = frame?.width ?? _viewW.toInt();
+    final h = frame?.height ?? _viewH.toInt();
+    final width = math.max(2, (height * w / math.max(1, h) / 2).round() * 2);
+    final pictures = <ui.Image>[];
+    try {
+      final tools = await engine();
+      for (var i = 0; i < count; i++) {
+        if (_disposed || path != _videoPath) {
+          break;
+        }
+        final rgb = await tools.frameAt(
+          path,
+          (i + 0.5) * length / count,
+          width,
+          height,
+        );
+        if (rgb != null) {
+          pictures.add(await _imageOf(rgb));
+        }
+      }
+    } on Exception {
+      // The line is shown without the pictures that could not be read.
+    }
+    return pictures;
+  }
+
+  /// The matched dive's depth through the shown video: the seconds into
+  /// the video and the depth in metres of each of the dive's samples
+  /// that falls in it; empty without a video or a dive. For the Video
+  /// page's timeline (where the dive was deep or shallow helps to find a
+  /// place).
+  List<({double seconds, double depth})> get videoDepths {
+    final dive = _dive;
+    final length = videoSeconds;
+    if (dive == null || _creationDate == null || length <= 0) {
+      return const [];
+    }
+    final start = _matchTime();
+    return [
+      for (final point in dive.waypoints)
+        if (point.depth case final depth?)
+          if (point.timestamp.difference(start).inMicroseconds / 1e6
+              case final seconds when seconds >= 0 && seconds <= length)
+            (seconds: seconds, depth: depth),
+    ];
+  }
+
+  /// The video shown [frames] frames on (negative: back), within what the
+  /// mark may reach.
+  Future<void> stepFrames(int frames) => scrubTo(
+    (_scrubValue + frames).clamp(scrubFrom, math.max(scrubFrom, scrubUntil)),
+  );
+
+  bool _markFree = false;
+
+  /// Whether the mark goes through the whole video (the Video page) or
+  /// stays within the part chosen (the Color page, spec §10.75).
+  bool get markFree => _markFree;
+  set markFree(bool free) {
+    if (free == _markFree) {
+      return;
+    }
+    _markFree = free;
+    if (!free) {
+      // Back on the Color page: its line around the part chosen now, not
+      // the one that was chosen when the Video page opened.
+      settlePartView();
+    }
+    notifyListeners();
+    if (!free && _videoPath != null && _scrubEnabled) {
+      // Back on the Color page: inside the part.
+      final at = _scrubValue.clamp(scrubFrom, scrubUntil);
+      if (at != _scrubValue) {
+        unawaited(scrubTo(at));
+      }
+    }
+  }
+
+  /// The frame a part starts at.
+  int scrubFromOf(ClipPart part) =>
+      (part.start * _fps).round().clamp(0, math.max(0, _scrubMax));
+
+  // The following done in the part chosen and where its window rests,
+  // to be kept as the work of [clip].
+  _PartWork _workOf(ClipPart clip) => _PartWork(
+    clip,
+    box: _subjectBox,
+    at: _subjectAt,
+    of: _subjectOf,
+    track: _movedTrack,
+    smoothness: _subjectSmoothness,
+    followed: _subjectFollowed,
+    right: _subjectRight,
+    frame: _subjectFrame,
+    cropAt: _cropAt,
+    cropAtY: _cropAtY,
+  );
+
+  // [work] is the part chosen from now on.
+  void _takeWork(_PartWork work) {
+    _part = work.clip;
+    _subjectBox = work.box;
+    _subjectAt = work.at;
+    _subjectOf = work.of;
+    _subjectTrack = work.track;
+    _subjectShift = (0, 0);
+    _subjectSmoothness = work.smoothness;
+    _subjectFollowed = work.followed;
+    _subjectRight = work.right;
+    _subjectFrame = work.frame;
+    _cropAt = work.cropAt;
+    _cropAtY = work.cropAtY;
+    _partEndMoved = null;
+    _partView = null;
+    _partMoves++;
+  }
+
+  // Part [index] of [partList] chosen: the one before it keeps its work.
+  bool _choose(int index) {
+    final list = partList;
+    if (index < 0 || index >= list.length || list[index] == _part) {
+      return false;
+    }
+    final next = _others.firstWhere((other) => other.clip == list[index]);
+    _others
+      ..remove(next)
+      ..add(_workOf(_part!));
+    _takeWork(next);
+    notifyListeners();
+    return true;
+  }
+
+  // The part [seconds] lies in is chosen, when it is another than the one
+  // chosen.
+  void _chooseAt(double seconds) {
+    final kept = _part;
+    if (kept == null ||
+        _running ||
+        (seconds >= kept.start && seconds <= kept.end)) {
+      return;
+    }
+    final list = partList;
+    for (final (i, clip) in list.indexed) {
+      if (seconds >= clip.start && seconds <= clip.end) {
+        _choose(i);
+        return;
+      }
+    }
+  }
+
+  /// Part [index] of [partList] chosen, the video shown at its start.
+  void choosePart(int index) {
+    if (_running) {
+      return;
+    }
+    _stopPlaying();
+    if (_choose(index)) {
+      unawaited(scrubTo(scrubFromOf(_part!)));
+    }
+  }
+
+  List<VideoPart> get _videoParts => [
+    for (final clip in partList) VideoPart(clip.start, clip.end),
+  ];
+
+  /// Whether the mark stands in a part (its ends included).
+  bool get markInPart =>
+      partList.any((clip) => _elapsed >= clip.start && _elapsed <= clip.end);
+
+  /// Whether a part can be added at the mark: it stands outside every
+  /// part with room for one, and the system joins parts (the first part
+  /// of a whole video needs no joining).
+  bool get canAddPartHere =>
+      canTrim &&
+      !_running &&
+      (_part == null || partsJoined) &&
+      newPartAt(_videoParts, _elapsed, videoSeconds) != null;
+
+  /// Where a part was marked to start (or end) and waits for its other
+  /// end: the first press of "Mark" (spec §10.186); `null` when none
+  /// waits.
+  double? get markedAt => _markedAt;
+  double? _markedAt;
+
+  /// The part the place marked and the mark would make now; `null`
+  /// where they make none (too near each other, a part between them).
+  ({double start, double end})? get markedPartHere {
+    final marked = _markedAt;
+    if (marked == null) {
+      return null;
+    }
+    // The mark on the last frame is the video's end: the part takes
+    // that frame too.
+    double place(double at) =>
+        at >= videoSeconds - 1.5 / _fps ? videoSeconds : at;
+    return markedPart(
+      _videoParts,
+      place(marked),
+      place(_elapsed),
+      videoSeconds,
+    )?.clip;
+  }
+
+  /// Whether "Mark" does something at the mark: outside every part, on
+  /// a system that takes one more part, and where a place waits, a
+  /// place that makes a part with it.
+  bool get canMarkHere =>
+      canTrim &&
+      !_running &&
+      (_part == null || partsJoined) &&
+      !markInPart &&
+      (_markedAt == null || markedPartHere != null);
+
+  /// "Mark": the first press keeps the mark's place, the next one makes
+  /// the part between that place and the mark, in either order, and
+  /// chooses it (not followed, its window resting where the one before
+  /// had it).
+  void markHere() {
+    if (!canMarkHere) {
+      return;
+    }
+    final made = markedPartHere;
+    if (made == null) {
+      _markedAt = _elapsed;
+      notifyListeners();
+      return;
+    }
+    _addPart(made);
+  }
+
+  /// The place marked is forgotten.
+  void cancelMark() {
+    if (_markedAt != null) {
+      _markedAt = null;
+      notifyListeners();
+    }
+  }
+
+  /// A part added at the mark and chosen: [newPartSeconds] long where
+  /// there is room, not followed, its window resting where the one
+  /// before had it.
+  void addPartHere() {
+    if (!canAddPartHere) {
+      return;
+    }
+    _addPart(newPartAt(_videoParts, _elapsed, videoSeconds)!.clip);
+  }
+
+  void _addPart(({double start, double end}) added) {
+    _stopPlaying();
+    _markedAt = null;
+    final before = _part;
+    if (before != null) {
+      _others.add(_workOf(before));
+      _subjectBox = null;
+      _subjectAt = null;
+      _subjectTrack = CropTrack();
+      _subjectShift = (0, 0);
+      _subjectFollowed = const Followed();
+      _subjectRight = const {};
+      _subjectFrame = null;
+      _subjectOf = null;
+    }
+    _part = added;
+    _partEndMoved = true;
+    _partView = null;
+    _partMoves++;
+    notifyListeners();
+    unawaited(_reshape());
+  }
+
+  /// Whether the part chosen can be split at the mark: both halves are
+  /// the shortest part long at least.
+  bool get canSplitHere =>
+      _part != null &&
+      partsJoined &&
+      canTrim &&
+      !_running &&
+      _elapsed - part.start >= minClipPart &&
+      part.end - _elapsed >= minClipPart;
+
+  /// The part chosen split in two at the mark; the half from the mark on
+  /// is the one chosen, and both keep the following done in the part.
+  void splitHere() {
+    if (!canSplitHere) {
+      return;
+    }
+    _stopPlaying();
+    final whole = _part!;
+    final at = _elapsed;
+    _others.add(_workOf((start: whole.start, end: at)));
+    _part = (start: at, end: whole.end);
+    _partEndMoved = null;
+    _partView = null;
+    _partMoves++;
+    notifyListeners();
+  }
+
+  /// Whether there is a part to remove.
+  bool get canRemovePart => _part != null && canTrim && !_running;
+
+  /// The part chosen removed. The one before it is chosen then (the
+  /// first, when it was the first); the last part removed leaves the
+  /// whole video.
+  void removePart() {
+    if (!canRemovePart) {
+      return;
+    }
+    _stopPlaying();
+    if (_others.isEmpty) {
+      clearPart();
+      return;
+    }
+    final gone = _part!;
+    _others.sort((a, b) => a.clip.start.compareTo(b.clip.start));
+    final next = _others.lastWhere(
+      (other) => other.clip.end <= gone.start,
+      orElse: () => _others.first,
+    );
+    _others.remove(next);
+    _takeWork(next);
+    notifyListeners();
+    unawaited(_markFree ? _reshape() : scrubTo(scrubFromOf(next.clip)));
+  }
+
+  // How far the part chosen may reach: to its neighbours.
+  ClipPart get _reach {
+    var start = 0.0;
+    var end = videoSeconds;
+    final kept = _part;
+    if (kept != null) {
+      for (final other in _others) {
+        if (other.clip.end <= kept.start && other.clip.end > start) {
+          start = other.clip.end;
+        }
+        if (other.clip.start >= kept.end && other.clip.start < end) {
+          end = other.clip.start;
+        }
+      }
+    }
+    return (start: start, end: end);
+  }
+
+  // The way of a part's window as the run is given it: the way followed
+  // in it, or where its window rests.
+  CropTrack _wayOf(_PartWork work) =>
+      work.of == _videoPath && work.track.isNotEmpty
+      ? work.track
+      : CropTrack([CropKeyframe(work.clip.start, work.cropAt, work.cropAtY)]);
+
+  // The parts as the run takes them; `null` for the whole video. One
+  // part as in 0.2 (its way is the output size's); of several each has
+  // its own.
+  VideoParts? get _runParts {
+    final kept = _part;
+    if (kept == null) {
+      return null;
+    }
+    if (_others.isEmpty) {
+      return VideoParts.one(kept);
+    }
+    final works = [..._others, _workOf(kept)]
+      ..sort((a, b) => a.clip.start.compareTo(b.clip.start));
+    return VideoParts([
+      for (final work in works)
+        VideoPart(
+          work.clip.start,
+          work.clip.end,
+          track: _wayOf(work),
+          smoothness: work.smoothness,
+        ),
+    ], join: partJoin);
+  }
+
   /// The shown video's length in seconds; 0 without a video.
   double get videoSeconds =>
       _videoPath == null || _fps <= 0 ? 0 : (_scrubMax + 1) / _fps;
@@ -1653,19 +2363,23 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       return;
     }
     final before = part;
-    var from = start.clamp(0.0, length);
-    var to = end.clamp(0.0, length);
+    // Between its neighbours (spec §10.167): no frame in two parts.
+    final reach = _reach;
+    var from = start.clamp(reach.start, reach.end);
+    var to = end.clamp(reach.start, reach.end);
     final startMoved = (from - before.start).abs() > (to - before.end).abs();
     if (to - from < minClipPart) {
       if (startMoved) {
-        from = (to - minClipPart).clamp(0.0, length);
+        from = (to - minClipPart).clamp(reach.start, reach.end);
         to = from + minClipPart;
       } else {
-        to = (from + minClipPart).clamp(0.0, length);
+        to = (from + minClipPart).clamp(reach.start, reach.end);
         from = to - minClipPart;
       }
     }
-    final next = from <= 0 && to >= length ? null : (start: from, end: to);
+    final next = _others.isEmpty && from <= 0 && to >= length
+        ? null
+        : (start: from, end: to);
     if (next == _part) {
       return;
     }
@@ -1694,10 +2408,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// part's own, so that a short part of a long video has the whole
   /// slider (owner, 2026-11-18).
   /// A slider with no frames (no file, or none read) has neither.
-  int get scrubFrom => _part == null || _scrubMax < 1
+  int get scrubFrom => _part == null || _scrubMax < 1 || _markFree
       ? 0
       : (_part!.start * _fps).round().clamp(0, _scrubMax - 1);
-  int get scrubUntil => _part == null || _scrubMax < 1
+  int get scrubUntil => _part == null || _scrubMax < 1 || _markFree
       ? _scrubMax
       : (_part!.end * _fps).round().clamp(scrubFrom + 1, _scrubMax);
 
@@ -1733,8 +2447,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     // part that is, with its margin, under a third of the video. A larger
     // part stays on the line of the whole video, which then does not
     // change under the hand (owner, 2026-11-29).
+    // Several parts: the whole video, so that every part is seen.
     final wide =
         kept != null &&
+        _others.isEmpty &&
         (kept.end - kept.start) + 2 * partMargin < videoSeconds / 3;
     final next = !wide
         ? null
@@ -1759,12 +2475,18 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   // Where the part's start, or its end, is after a move by [seconds]:
   // inside the video and no nearer the other end than the shortest part.
-  double _nudged(bool start, double seconds) => start
-      ? (part.start + seconds).clamp(0.0, math.max(0.0, part.end - minClipPart))
-      : (part.end + seconds).clamp(
-          math.min(videoSeconds, part.start + minClipPart),
-          videoSeconds,
-        );
+  double _nudged(bool start, double seconds) {
+    final reach = _reach;
+    return start
+        ? (part.start + seconds).clamp(
+            reach.start,
+            math.max(reach.start, part.end - minClipPart),
+          )
+        : (part.end + seconds).clamp(
+            math.min(reach.end, part.start + minClipPart),
+            reach.end,
+          );
+  }
 
   /// Whether the part's start (or its end) can move by [seconds]: there
   /// is room for it, and no run is going (0.2 fixing FIX9).
@@ -1810,6 +2532,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   void clearPart() {
     if (_part != null) {
       _part = null;
+      _others.clear();
       _partEndMoved = null;
       _partView = null;
       notifyListeners();
@@ -1963,12 +2686,59 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (value == _shape) {
       return;
     }
+    final before = _windowShare;
     _shape = value;
     // Another shape's window is another window: the largest again.
     _cropSize = 1;
+    _keepSpots(before);
     _remakeFollowed();
     notifyListeners();
     unawaited(_reshape());
+  }
+
+  // The window's width and height, fractions of the picture (the whole
+  // picture when all of it is kept); `null` while no picture's size is
+  // known.
+  (double, double)? get _windowShare {
+    final frame = cropFrame;
+    final (w, h) =
+        _subjectFrame ?? (frame == null ? (0, 0) : (frame.width, frame.height));
+    if (w <= 0 || h <= 0) {
+      return null;
+    }
+    final crop = shapeCrop(_shape, w, h, size: _cropSize);
+    return crop == null ? (1, 1) : (crop.width / w, crop.height / h);
+  }
+
+  // The window got another shape or size on the page, from [before]:
+  // where it stands and its keyframes stay on their spots of the picture
+  // (spec §10.163). Not while the stage's window is taken, whose places
+  // are for that window already.
+  void _keepSpots((double, double)? before, {bool place = true}) {
+    final now = _windowShare;
+    if (_takingStage || before == null || now == null) {
+      return;
+    }
+    final (oldW, oldH) = before;
+    final (newW, newH) = now;
+    if (place) {
+      final (at, atY) = cropPlaceKept(
+        _cropAt,
+        _cropAtY,
+        oldW: oldW,
+        oldH: oldH,
+        newW: newW,
+        newH: newH,
+      );
+      _cropAt = at;
+      _cropAtY = atY;
+    }
+    _subjectTrack = _subjectTrack.keptFor(
+      oldW: oldW,
+      oldH: oldH,
+      newW: newW,
+      newH: newH,
+    );
   }
 
   /// The window's shape, width over height; `null` for the picture's own.
@@ -1992,8 +2762,41 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// Where the window is through the video, as set on the stage; empty
   /// while it stands still. For the video shown and this run of the app
   /// only; the run does not move the window by it yet.
-  CropTrack get subjectTrack => _subjectTrack;
+  CropTrack get subjectTrack => _movedTrack;
   CropTrack _subjectTrack = CropTrack();
+
+  // How far the whole way was moved on the page after it was made, in
+  // fractions of the picture (spec §10.165): a drag of the picture while
+  // the window has a way moves every place of it. Kept beside the
+  // keyframes and not in them, so that a place the picture's edge stops
+  // comes back when the way is moved in again, and the followed places
+  // made again for another window are moved too.
+  (double, double) _subjectShift = (0, 0);
+  (CropTrack, (double, double), (double, double), CropTrack)? _movedMemo;
+
+  // The window's way as it is shown and written: the keyframes, moved.
+  CropTrack get _movedTrack {
+    final share = _windowShare;
+    if (_subjectShift == (0.0, 0.0) || share == null || _subjectTrack.isEmpty) {
+      return _subjectTrack;
+    }
+    final memo = _movedMemo;
+    if (memo != null &&
+        identical(memo.$1, _subjectTrack) &&
+        memo.$2 == _subjectShift &&
+        memo.$3 == share) {
+      return memo.$4;
+    }
+    final moved = _subjectTrack.movedBy(
+      _subjectShift.$1,
+      _subjectShift.$2,
+      width: share.$1,
+      height: share.$2,
+    );
+    _movedMemo = (_subjectTrack, _subjectShift, share, moved);
+    return moved;
+  }
+
   double _subjectSmoothness = subjectSmoothness;
   Followed _subjectFollowed = const Followed();
 
@@ -2013,6 +2816,26 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   // it, so that the window stays on the subject (spec §10.123 (c)).
   // Those set by hand stay.
   void _remakeFollowed() {
+    // The other parts' too (spec §10.171): the shape and the size are
+    // the video's, so every part's window changed.
+    for (final (i, work) in _others.indexed) {
+      final frame = work.frame;
+      if (frame == null || work.followed.isEmpty || work.of != _videoPath) {
+        continue;
+      }
+      final crop = shapeCrop(_shape, frame.$1, frame.$2, size: _cropSize);
+      if (crop == null) {
+        continue;
+      }
+      _others[i] = work.withTrack(
+        trackWithFollowed(
+          work.track,
+          work.followed,
+          windowWidth: crop.width / frame.$1,
+          windowHeight: crop.height / frame.$2,
+        ),
+      );
+    }
     final frame = _subjectFrame;
     if (_takingStage ||
         frame == null ||
@@ -2056,12 +2879,15 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _subjectBox = null;
     _subjectAt = null;
     _subjectTrack = CropTrack();
+    _subjectShift = (0, 0);
     _subjectSmoothness = subjectSmoothness;
     _subjectFollowed = const Followed();
     _subjectRight = const {};
     _subjectFrame = null;
     _subjectOf = null;
-    if (canShape) {
+    // Of several parts (spec §10.167) only this one's following goes:
+    // the shape and the size are the video's, and the other parts'.
+    if (canShape && _others.isEmpty) {
       pictureShape = ShareShape.asShot;
       clearCrop();
     }
@@ -2118,7 +2944,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         cropSize: _cropSize,
         partStart: part.start,
         partEnd: part.end,
-        track: same ? _subjectTrack : null,
+        // The way as the page has moved it: the stage works on from
+        // there.
+        track: same ? _movedTrack : null,
         smoothness: same ? _subjectSmoothness : subjectSmoothness,
         tracker: subjectTracker,
         followed: same ? _subjectFollowed : const Followed(),
@@ -2143,6 +2971,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _subjectBox = stage.box;
     _subjectAt = stage.boxAt;
     _subjectTrack = stage.track;
+    _subjectShift = (0, 0);
     _subjectSmoothness = stage.smoothness;
     _subjectFollowed = stage.followed;
     _subjectRight = stage.right;
@@ -2270,10 +3099,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       return;
     }
     final resized = share != _cropSize;
+    final before = resized ? _windowShare : null;
     _cropAt = x;
     _cropAtY = y;
     _cropSize = share;
     if (resized) {
+      // A place given with the size is the place meant.
+      _keepSpots(before, place: at == null && atY == null);
       _remakeFollowed();
     }
     notifyListeners();
@@ -2299,6 +3131,28 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     if (frame == null || crop == null) {
       return;
     }
+    if (_subjectWay != null) {
+      // The window has a way: the whole of it moves (spec §10.165), no
+      // further than the window has room in the picture.
+      final limitX = 1 - crop.width / frame.width;
+      final limitY = 1 - crop.height / frame.height;
+      final shift = (
+        (_subjectShift.$1 - dx * crop.width / frame.width).clamp(
+          -limitX,
+          limitX,
+        ),
+        (_subjectShift.$2 - dy * crop.height / frame.height).clamp(
+          -limitY,
+          limitY,
+        ),
+      );
+      if (shift != _subjectShift) {
+        _subjectShift = shift;
+        notifyListeners();
+        unawaited(_reshape());
+      }
+      return;
+    }
     final roomX = frame.width - crop.width;
     final roomY = frame.height - crop.height;
     setCrop(
@@ -2318,7 +3172,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           _videoPath != null &&
           _subjectOf == _videoPath &&
           _subjectTrack.isNotEmpty
-      ? _subjectTrack
+      ? _movedTrack
       : null;
 
   // The part kept as the run is given it: the window where it rests, or,
@@ -2356,7 +3210,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     // The window's way through the one video it was set for (spec
     // §10.122). Asked for by the run after it has begun, so not by
     // [canFollowSubject], which is false while a run goes.
-    final way = (_subjectWay?.moves ?? false) ? _subjectTrack : null;
+    final moved = _subjectWay;
+    final way = (moved?.moves ?? false) ? moved : null;
     final cut = _cutWritten;
     final smooth = _subjectSmoothness;
     OutputSize share(ShareSize size) =>
@@ -2392,10 +3247,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         _subjectTrack.isEmpty) {
       return cut;
     }
-    final place = _subjectTrack.placeAt(
-      seconds,
-      smoothness: _subjectSmoothness,
-    );
+    final place = _movedTrack.placeAt(seconds, smoothness: _subjectSmoothness);
     return place == null
         ? cut
         : PictureCut(
@@ -2693,6 +3545,151 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     return image.clone();
   }
 
+  // -- the looks: the frame shown, small, as each profile makes it ---------
+
+  /// The name of the look with no colour correction.
+  static const lookOff = 'Off';
+
+  /// The bundled profiles a phone's page leaves out: beside "Auto" they
+  /// differ by a little red and vibrance, which reads as three of the
+  /// same (owner, 2026-12-17; spec §10.211). They stay profiles: a
+  /// computer lists them, and one of them chosen before is still shown.
+  static const looksLeftOut = {'default', 'punchy'};
+
+  /// The stronger of the bundled profiles, the one a phone offers beside
+  /// "Auto".
+  static const lookStronger = 'vivid';
+
+  /// The looks the page offers, few on purpose: [lookOff], "Auto", the
+  /// stronger bundled profile, the user's own profiles, and the profile
+  /// chosen where it is none of these.
+  List<String> get lookList {
+    final all = colorProfileList;
+    return [
+      lookOff,
+      if (all.contains(autoProfileName)) autoProfileName,
+      for (final name in all)
+        if (name != autoProfileName &&
+            (!looksLeftOut.contains(name) || name == _profile))
+          name,
+    ];
+  }
+
+  /// The look chosen: [lookOff] with the correction off.
+  String get look => _color ? _profile : lookOff;
+
+  set look(String name) {
+    if (name == lookOff) {
+      colorChecked = false;
+    } else if (colorProfileList.contains(name)) {
+      colorChecked = true;
+      colorProfile = name;
+    }
+  }
+
+  /// Whether the small pictures of the looks are made (a phone's page
+  /// asks for them; spec §10.206). Off, nothing is worked out.
+  bool get wantLooks => _wantLooks;
+  bool _wantLooks = false;
+
+  set wantLooks(bool value) {
+    if (value == _wantLooks) {
+      return;
+    }
+    _wantLooks = value;
+    if (value) {
+      unawaited(_makeLooks());
+    }
+  }
+
+  /// The frame shown as the look [name] makes it, small; `null` until
+  /// it is made.
+  ui.Image? lookImage(String name) => _looks[name];
+
+  final _looks = <String, ui.Image>{};
+  ui.Image? _looksOf;
+  int _looksTicket = 0;
+
+  /// The longer side of a look's small picture, in pixels.
+  static const lookSide = 128;
+
+  Future<void> _makeLooks() async {
+    final frame = _frame;
+    if (!_wantLooks ||
+        _playing ||
+        frame == null ||
+        identical(_looksOf, frame)) {
+      return;
+    }
+    final ticket = ++_looksTicket;
+    _looksOf = frame;
+    final made = <String, ui.Image>{};
+    try {
+      final scale = lookSide / math.max(frame.width, frame.height);
+      final width = math.max(1, (frame.width * scale).round());
+      final height = math.max(1, (frame.height * scale).round());
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawImageRect(
+        frame,
+        ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
+        ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        ui.Paint()..filterQuality = ui.FilterQuality.medium,
+      );
+      final picture = recorder.endRecording();
+      final small = await picture.toImage(width, height);
+      picture.dispose();
+      made[lookOff] = small;
+      final data = await small.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      if (data != null) {
+        final rgba = data.buffer.asUint8List();
+        final rgb = Uint8List(width * height * 3);
+        for (var i = 0, o = 0; o < rgb.length; i += 4, o += 3) {
+          rgb[o] = rgba[i];
+          rgb[o + 1] = rgba[i + 1];
+          rgb[o + 2] = rgba[i + 2];
+        }
+        final sample = RgbImage(width, height, rgb);
+        for (final name in lookList.skip(1)) {
+          if (ticket != _looksTicket || _disposed) {
+            break;
+          }
+          final auto = name == autoProfileName && !profiles.containsKey(name);
+          final values = auto
+              ? profiles[autoBaseProfileName] ?? profiles['default']
+              : profiles[name];
+          final job = (
+            ColorProfile.fromMap((values ?? const {}).cast<String, dynamic>()),
+            sample,
+          );
+          // A photo as Auto would choose for it; a video takes the
+          // profile Auto starts from (spec §10.119 (b)).
+          final done = auto && _videoPath == null
+              ? (await compute(autoCorrectedJob, job)).$1
+              : await _correct(job);
+          made[name] = await _imageOf(done);
+        }
+      }
+    } on Object {
+      // A look that cannot be made is shown without its picture.
+    }
+    if (ticket != _looksTicket || _disposed) {
+      for (final image in made.values) {
+        image.dispose();
+      }
+      return;
+    }
+    final old = [..._looks.values];
+    _looks
+      ..clear()
+      ..addAll(made);
+    notifyListeners();
+    for (final image in old) {
+      image.dispose();
+    }
+  }
+
   /// The preview frame, colour corrected when that is on, with the
   /// overlays drawn for the matched sample (a made-up one without a dive,
   /// so that they show).
@@ -2703,6 +3700,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       notifyListeners();
       return;
     }
+    unawaited(_makeLooks());
     // Copies of its own: a scrub may replace the frame meanwhile.
     final plain = frame.clone();
     final original = frame.clone();
@@ -3241,9 +4239,12 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           watermarks: _watermarkLayers(),
           outputSize: outputSizeChoice,
           compare: compareChoice,
+          videoFormat: videoFormatOffered
+              ? videoFormatIn(config.settings())
+              : VideoFormat.hevc,
           parts: {
-            if ((_part, _videoPath) case (final part?, final video?))
-              video: part,
+            if ((_runParts, _videoPath) case (final parts?, final video?))
+              video: parts,
           },
           filenameFormat: pattern == null || pattern.isEmpty ? null : pattern,
           noOverwrite: _skipExisting,
@@ -3381,6 +4382,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _frame?.dispose();
     _preview?.dispose();
     _corrected?.dispose();
+    for (final image in _looks.values) {
+      image.dispose();
+    }
     super.dispose();
   }
 
@@ -3390,6 +4394,51 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       super.notifyListeners();
     }
   }
+}
+
+// A part beside the one chosen (spec §10.167): its place in the video,
+// the following done in it (as the subject stage left it) and where its
+// window rests.
+class _PartWork {
+  const _PartWork(
+    this.clip, {
+    required this.box,
+    required this.at,
+    required this.of,
+    required this.track,
+    required this.smoothness,
+    required this.followed,
+    required this.right,
+    required this.frame,
+    required this.cropAt,
+    required this.cropAtY,
+  });
+
+  final ClipPart clip;
+  final ui.Rect? box;
+  final double? at;
+  final String? of;
+  final CropTrack track;
+  final double smoothness;
+  final Followed followed;
+  final Set<(double, double)> right;
+  final (int, int)? frame;
+  final double cropAt;
+  final double cropAtY;
+
+  _PartWork withTrack(CropTrack track) => _PartWork(
+    clip,
+    box: box,
+    at: at,
+    of: of,
+    track: track,
+    smoothness: smoothness,
+    followed: followed,
+    right: right,
+    frame: frame,
+    cropAt: cropAt,
+    cropAtY: cropAtY,
+  );
 }
 
 String _reason(Exception e) => switch (e) {

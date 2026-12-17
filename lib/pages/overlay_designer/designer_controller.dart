@@ -51,6 +51,7 @@ import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/template_files.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
@@ -114,7 +115,7 @@ const _numericElementAttrs = {
   'corner_radius', 'marker_size', 'small_suffix_scale', 'outline_width',
   'outline_gap', 'up_count', 'down_count', 'segments', 'segment_gap',
   'full_bar', 'empty_bar', 'fill_opacity', 'stops_opacity',
-  'ceiling_opacity', 'background_opacity',
+  'ceiling_opacity', 'background_opacity', 'tick_step',
 };
 const _intElementAttrs = {
   'thickness', 'start_angle', 'sweep', //
@@ -135,7 +136,7 @@ const _numericSkinAttrs = {
 const _intSkinAttrs = {'width', 'height', 'corner_radius'};
 const addableKinds = [
   'text', 'badge', 'tank_icon', 'graph', 'tissue_bar', 'ascent_chevrons', //
-  'notice', 'tank_switch_arrows', 'arc', 'segment_bar',
+  'notice', 'tank_switch_arrows', 'arc', 'segment_bar', 'depth_meter',
 ];
 
 /// What the page needs of ffmpeg and exiftool for a background.
@@ -1184,7 +1185,7 @@ class DesignerController extends ChangeNotifier {
         'max_width': 0, 'shared': false,
         'thickness': 12, 'start_angle': 135, 'sweep': 270, 'range_min': 0,
         'range_max': 100, 'track_color': '#303030', 'color_mode': 'value',
-        'box_color': '',
+        'box_color': '', 'side': 'right', 'time': false, 'tick_step': 0,
       };
     }
     Object? get(String key, Object? fallback) => elem[key] ?? fallback;
@@ -1271,7 +1272,11 @@ class DesignerController extends ChangeNotifier {
       'start_angle': get('start_angle', 135),
       'sweep': get('sweep', 270),
       'range_min': get('range_min', 0),
-      'range_max': get('range_max', 100),
+      'range_max': get('range_max', kind == 'depth_meter' ? 0 : 100),
+      // depth meter (0 = from the dive, chosen by the scale)
+      'side': elem['side'] == 'left' ? 'left' : 'right',
+      'time': truthy(get('time', false)),
+      'tick_step': get('tick_step', 0),
       'track_color': truthy(elem['track_color'])
           ? elem['track_color']
           : '#303030',
@@ -1358,6 +1363,9 @@ class DesignerController extends ChangeNotifier {
             n = math.max(1, n);
           case 'scale':
             n = math.max(0.05, n);
+          case 'range_max'
+              when elementKind(doc.element(index)!) == 'depth_meter':
+          case 'tick_step':
           case 'max_width':
             n = math.max(0, n);
             if (n == 0) {
@@ -1386,6 +1394,7 @@ class DesignerController extends ChangeNotifier {
           'unit_suffix' ||
           'draw_outline' ||
           'reveal_profile' ||
+          'time' ||
           'stop_label':
         set(key, flag(value) ? true : null);
       case 'unit_position':
@@ -1396,6 +1405,8 @@ class DesignerController extends ChangeNotifier {
         set(key, truthy(value) ? '$value' : null);
       case 'color_mode':
         set(key, value == 'position' ? 'position' : null);
+      case 'side':
+        set(key, value == 'left' ? 'left' : null);
       case 'source':
         set(key, value == 'persistent' ? 'persistent' : null);
       case 'field' ||
@@ -1865,6 +1876,7 @@ class DesignerController extends ChangeNotifier {
         'ascent_chevrons': (16, 47),
         'arc': (120, 120),
         'segment_bar': (12, 60),
+        'depth_meter': (10, 300),
       };
       final defaults = sized[kind];
       if (defaults != null) {
@@ -3107,9 +3119,8 @@ class DesignerController extends ChangeNotifier {
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     try {
-      buffer = await ui.ImmutableBuffer.fromUint8List(
-        File(path).readAsBytesSync(),
-      );
+      // A camera's RAW file is developed first (spec §10.179).
+      buffer = await ui.ImmutableBuffer.fromUint8List(await photoBytes(path));
       descriptor = await ui.ImageDescriptor.encoded(buffer);
       // 1920 wide, as Python's resize.
       height = math.max(1, frameW * descriptor.height ~/ descriptor.width);

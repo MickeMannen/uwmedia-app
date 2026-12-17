@@ -493,7 +493,8 @@ const double _s1 = 0.0883024619;
 const double _s2 = 0.2817188376;
 const double _s3 = 0.6299787005;
 
-/// Colours already corrected, by their 24-bit value: an open-addressed
+/// Colours already corrected, by their value (24 bits, or 30 for a
+/// picture of more than 8 bits): an open-addressed
 /// table that stops taking new ones when it is two-thirds full (the rest
 /// are then worked out each time).
 class _ColourMemo {
@@ -977,8 +978,41 @@ class ColorEngine {
 
   /// [rgb] (three bytes a pixel) corrected by [filter], without the
   /// sharpening.
-  Uint8List correct(Uint8List rgb, Float32List filter) {
-    final out = Uint8List(rgb.length);
+  Uint8List correct(Uint8List rgb, Float32List filter) =>
+      _corrected(rgb, null, filter);
+
+  /// The same for a picture of more than 8 bits (a RAW file developed,
+  /// spec §10.174): [deep] holds three 16-bit values a pixel, sRGB as
+  /// the bytes are, and is read at [deepBits] bits a channel. The result
+  /// is 8 bits: what is gained is that the correction, which stretches
+  /// the dark channels many times over under water, starts from finer
+  /// steps, so fewer of its results fall on the same level.
+  Uint8List correctDeep(Uint16List deep, Float32List filter) =>
+      _corrected(null, deep, filter);
+
+  /// How many bits a channel [correctDeep] reads: sRGB at 10 bits is
+  /// finer in the shadows than a 12-bit sensor's own steps.
+  static const deepBits = 10;
+  static const _deepShift = 16 - deepBits;
+
+  // sRGB at [deepBits] bits to linear light, made when first needed.
+  late final Float32List _lutLinearDeep = () {
+    const top = (1 << deepBits) - 1;
+    final table = Float32List(top + 1);
+    for (var i = 0; i <= top; i++) {
+      final v = i / top;
+      table[i] = v <= 0.04045
+          ? v / 12.92
+          : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+    }
+    return table;
+  }();
+
+  // One of [rgb] and [deep] corrected by [filter].
+  Uint8List _corrected(Uint8List? rgb, Uint16List? deep, Float32List filter) {
+    final length = rgb?.length ?? deep!.length;
+    final out = Uint8List(length);
+    final linearDeep = deep == null ? null : _lutLinearDeep;
     final cfR = filter[0];
     final cfB = filter[1];
     final bp = [filter[2], filter[3], filter[4]];
@@ -993,9 +1027,17 @@ class ColorEngine {
     final lch = [0.0, 0.0, 0.0];
     // A pixel's result depends on its colour alone: each colour is worked
     // out once (a photo has far fewer colours than pixels).
-    final memo = _ColourMemo(rgb.length ~/ 3);
-    for (var p = 0; p < rgb.length; p += 3) {
-      final key = rgb[p] << 16 | rgb[p + 1] << 8 | rgb[p + 2];
+    final memo = _ColourMemo(length ~/ 3);
+    for (var p = 0; p < length; p += 3) {
+      final int key;
+      if (rgb != null) {
+        key = rgb[p] << 16 | rgb[p + 1] << 8 | rgb[p + 2];
+      } else {
+        key =
+            (deep![p] >> _deepShift) << (2 * deepBits) |
+            (deep[p + 1] >> _deepShift) << deepBits |
+            (deep[p + 2] >> _deepShift);
+      }
       final known = memo.get(key);
       if (known >= 0) {
         out[p] = known >> 16;
@@ -1003,8 +1045,14 @@ class ColorEngine {
         out[p + 2] = known & 0xFF;
         continue;
       }
-      for (var c = 0; c < 3; c++) {
-        original[c] = lutLinear[rgb[p + c]];
+      if (rgb != null) {
+        for (var c = 0; c < 3; c++) {
+          original[c] = lutLinear[rgb[p + c]];
+        }
+      } else {
+        for (var c = 0; c < 3; c++) {
+          original[c] = linearDeep![deep![p + c] >> _deepShift];
+        }
       }
       // Red and blue restored from green.
       v[0] = _f(
@@ -1140,6 +1188,51 @@ bool filtersClose(Float32List a, Float32List b) {
     }
   }
   return true;
+}
+
+/// How many analyses before and after one its numbers are the median of
+/// ([steadyFilters]): two, so five analyses, four seconds each way.
+const int steadyReach = 2;
+
+/// How far a clip's numbers go towards the next analysis' at each step
+/// ([steadyFilters]).
+const double steadyShare = 0.3;
+
+/// The filters of a clip's analyses held steady (spec §10.166): each
+/// number is first the median of the same number in the [reach] analyses
+/// before and after it, so that one odd frame (a school of yellow fish
+/// in front of open water) has no say, and then goes only [share] of
+/// the way from the one before to that median, so that a real change of
+/// the scene is crossed over a few analyses and not in one. The first
+/// analysis starts from its own median. A clip of one analysis is left
+/// as it is.
+List<Float32List> steadyFilters(
+  List<Float32List> filters, {
+  int reach = steadyReach,
+  double share = steadyShare,
+}) {
+  if (filters.length < 2) {
+    return filters;
+  }
+  final n = filters.length;
+  final out = <Float32List>[];
+  for (var i = 0; i < n; i++) {
+    final from = i - reach < 0 ? 0 : i - reach;
+    final to = i + reach > n - 1 ? n - 1 : i + reach;
+    final held = Float32List(filters[i].length);
+    for (var k = 0; k < held.length; k++) {
+      final values = [for (var j = from; j <= to; j++) filters[j][k]]..sort();
+      final mid = values.length ~/ 2;
+      final median = values.length.isOdd
+          ? values[mid]
+          : (values[mid - 1] + values[mid]) / 2;
+      held[k] = out.isEmpty
+          ? median
+          : out.last[k] + (median - out.last[k]) * share;
+    }
+    out.add(held);
+  }
+  return out;
 }
 
 /// The filters of a clip worth a LUT of their own: each one that is not

@@ -230,6 +230,55 @@ void main() {
     c.dispose();
   });
 
+  test('the picker stays where it stands (spec §10.162)', () async {
+    final own = File(p.join(tmp.path, 'Reef cam.json'))
+      ..writeAsStringSync('{}');
+    final c = controller();
+    // Kept at each change, with nothing added.
+    c
+      ..selectBrand('garmin')
+      ..picker.selectComputer('mk3i')
+      ..picker.selectPage('main');
+    final variant = c.picker.variantChoices.values.last;
+    c.picker.selectVariant(variant);
+    expect(c.overlays, isEmpty);
+    c.dispose();
+
+    final next = controller();
+    expect(next.isCustom, isFalse);
+    expect(next.picker.choice, {
+      'brand': 'garmin',
+      'computer': 'mk3i',
+      'page': 'main',
+      'variant': variant,
+    });
+    // A save in the Overlay Designer lists the templates again: the
+    // picker does not jump to the first brand.
+    next.picker.reload();
+    expect(next.picker.selectedBrand, 'garmin');
+    expect(next.picker.selectedComputer, 'mk3i');
+    expect(next.picker.selectedVariant, variant);
+    // "Custom…" and its file are kept too.
+    next
+      ..selectBrand(layoutCustom)
+      ..customPathText = own.path;
+    next.dispose();
+
+    final third = controller();
+    expect(third.isCustom, isTrue);
+    expect(third.customPathText, own.path);
+    // The picker under "Custom…" is still on its page.
+    expect(third.picker.selectedPage, 'main');
+    third.dispose();
+
+    // A file that is gone is not named again.
+    own.deleteSync();
+    final fourth = controller();
+    expect(fourth.isCustom, isTrue);
+    expect(fourth.customPathText, '');
+    fourth.dispose();
+  });
+
   test('the overlay list is kept over a restart (spec §10.156)', () async {
     final own = File(p.join(tmp.path, 'Reef cam.json'))
       ..writeAsStringSync('{}');

@@ -25,11 +25,13 @@ import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/image_resize.dart';
 import 'package:uwmedia_app/core/image/jpeg_encoder.dart';
 import 'package:uwmedia_app/core/image/jpeg_tables.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
     show EngineException;
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
 
@@ -355,6 +357,72 @@ class PhotoRun {
     return _encode(rgba, width, height, format, sourceBytes);
   }
 
+  /// [process] for a picture of more than 8 bits ([deep], a RAW file
+  /// developed): colour-corrected by the [engine] from its finer steps
+  /// (spec §10.174), then as [process] goes on: the comparison, the
+  /// layers, the file of [format] (a JPEG at the finest tables).
+  Future<Uint8List> processDeep(
+    DeepImage deep, {
+    required PhotoFormat format,
+    List<HudLayerSource> layers = const [],
+    Dive? dive,
+    DateTime? matchDate,
+    PictureCut? cut,
+    Compare? compare,
+  }) async {
+    final colour = engine;
+    if (colour == null) {
+      throw const EngineException('No colour correction for this picture');
+    }
+    final crop = cut?.cropOf(deep.width, deep.height);
+    final kept = crop == null
+        ? deep
+        : deep.cropped(crop.x, crop.y, crop.width, crop.height);
+    final (width, height) = (kept.width, kept.height);
+    final auto = autoColor;
+    final (original, corrected, choice) = await Isolate.run(() {
+      final frame = RgbImage(width, height, kept.bytes);
+      final picked = auto ? autoColorFor(frame, colour.profile) : null;
+      final Uint8List made;
+      if (picked != null) {
+        made = picked.correct(frame, deep: kept.rgb).rgb;
+      } else {
+        final plain = colour.correctDeep(
+          kept.rgb,
+          colour.analyze(frame).filter,
+        );
+        made = colour.profile.sharpness > 0.0
+            ? unsharp(plain, width, height, colour.profile.sharpness)
+            : plain;
+      }
+      Uint8List rgba(Uint8List rgb) {
+        final out = Uint8List(width * height * 4);
+        var o = 0;
+        for (var i = 0; i < out.length; i += 4) {
+          out[i] = rgb[o++];
+          out[i + 1] = rgb[o++];
+          out[i + 2] = rgb[o++];
+          out[i + 3] = 255;
+        }
+        return out;
+      }
+
+      return (rgba(frame.rgb), rgba(made), picked);
+    });
+    if (choice != null) {
+      onAutoColor?.call(choice);
+    }
+    var rgba = compare == null
+        ? corrected
+        : compareMix(
+            original,
+            corrected,
+            CompareEdge.split(compare.kind, width, height),
+          );
+    rgba = await _withLayers(rgba, width, height, layers, dive, matchDate);
+    return _encode(rgba, width, height, format, null);
+  }
+
   /// The photo in [sourceBytes] twice, as RGBA pictures of the same
   /// size: as it is and colour-corrected by the [engine], each with
   /// [layers] laid over it as [process] lays them (the two pictures of a
@@ -531,19 +599,42 @@ class PhotoRun {
         'Photos are saved as JPEG or PNG, not ${p.extension(target)}',
       );
     }
-    final bytes = await process(
-      await File(source).readAsBytes(),
-      format: format,
-      colorCorrect: colorCorrect,
-      layers: layers,
-      dive: dive,
-      matchDate: matchDate,
-      cut: cut,
-      compare: compare,
-    );
+    // A RAW file to be corrected, where the system develops it at more
+    // than 8 bits: the correction starts from those (spec §10.174).
+    final deep = colorCorrect && engine != null && isRawPath(source)
+        ? await rawDeepDeveloper?.call(source)
+        : null;
+    final List<String> said;
+    final Uint8List bytes;
+    if (deep != null) {
+      said = const [];
+      bytes = await processDeep(
+        deep,
+        format: format,
+        layers: layers,
+        dive: dive,
+        matchDate: matchDate,
+        cut: cut,
+        compare: compare,
+      );
+    } else {
+      // A RAW file developed, or the camera's JPEG in it (spec §10.172).
+      final (sourceBytes, raw) = await readPhoto(source);
+      said = [if (raw == RawSource.cameraJpeg) cameraJpegNote];
+      bytes = await process(
+        sourceBytes,
+        format: format,
+        colorCorrect: colorCorrect,
+        layers: layers,
+        dive: dive,
+        matchDate: matchDate,
+        cut: cut,
+        compare: compare,
+      );
+    }
     await File(target).writeAsBytes(bytes, flush: true);
     if (exiftool == null) {
-      return const [];
+      return said;
     }
     final messages = await exiftool.copyAll(
       source,
@@ -557,6 +648,41 @@ class PhotoRun {
     if (!const ['', '1'].contains(turned['Orientation'])) {
       await exiftool.setTags(target, {'Orientation': 1});
     }
-    return messages;
+    return [...said, ...messages];
+  }
+}
+
+/// The overlays alone, as a picture of [width] by [height] that is clear
+/// wherever they are not: [draw] is given a clear picture to draw them on
+/// ([PhotoRun.overlaid] with the layers). What plays lays this over every
+/// frame until the dive's sample changes (spec §10.190).
+Future<ui.Image> overlayPicture(
+  int width,
+  int height,
+  Future<ui.Image> Function(ui.Image clear) draw,
+) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder);
+  final picture = recorder.endRecording();
+  final clear = await picture.toImage(width, height);
+  picture.dispose();
+  try {
+    return await draw(clear);
+  } finally {
+    clear.dispose();
+  }
+}
+
+/// [base] with [layer] (an [overlayPicture] of its size) laid over it.
+Future<ui.Image> laidOver(ui.Image base, ui.Image layer) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawImage(base, ui.Offset.zero, ui.Paint())
+    ..drawImage(layer, ui.Offset.zero, ui.Paint());
+  final picture = recorder.endRecording();
+  try {
+    return await picture.toImage(base.width, base.height);
+  } finally {
+    picture.dispose();
   }
 }

@@ -77,9 +77,11 @@ class MediaEngine(private val context: Context) {
                     call.argument<Int>("maxWidth")!!,
                     call.argument<Int>("maxHeight")!!,
                     call.argument<Boolean>("exact") ?: false,
+                    call.argument<Boolean>("quick") ?: false,
                 )
             }
             "encode" -> encode(call, result)
+            "join" -> join(call, result)
             "progress" -> result.success(currentProgress())
             "cancel" -> {
                 // Transformer tells its listener nothing of a cancel.
@@ -173,14 +175,21 @@ class MediaEngine(private val context: Context) {
     // with, made smaller by averaging (spec §10.30), as on the iPhone. An
     // HDR clip's frame comes from the retriever (turned to SDR by it):
     // [exact] takes the frame at that time (slow on a 4K clip), otherwise
-    // the key frame nearest to it.
+    // the key frame nearest to it. [quick]: any clip's key frame nearest
+    // to that time, from the retriever at the size asked for (a fraction
+    // of the time; its colours are the system's own): for showing where
+    // a dragged mark stands, never for a result.
     private fun frameAt(
         path: String,
         seconds: Double,
         maxWidth: Int,
         maxHeight: Int,
         exact: Boolean,
+        quick: Boolean,
     ): Map<String, Any>? {
+        if (quick) {
+            return retrieverFrame(path, seconds, maxWidth, maxHeight, false)
+        }
         // A decoder that will not give its picture as YUV leaves it to the
         // retriever too.
         val frame = try {
@@ -312,11 +321,19 @@ class MediaEngine(private val context: Context) {
         val width = crop.width()
         val height = crop.height()
         val (yPlane, uPlane, vPlane) = image.planes
+        val yBuffer = yPlane.buffer
+        val uBuffer = uPlane.buffer
+        val vBuffer = vPlane.buffer
+        val yRow = yPlane.rowStride
+        val yStep = yPlane.pixelStride
+        val uRow = uPlane.rowStride
+        val uStep = uPlane.pixelStride
+        val vRow = vPlane.rowStride
+        val vStep = vPlane.pixelStride
         // A sample's value on the 8-bit scale (P010 holds 10 bits at the
-        // top of 16, little-endian).
-        fun sample(plane: Image.Plane, x: Int, y: Int): Float {
-            val buffer = plane.buffer
-            val at = y * plane.rowStride + x * plane.pixelStride
+        // top of 16, little-endian). Plain numbers all the way: this runs
+        // for every pixel of a frame.
+        fun sample(buffer: ByteBuffer, at: Int): Float {
             if (!wide) return (buffer.get(at).toInt() and 0xff).toFloat()
             val low = buffer.get(at).toInt() and 0xff
             val high = buffer.get(at + 1).toInt() and 0xff
@@ -326,25 +343,27 @@ class MediaEngine(private val context: Context) {
         val outWidth = if (turned) height else width
         val outHeight = if (turned) width else height
         val rgba = ByteArray(outWidth * outHeight * 4)
-        fun channel(value: Float): Byte =
-            Math.round(value.coerceIn(0f, 255f)).toByte()
         for (row in 0 until height) {
             val sy = crop.top + row
+            val yLine = sy * yRow
+            val uLine = (sy / 2) * uRow
+            val vLine = (sy / 2) * vRow
             for (column in 0 until width) {
                 val sx = crop.left + column
-                val luma = (sample(yPlane, sx, sy) - 16f) * (255f / 219f)
-                val cb = (sample(uPlane, sx / 2, sy / 2) - 128f) * (255f / 224f)
-                val cr = (sample(vPlane, sx / 2, sy / 2) - 128f) * (255f / 224f)
-                val (ox, oy) = when (rotation) {
-                    90 -> Pair(height - 1 - row, column)
-                    180 -> Pair(width - 1 - column, height - 1 - row)
-                    270 -> Pair(row, width - 1 - column)
-                    else -> Pair(column, row)
-                }
-                val at = (oy * outWidth + ox) * 4
-                rgba[at] = channel(luma + 1.402f * cr)
-                rgba[at + 1] = channel(luma - 0.344136f * cb - 0.714136f * cr)
-                rgba[at + 2] = channel(luma + 1.772f * cb)
+                val luma = (sample(yBuffer, yLine + sx * yStep) - 16f) * (255f / 219f)
+                val cb = (sample(uBuffer, uLine + (sx / 2) * uStep) - 128f) * (255f / 224f)
+                val cr = (sample(vBuffer, vLine + (sx / 2) * vStep) - 128f) * (255f / 224f)
+                val at = when (rotation) {
+                    90 -> column * outWidth + (height - 1 - row)
+                    180 -> (height - 1 - row) * outWidth + (width - 1 - column)
+                    270 -> (width - 1 - column) * outWidth + row
+                    else -> row * outWidth + column
+                } * 4
+                rgba[at] = Math.round((luma + 1.402f * cr).coerceIn(0f, 255f)).toByte()
+                rgba[at + 1] = Math.round(
+                    (luma - 0.344136f * cb - 0.714136f * cr).coerceIn(0f, 255f),
+                ).toByte()
+                rgba[at + 2] = Math.round((luma + 1.772f * cb).coerceIn(0f, 255f)).toByte()
                 rgba[at + 3] = 255.toByte()
             }
         }
@@ -733,6 +752,69 @@ class MediaEngine(private val context: Context) {
                 return@execute
             }
             main.post { start(call, result, composition) }
+        }
+    }
+
+    // The parts of one video, each written by this engine in one size,
+    // as one video, one after the other (spec §10.167): the pictures and
+    // the sound copied as they are where the muxer takes them so, encoded
+    // where it does not. With a cut only: a fade from one part into the
+    // next is not built here.
+    private fun join(call: MethodCall, result: MethodChannel.Result) {
+        if (transformer != null || pending != null) {
+            result.error("busy", "Another video is being written", null)
+            return
+        }
+        val inputs = call.argument<List<String>>("inputs") ?: emptyList()
+        val output = call.argument<String>("output")
+        if (inputs.size < 2 || output == null) {
+            result.error("engine", "No parts or no output", null)
+            return
+        }
+        if ((call.argument<Number>("fade")?.toDouble() ?: 0.0) > 0.0) {
+            result.error("engine", "This phone joins the parts of a video with a cut only", null)
+            return
+        }
+        pending = result to output
+        val composition = Composition.Builder(
+            EditedMediaItemSequence.withAudioAndVideoFrom(
+                inputs.map { EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(File(it)))).build() },
+            ),
+        )
+            .setTransmuxVideo(true)
+            .setTransmuxAudio(true)
+            .build()
+        val running = Transformer.Builder(context)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    transformer = null
+                    pending = null
+                    result.success(null)
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException,
+                ) {
+                    transformer = null
+                    pending = null
+                    File(output).delete()
+                    result.error(
+                        "export",
+                        "${exportException.errorCodeName}: ${exportException.message}",
+                        null,
+                    )
+                }
+            })
+            .build()
+        transformer = running
+        try {
+            running.start(composition, output)
+        } catch (e: Exception) {
+            transformer = null
+            pending = null
+            result.error(e.javaClass.simpleName, e.message, null)
         }
     }
 

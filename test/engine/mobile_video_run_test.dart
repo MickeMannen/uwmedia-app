@@ -18,6 +18,7 @@ import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/dummy_telemetry.dart';
 import 'package:uwmedia_app/core/hud/hud_fonts.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
@@ -80,6 +81,7 @@ class FakeEngine implements MobileMediaEngine {
     required int maxWidth,
     required int maxHeight,
     bool exact = false,
+    bool quick = false,
   }) async {
     asked.add(seconds);
     final rgb = Uint8List(maxWidth * maxHeight * 3);
@@ -126,6 +128,31 @@ class FakeEngine implements MobileMediaEngine {
   Future<void> cancel() async {
     cancelled = true;
     hold?.complete();
+  }
+
+  /// The joins asked for: the part files, the output, the fade.
+  final joins = <({List<String> inputs, String output, double fade})>[];
+
+  /// Whether the part files were there when they were joined.
+  bool partsThere = false;
+
+  /// An engine that joins with a cut only.
+  bool cutsOnly = false;
+
+  @override
+  Future<void> join(
+    List<String> inputs,
+    String output, {
+    double fade = 0,
+    void Function(double percent)? onProgress,
+  }) async {
+    if (cutsOnly && fade > 0) {
+      throw const EngineException('This phone joins with a cut only');
+    }
+    joins.add((inputs: inputs, output: output, fade: fade));
+    partsThere = inputs.every((file) => File(file).existsSync());
+    File(inputs.first).copySync(output);
+    onProgress?.call(100);
   }
 
   /// The videos of drawn frames: what was opened, and each picture's
@@ -299,7 +326,12 @@ void main() {
     );
     final percents = <double>[];
     final out = p.join(tmp.path, 'out.mp4');
-    await MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp)).process(
+    // Each analysis as it is: this is a test of the LUTs themselves.
+    await MobileVideoRun(
+      engine: engine,
+      tempDir: _tempDirIn(tmp),
+      steady: false,
+    ).process(
       input: _video,
       output: out,
       color: _defaultColor(),
@@ -324,6 +356,48 @@ void main() {
   });
 
   test(
+    'colour as the app runs it: the analyses held steady (spec §10.166)',
+    () async {
+      final tmp = _tmp();
+      ClipInfo clip() => const ClipInfo(
+        width: 1280,
+        height: 720,
+        durationSeconds: 10,
+        frames: 250,
+        fps: 25,
+      );
+      final plain = FakeEngine(clip());
+      await MobileVideoRun(
+        engine: plain,
+        tempDir: _tempDirIn(tmp),
+        steady: false,
+      ).process(
+        input: _video,
+        output: p.join(tmp.path, 'plain.mp4'),
+        color: _defaultColor(),
+      );
+      final held = FakeEngine(clip());
+      await MobileVideoRun(engine: held, tempDir: _tempDirIn(tmp)).process(
+        input: _video,
+        output: p.join(tmp.path, 'held.mp4'),
+        color: _defaultColor(),
+      );
+      // The same frames are looked at.
+      expect(held.asked, plain.asked);
+      // A blue half and a green half are two LUTs as analysed; held, the
+      // change is crossed in steps, each a LUT, and starts no later.
+      final own = plain.jobs.single.luts;
+      final steady = held.jobs.single.luts;
+      expect(own, hasLength(2));
+      expect(steady.length, greaterThan(2));
+      expect(steady.first.seconds, 0);
+      expect(steady[1].seconds, lessThanOrEqualTo(own.last.seconds));
+      expect(steady.first.lut, own.first.lut);
+      expect(steady.last.lut, isNot(own.last.lut));
+    },
+  );
+
+  test(
     'a part of the clip: its frames looked at, times from its start',
     () async {
       final tmp = _tmp();
@@ -336,7 +410,11 @@ void main() {
           fps: 25,
         ),
       );
-      final run = MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp));
+      final run = MobileVideoRun(
+        engine: engine,
+        tempDir: _tempDirIn(tmp),
+        steady: false,
+      );
       await run.process(
         input: _video,
         output: p.join(tmp.path, 'part.mp4'),
@@ -395,6 +473,90 @@ void main() {
       expect(percents.last, 100);
     },
   );
+
+  test('several parts by the engine alone: each written, then joined '
+      '(spec §10.167)', () async {
+    final tmp = _tmp();
+    final engine = FakeEngine(
+      const ClipInfo(width: 1280, height: 720, durationSeconds: 60, fps: 25),
+    );
+    final out = p.join(tmp.path, 'out.mp4');
+    final percents = <double>[];
+    final left = CropTrack(const [CropKeyframe(12, 0, 0.5)]);
+    final moving = CropTrack(const [
+      CropKeyframe(41, 0, 0.5),
+      CropKeyframe(43, 1, 0.5),
+    ]);
+    const size = OutputSize.original(
+      PictureCut(shape: ShareShape.squareCropped),
+    );
+    final lines = await MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp))
+        .processParts(
+          input: _video,
+          output: out,
+          parts: VideoParts([
+            VideoPart(10, 14, track: left),
+            VideoPart(40, 46, track: moving),
+          ], join: PartJoin.fade),
+          color: _defaultColor(),
+          size: size,
+          onProgress: percents.add,
+        );
+    expect(lines, isA<List<String>>());
+    // Each part is a job of its own, with its own window.
+    expect(
+      [for (final job in engine.jobs) job.part],
+      [(start: 10.0, end: 14.0), (start: 40.0, end: 46.0)],
+    );
+    expect(engine.jobs[0].crop!.x, 0);
+    expect(engine.jobs[0].cropMoves, isEmpty);
+    expect(engine.jobs[1].cropMoves, isNotEmpty);
+    // The window's way counts from the part's start: it stands at the
+    // left until 41 s, a second in, and is at the right by the end.
+    final moves = engine.jobs[1].cropMoves;
+    expect(moves.first.$1, 0);
+    expect(moves.where((m) => m.$1 <= 1).every((m) => m.$2 == 0), isTrue);
+    expect(moves.last.$2, greaterThan(0));
+    // The colour is looked at within each part.
+    expect(engine.jobs[0].luts, isNotEmpty);
+    // Then the files are joined, with the fade.
+    final join = engine.joins.single;
+    expect(join.inputs, [for (final job in engine.jobs) job.output]);
+    expect(join.output, out);
+    expect(join.fade, partFadeSeconds);
+    expect(engine.partsThere, isTrue);
+    expect(File(out).existsSync(), isTrue);
+    // The working files are gone, and the progress goes up to the end.
+    expect(join.inputs.any((file) => File(file).existsSync()), isFalse);
+    expect(percents.last, 100);
+    for (var i = 1; i < percents.length; i++) {
+      expect(percents[i], greaterThanOrEqualTo(percents[i - 1]));
+    }
+
+    // A cut: no fade asked of the engine.
+    await MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp)).processParts(
+      input: _video,
+      output: out,
+      parts: const VideoParts([VideoPart(10, 14), VideoPart(40, 46)]),
+    );
+    expect(engine.joins.last.fade, 0);
+
+    // An engine that cannot fade says so, and leaves nothing behind.
+    engine.cutsOnly = true;
+    File(out).deleteSync();
+    await expectLater(
+      MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp)).processParts(
+        input: _video,
+        output: out,
+        parts: const VideoParts([
+          VideoPart(10, 14),
+          VideoPart(40, 46),
+        ], join: PartJoin.fade),
+      ),
+      throwsA(isA<EngineException>()),
+    );
+    expect(File(out).existsSync(), isFalse);
+  });
 
   test('an output size: the crop, the fit after it, H.264', () async {
     final tmp = _tmp();

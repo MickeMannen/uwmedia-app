@@ -217,6 +217,11 @@ List<Dive>? parseLogFile(
     }
     // VSAC where the log has tank sizes but no VSAC of its own.
     fillVolumeSac(dive.waypoints, dive.tankVolumesL);
+    // SAC and gas time at the samples of an unevenly sampled log that
+    // have no sample exactly two minutes before them (spec §10.198).
+    if (dive.waypoints.any((wp) => wp.pressureSac != null)) {
+      fillSacAndGtr(dive.waypoints, anchored: true);
+    }
   }
   return dives;
 }

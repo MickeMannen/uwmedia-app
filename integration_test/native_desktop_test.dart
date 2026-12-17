@@ -16,6 +16,8 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/dummy_telemetry.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
@@ -318,6 +320,204 @@ void main() {
       }
     });
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  testWidgets('several parts of a video as one: written by ffmpeg and by '
+      'the engine, joined by ffmpeg and by the engine (spec §10.167)', (
+    tester,
+  ) async {
+    expect(_clip, isNotEmpty, reason: 'pass --dart-define=CLIP=');
+    await tester.runAsync(() async {
+      final found = await ToolFinder.forThisMachine().findAll(const {});
+      final tools = (
+        ffmpeg: FfmpegTools(
+          ffmpeg: found[toolFfmpeg]!,
+          ffprobe: found[toolFfprobe],
+          os: currentEngineOs(),
+        ),
+        exiftool: Exiftool(found[toolExiftool]!),
+      );
+      final work = _out.isEmpty
+          ? Directory.systemTemp.createTempSync('uwmedia_native_parts_')
+          : (Directory(_out)..createSync(recursive: true));
+      final kit = await HudKit.load();
+      final profiles = mergedColorProfiles(
+        await rootBundle.loadString('assets/color.yaml'),
+        null,
+      );
+      final fps = await tools.ffmpeg.fps(_clip);
+      final hasSound = (await tools.ffmpeg.audioCodec(_clip)).isNotEmpty;
+      const parts = [VideoPart(1, 3), VideoPart(6, 9.5)];
+      const engine = PlatformMediaEngine();
+      for (final join in PartJoin.values) {
+        // Third: the build without ffmpeg (the Mac App Store's), where
+        // the engine joins the parts itself.
+        final own = storeDesktopTools(engine, currentEngineOs());
+        for (final (name, native, runTools, byFfmpeg) in [
+          ('ffmpeg', null, tools, true),
+          ('engine', engine as MobileMediaEngine?, tools, true),
+          ('store', engine as MobileMediaEngine?, own, false),
+        ]) {
+          final out = p.join(work.path, 'parts_${join.name}_$name');
+          final heard = _Quiet();
+          final watch = Stopwatch()..start();
+          final results =
+              await ColorBatch(
+                tools: runTools,
+                renderer: kit.renderer,
+                painter: kit.painter,
+                tempDir: (prefix) => work.createTempSync(prefix),
+                native: native,
+                joinsParts: byFfmpeg,
+              ).run(
+                ColorBatchSettings(
+                  source: _clip,
+                  output: out,
+                  colorProfileName: 'default',
+                  colorProfile: ColorProfile.fromMap(
+                    profiles['default']!.cast<String, dynamic>(),
+                  ),
+                  parts: {_clip: VideoParts(parts, join: join)},
+                ),
+                heard,
+              );
+          expect(
+            results.single.status,
+            FileStatus.done,
+            reason: '$name ${join.name}: $results ${heard.messages}',
+          );
+          final made = Directory(out).listSync().whereType<File>().single.path;
+          final seconds = await tools.ffmpeg.duration(made);
+          final frames = await tools.ffmpeg.frameCount(made);
+          final sound = await tools.ffmpeg.audioCodec(made);
+          debugPrint(
+            'Parts with a ${join.name} by $name: '
+            '${watch.elapsedMilliseconds} ms, $seconds s, $frames frames, '
+            'sound "$sound", ${File(made).lengthSync()} bytes, '
+            '${heard.messages}',
+          );
+          final wanted = VideoParts(parts, join: join).seconds;
+          expect(seconds, closeTo(wanted, 0.15), reason: '$name ${join.name}');
+          expect(
+            (frames - wanted * fps).abs(),
+            lessThanOrEqualTo(3),
+            reason: '$name ${join.name}',
+          );
+          expect(sound.isNotEmpty, hasSound, reason: '$name ${join.name}');
+          expect(
+            heard.messages.where((m) => m.contains('written by FFmpeg')),
+            isEmpty,
+            reason: name,
+          );
+          // The picture and the sound end together.
+          final ends = await Process.run(found[toolFfprobe]!, [
+            '-v', 'error', '-show_entries', 'stream=codec_type,duration', //
+            '-of', 'csv=p=0', made,
+          ]);
+          debugPrint(
+            '  streams: ${'${ends.stdout}'.trim().replaceAll('\n', ' ')}',
+          );
+        }
+      }
+      if (_out.isEmpty) {
+        work.deleteSync(recursive: true);
+      }
+    });
+  }, timeout: const Timeout(Duration(minutes: 10)));
+  testWidgets('the format chosen in Settings: H.264 and ProRes 422, by '
+      'ffmpeg and by the engine (spec §10.169)', (tester) async {
+    expect(_clip, isNotEmpty, reason: 'pass --dart-define=CLIP=');
+    await tester.runAsync(() async {
+      final found = await ToolFinder.forThisMachine().findAll(const {});
+      final tools = (
+        ffmpeg: FfmpegTools(
+          ffmpeg: found[toolFfmpeg]!,
+          ffprobe: found[toolFfprobe],
+          os: currentEngineOs(),
+        ),
+        exiftool: Exiftool(found[toolExiftool]!),
+      );
+      final work = _out.isEmpty
+          ? Directory.systemTemp.createTempSync('uwmedia_native_format_')
+          : (Directory(_out)..createSync(recursive: true));
+      final kit = await HudKit.load();
+      final profiles = mergedColorProfiles(
+        await rootBundle.loadString('assets/color.yaml'),
+        null,
+      );
+      final sourceRate = await tools.ffmpeg.bitrate(_clip);
+      const engine = PlatformMediaEngine();
+      for (final format in VideoFormat.values) {
+        for (final (name, native) in [
+          ('ffmpeg', null),
+          ('engine', engine as MobileMediaEngine?),
+        ]) {
+          final out = p.join(work.path, 'format_${format.id}_$name');
+          final heard = _Quiet();
+          final watch = Stopwatch()..start();
+          final results =
+              await ColorBatch(
+                tools: tools,
+                renderer: kit.renderer,
+                painter: kit.painter,
+                tempDir: (prefix) => work.createTempSync(prefix),
+                native: native,
+              ).run(
+                ColorBatchSettings(
+                  source: _clip,
+                  output: out,
+                  colorProfileName: 'default',
+                  colorProfile: ColorProfile.fromMap(
+                    profiles['default']!.cast<String, dynamic>(),
+                  ),
+                  parts: {_clip: VideoParts.one((start: 2.0, end: 6.0))},
+                  videoFormat: format,
+                ),
+                heard,
+              );
+          expect(
+            results.single.status,
+            FileStatus.done,
+            reason: '$name ${format.id}: $results ${heard.messages}',
+          );
+          final made = Directory(out).listSync().whereType<File>().single.path;
+          final asked = await Process.run(found[toolFfprobe]!, [
+            '-v', 'error', '-select_streams', 'v:0', //
+            '-show_entries', 'stream=codec_name,pix_fmt,bit_rate',
+            '-of', 'csv=p=0', made,
+          ]);
+          final facts = '${asked.stdout}'.trim().split(',');
+          debugPrint(
+            '${format.label} by $name: ${watch.elapsedMilliseconds} ms, '
+            '${p.extension(made)}, $facts, ${File(made).lengthSync()} bytes, '
+            'source $sourceRate b/s, ${heard.messages}',
+          );
+          expect(facts.first, switch (format) {
+            VideoFormat.hevc => 'hevc',
+            VideoFormat.h264 => 'h264',
+            VideoFormat.prores => 'prores',
+          }, reason: name);
+          expect(
+            p.extension(made).toLowerCase(),
+            format == VideoFormat.prores ? '.mov' : '.mp4',
+            reason: name,
+          );
+          expect(
+            await tools.ffmpeg.duration(made),
+            closeTo(4, 0.15),
+            reason: '$name ${format.id}',
+          );
+          expect(
+            heard.messages.where((m) => m.contains('written by FFmpeg')),
+            isEmpty,
+            reason: name,
+          );
+        }
+      }
+      if (_out.isEmpty) {
+        work.deleteSync(recursive: true);
+      }
+    });
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
 
 /// One frame of [video] as RGBA bytes, by ffmpeg.

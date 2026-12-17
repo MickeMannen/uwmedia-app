@@ -177,6 +177,47 @@ void main() {
     expect(find.byKey(const ValueKey('use x50i.uddf')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('the page: a log with two dives that start at the same second '
+      'is drawn (the owner\'s log from Subsurface\'s cloud, 2026-12-15)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(700, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // The same dive kept twice in one file, as read from two computers.
+    final one = uddf('2026-12-09T08:54:20', 57, 'Descent Mk3i', 'Garmin');
+    final dive = RegExp('<dive>.*</dive>').firstMatch(one)!.group(0)!;
+    File(p.join(store.folder.path, 'twice.uddf'))
+        .writeAsStringSync(one.replaceFirst(dive, '$dive$dive'));
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: false),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+      dataDir: () => tmp,
+      secrets: MemorySecretStore(),
+    );
+    Directory(p.join(tmp.path, 'kept'))
+        .renameSync(p.join(tmp.path, logStoreFolder));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(body: DiveLogsPage(services: services)),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 600)),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('dive twice.uddf 2026-12-09T08:54:20')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('dive twice.uddf 2026-12-09T08:54:20 #2')),
+      findsOneWidget,
+    );
+  });
   testWidgets('the page: a dive\'s start set by hand, an hour later, and '
       'back (spec §10.153)', (tester) async {
     tester.view.physicalSize = const Size(700, 2400);

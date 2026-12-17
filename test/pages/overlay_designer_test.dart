@@ -28,6 +28,7 @@ import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/rules/hud_rules_engine.dart';
 import 'package:uwmedia_app/core/units/units.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/template_import.dart';
 import 'package:uwmedia_app/hud/hud_painter.dart';
 import 'package:uwmedia_app/pages/overlay_designer/designer_controller.dart';
@@ -1310,6 +1311,18 @@ void main() {
       );
       await c.setTz(0);
       expect(c.currentDive, isNotNull);
+
+      // A camera's RAW file is developed first (spec §10.179).
+      final raw = File(p.join(tmp.path, 'DSC00001.ARW'))
+        ..writeAsStringSync('raw data');
+      rawDeveloper = (path) async => base64.decode(_redPng4x3);
+      addTearDown(() => rawDeveloper = null);
+      await c.loadBackground(raw.path);
+      expect(c.status, isNot(startsWith('Could not read image')));
+      expect(c.hasBackground, isTrue);
+      expect((c.viewW, c.viewH), (1920.0, 1440.0));
+      rawDeveloper = null;
+      await c.loadBackground(photo.path);
 
       // A file that is no picture leaves the one shown and its date.
       final broken = File(p.join(tmp.path, 'broken.png'))

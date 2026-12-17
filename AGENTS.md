@@ -22,7 +22,7 @@ These rules apply to any coding agent working in this repo.
 - Never commit unless the owner asks for that specific commit. Exception
   (owner, 2026-11-12): on `v0.1`, a commit per round of work after
   the default suite passes, pushed to `gitea`; the same on `v0.2`
-  (owner, 2026-11-27).
+  (owner, 2026-11-27) and on `v0.3` (owner, 2026-12-15).
 - Never add dive-log files (FIT, UDDF, SSRF, XML or CSV exports) to git.
   They contain device serial numbers and personal IDs.
 - Never add photos or videos to git without the owner's review of each
@@ -35,7 +35,10 @@ These rules apply to any coding agent working in this repo.
   Gitea only and never goes to GitHub (owner, 2026-11-21), nor does any
   other development branch. `v0.2` (branched from it on 2026-11-27) is
   where the work of `docs/roadmap_v0.2.0.md` is done, on Gitea only as
-  well; `v0.1` stays for fixes to the 0.1 releases.
+  well; `v0.1` stays for fixes to the 0.1 releases. `v0.3` (branched
+  from `v0.2` at 0.2.8, on 2026-12-14) is where the work of
+  `docs/roadmap_v0.3.0.md` is done, on Gitea only; `v0.2` stays for
+  fixes to the 0.2 releases.
 - `main` holds releases only, with a history of its own, the same on
   both remotes: it starts as one commit of the tree of the first release,
   and each release after it is one more commit whose tree is

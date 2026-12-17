@@ -98,6 +98,73 @@ class CropTrack {
       ),
   ]);
 
+  /// The track for a window that went from [oldW] by [oldH] to [newW] by
+  /// [newH] (fractions of the picture), each keyframe's window with its
+  /// middle on the spot of the picture it was on ([cropPlaceKept]; spec
+  /// §10.163).
+  CropTrack keptFor({
+    required double oldW,
+    required double oldH,
+    required double newW,
+    required double newH,
+  }) {
+    if (oldW == newW && oldH == newH) {
+      return this;
+    }
+    return CropTrack([
+      for (final k in keyframes)
+        () {
+          final (at, atY) = cropPlaceKept(
+            k.at,
+            k.atY,
+            oldW: oldW,
+            oldH: oldH,
+            newW: newW,
+            newH: newH,
+          );
+          return CropKeyframe(
+            k.seconds,
+            at,
+            atY,
+            byHand: k.byHand,
+            correction: k.correction,
+          );
+        }(),
+    ]);
+  }
+
+  /// The track with every place moved by [dx] and [dy] (fractions of the
+  /// picture) for a window of [width] by [height]: the whole way moved
+  /// as one (spec §10.165). A place stops at the picture's edge.
+  CropTrack movedBy(
+    double dx,
+    double dy, {
+    required double width,
+    required double height,
+  }) {
+    if (dx == 0 && dy == 0) {
+      return this;
+    }
+    return CropTrack([
+      for (final k in keyframes)
+        () {
+          final (at, atY) = cropPlaceCentredOn(
+            width / 2 + k.at * (1 - width) + dx,
+            height / 2 + k.atY * (1 - height) + dy,
+            width,
+            height,
+          );
+          return CropKeyframe(
+            k.seconds,
+            at,
+            atY,
+            byHand: k.byHand,
+            correction: k.correction,
+          );
+        }(),
+    ]);
+  }
+
   /// Whether the window is in more than one place.
   bool get moves => keyframes.any(
     (k) => k.at != keyframes.first.at || k.atY != keyframes.first.atY,
@@ -161,6 +228,26 @@ class CropTrack {
 
   return (along(x, windowW), along(y, windowH));
 }
+
+/// The place of a window [newW] by [newH] whose middle is where the
+/// middle of a window [oldW] by [oldH] at [at], [atY] is (all sizes
+/// fractions of the picture), as far as the picture's edges allow. A
+/// place is a share of the room the window has, which changes with the
+/// window's size: this keeps the spot of the picture instead (spec
+/// §10.163).
+(double at, double atY) cropPlaceKept(
+  double at,
+  double atY, {
+  required double oldW,
+  required double oldH,
+  required double newW,
+  required double newH,
+}) => cropPlaceCentredOn(
+  oldW / 2 + at * (1 - oldW),
+  oldH / 2 + atY * (1 - oldH),
+  newW,
+  newH,
+);
 
 /// A window of one size moving over a picture: its top-left corner at
 /// each time, in pixels of the picture. What an engine crops by.

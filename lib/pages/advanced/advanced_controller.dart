@@ -10,9 +10,12 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 
 /// The folder settings the page sets, by kind.
 const folderKinds = {
@@ -80,6 +83,35 @@ class AdvancedController extends ChangeNotifier {
       _status = 'Could not save the settings: ${e.message}';
       return false;
     }
+  }
+
+  // -- a RAW photo's white balance (spec §10.180) ---------------------------
+
+  /// Whether a RAW photo is developed with the app's own white balance
+  /// ([rawBalanceKey]), and not the camera's.
+  bool get rawOwnBalance => rawBalanceIn(config.settings());
+
+  set rawOwnBalance(bool value) {
+    if (value == rawOwnBalance) {
+      return;
+    }
+    _update({rawBalanceKey: value ? null : rawBalanceCamera});
+    // In force at once, for the next photo developed.
+    rawBalance = value;
+    notifyListeners();
+  }
+
+  // -- the format of the Color page's videos (spec §10.169) ----------------
+
+  /// What the Color page writes its videos as ([videoFormatKey]).
+  VideoFormat get videoFormat => videoFormatIn(config.settings());
+
+  set videoFormat(VideoFormat value) {
+    if (value == videoFormat) {
+      return;
+    }
+    _update({videoFormatKey: value.id});
+    notifyListeners();
   }
 
   // -- the video engine ----------------------------------------------------

@@ -13,6 +13,7 @@ import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/model/dive_choice.dart';
 import 'package:uwmedia_app/core/model/dive_times.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
+import 'package:uwmedia_app/core/parsers/subsurface_slice.dart';
 
 /// The dives read and the warnings, one per file that could not be read
 /// or held no dives.
@@ -58,6 +59,65 @@ FileDives parseLogFileAt(
 /// The file in a folder of logs that holds the dives' starts set by hand
 /// (spec §10.153; hidden, so no log).
 const diveTimesFile = '.dive_times.json';
+
+/// From this size on a log is asked for one dive at a time
+/// ([parseOneDiveAt]): a diver's whole log in one file.
+const oneDiveFromBytes = 2 * 1000 * 1000;
+
+/// The one dive of the log at [path] that starts at [start] (and, of
+/// two that do, the one that ends at [end] with [samples] samples), read
+/// without the file's other dives (`subsurfaceWithDive`, spec §10.187):
+/// as [parseLogFileAt] gives it, in a fraction of the time for a log of
+/// hundreds of dives. `null` when it cannot be had this way (another
+/// format, a start set by hand, a small file): the whole file is read
+/// then.
+Dive? parseOneDiveAt(
+  String path,
+  TankConfig tanks, {
+  required DateTime start,
+  required DateTime end,
+  required int samples,
+}) {
+  try {
+    final file = File(path);
+    if (file.lengthSync() < oneDiveFromBytes) {
+      return null;
+    }
+    String two(int n) => n.toString().padLeft(2, '0');
+    final cut = subsurfaceWithDive(
+      file.readAsBytesSync(),
+      '${start.year.toString().padLeft(4, '0')}-${two(start.month)}-'
+          '${two(start.day)}',
+      '${two(start.hour)}:${two(start.minute)}:${two(start.second)}',
+    );
+    if (cut == null) {
+      return null;
+    }
+    final found = parseLogFile(path, cut, tanks: tanks);
+    if (found == null) {
+      return null;
+    }
+    final name = p.basename(path);
+    for (final dive in found) {
+      if ((dive.logPath ?? '').isEmpty) {
+        dive.logPath = path;
+      }
+      if ((dive.logFilename ?? '').isEmpty) {
+        dive.logFilename = name;
+      }
+    }
+    applyDiveTimes(found, path);
+    final starting = found.where((dive) => dive.startTime == start).toList();
+    return starting
+            .where(
+              (dive) => dive.endTime == end && dive.waypoints.length == samples,
+            )
+            .firstOrNull ??
+        starting.firstOrNull;
+  } on Object {
+    return null;
+  }
+}
 
 final _timesRead = <String, (String, DiveTimes)>{};
 

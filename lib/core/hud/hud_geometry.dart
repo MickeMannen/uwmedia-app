@@ -436,3 +436,66 @@ double gaugeFraction(
   }
   return ((value - low) / (high - low)).clamp(0.0, 1.0);
 }
+
+// --- depth meter (this app's own element, spec §10.164; not in the
+// Python app) ---
+
+/// A depth meter's defaults: an upright scale with its numbers at the
+/// right and the marker at the left.
+const Map<String, Object> depthMeterDefaults = {
+  'width': 10,
+  'height': 300,
+  'font_size': 16,
+  'marker_size': 14,
+  'track_color': '#303030',
+  'color': '#FFFFFF',
+};
+
+/// The steps between a depth meter's ticks, in the display's unit.
+const List<int> depthMeterSteps = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+
+/// The most ticks below the surface a depth meter chooses for itself.
+const int depthMeterMaxTicks = 6;
+
+/// (width, height, marker size) of a depth meter in skin px.
+(double, double, double) depthMeterGeometry(Map<String, dynamic> elem) => (
+  _float(elem, 'width', depthMeterDefaults),
+  _float(elem, 'height', depthMeterDefaults),
+  _float(elem, 'marker_size', depthMeterDefaults),
+);
+
+/// The depth at the foot of a depth meter, in metres: the element's
+/// `range_max` when it has one, else the dive's greatest depth and a
+/// tenth more (the depth graph's headroom); 10 m without a dive.
+double depthMeterRange(Map<String, dynamic> elem, double? greatestDepth) {
+  final asked = elem['range_max'];
+  if (asked is num && asked > 0) {
+    return asked.toDouble();
+  }
+  return greatestDepth != null && greatestDepth > 0
+      ? greatestDepth * 1.1
+      : 10.0;
+}
+
+/// The step between a depth meter's ticks, in the display's unit, for a
+/// scale of [range] in that unit: the element's `tick_step` when it has
+/// one, else the smallest of [depthMeterSteps] that leaves at most
+/// [depthMeterMaxTicks] ticks below the surface.
+double depthMeterStep(Map<String, dynamic> elem, double range) {
+  final asked = elem['tick_step'];
+  if (asked is num && asked > 0) {
+    return asked.toDouble();
+  }
+  for (final step in depthMeterSteps) {
+    if ((range / step + 1e-9).floor() <= depthMeterMaxTicks) {
+      return step.toDouble();
+    }
+  }
+  return depthMeterSteps.last.toDouble();
+}
+
+/// The depths of a depth meter's ticks in the display's unit, the
+/// surface first: every [step] down to [range].
+List<double> depthMeterTicks(double range, double step) => [
+  for (var i = 0; i * step <= range + 1e-9; i++) i * step,
+];

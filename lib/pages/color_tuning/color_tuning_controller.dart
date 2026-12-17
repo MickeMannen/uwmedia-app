@@ -17,6 +17,7 @@ import 'package:uwmedia_app/core/color/color_params.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart'
     show bundledProfileNames;
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 
 /// The longest side of the sample the page works on.
 const tuningPreviewMaxDim = 600;
@@ -248,7 +249,9 @@ class ColorTuningController extends ChangeNotifier {
     ui.Image? image;
     RgbImage original;
     try {
-      final bytes = File(path).readAsBytesSync();
+      // A camera's RAW file is developed first (spec §10.179), as the
+      // Color page reads it.
+      final bytes = await photoBytes(path);
       final size = await ui.ImageDescriptor.encoded(
         await ui.ImmutableBuffer.fromUint8List(bytes),
       );

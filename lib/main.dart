@@ -11,14 +11,18 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/app_paths.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/metadata/app_tags.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/app_window.dart';
 import 'package:uwmedia_app/engine/desktop/desktop_window.dart';
+import 'package:uwmedia_app/engine/desktop/libraw_tool.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
+import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
 import 'package:uwmedia_app/engine/file_picks.dart';
 import 'package:uwmedia_app/engine/log_index.dart';
 import 'package:uwmedia_app/engine/opened_files.dart';
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/start_folders.dart';
 
 Future<void> main() async {
@@ -42,6 +46,27 @@ Future<void> main() async {
         .catchError((Object _) {}),
   );
   final capabilities = Capabilities.ofPlatform();
+  // Apple's own decoder develops cameras' RAW files (spec §10.172);
+  // elsewhere the camera's JPEG inside the file is read.
+  if (Platform.isMacOS || Platform.isIOS) {
+    rawDeveloper = systemRawDeveloper;
+  }
+  // Elsewhere LibRaw develops them, where the build has its tool beside
+  // ffmpeg (spec §10.183); without it the camera's JPEG inside is read.
+  if (capabilities.desktop && rawDeveloper == null) {
+    final os = currentEngineOs();
+    final tool = libRawToolIn(
+      bundledToolsDir(os, Platform.resolvedExecutable),
+      os,
+    );
+    if (tool != null) {
+      rawDeveloper = libRawDeveloper(tool);
+    }
+  }
+  // The colour correction of a RAW file starts from 8 bits (owner,
+  // 2026-12-15; spec §10.176): the development at 16 bits
+  // (`systemRawDeepDeveloper`, §10.174) is built and tested, and not
+  // set here.
   // What runs, and on the desktop the question before the app closes
   // during it (spec §10.157).
   final jobs = RunningJobs();
@@ -93,6 +118,12 @@ Future<void> main() async {
     jobs: jobs,
     closing: closing,
   );
+  // Whose white balance a RAW photo is developed with (spec §10.180).
+  try {
+    rawBalance = rawBalanceIn(services.config.settings());
+  } on Object {
+    // The settings not read: the app's own, as without a choice.
+  }
   AppLog.note('App', 'Ready to draw after ${clock.elapsedMilliseconds} ms');
   runApp(UwmediaApp(services: services));
 }

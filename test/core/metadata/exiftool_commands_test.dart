@@ -74,6 +74,14 @@ void main() {
       ['Warning: Sorry, Keys:Foo is not writable'],
     );
     expect(exiftoolMessages(''), isEmpty);
+    // What exiftool marks as minor is left out too (spec §10.199).
+    expect(
+      exiftoolMessages(
+        'Warning: [minor] Error reading HiddenData - /out/DSC09702_color.jpg\n'
+        'Warning: Bad MakerNotes directory - /out/a.jpg\n',
+      ),
+      ['Warning: Bad MakerNotes directory - /out/a.jpg'],
+    );
   });
 
   test('writes', () {

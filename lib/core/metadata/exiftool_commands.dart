@@ -232,10 +232,14 @@ List<List<String>> copyAllCommands({
 /// ones and the hint "The ExtractEmbedded option may find more tags in the
 /// media data" left out. That hint is exiftool's on every camera video
 /// with data in its stream (Sony's, DJI's), and the app needs none of
-/// that data (owner, 2026-12-04; spec §10.23 f).
+/// that data (owner, 2026-12-04; spec §10.23 f). Left out too: what
+/// exiftool itself marks as minor ("Warning: [minor] Error reading
+/// HiddenData" on every Sony RAW file), which changes nothing in the
+/// result (owner, 2026-12-16; spec §10.199).
 List<String> exiftoolMessages(String stderr) => [
   for (final line in stderr.split(RegExp(r'\r?\n')))
     if (line.trim().isNotEmpty &&
-        !line.contains('The ExtractEmbedded option may find more tags'))
+        !line.contains('The ExtractEmbedded option may find more tags') &&
+        !line.contains('Warning: [minor]'))
       line,
 ];

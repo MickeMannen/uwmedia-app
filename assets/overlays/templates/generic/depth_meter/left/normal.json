@@ -1,0 +1,33 @@
+{
+  "manufacturer": "Generic",
+  "model": "Depth meter",
+  "hud_skin": {
+    "type": "shape",
+    "anchor": "MIDDLE_LEFT",
+    "ref_offset_x": 24.0,
+    "ref_offset_y": 0.0,
+    "opacity": 0.55,
+    "width": 120,
+    "height": 540,
+    "color": "#000000",
+    "corner_radius": 18,
+    "linked_elements": [
+      {
+        "id": "meter",
+        "type": "depth_meter",
+        "field": "depth",
+        "rel_x": 0.3167,
+        "rel_y": 0.0556,
+        "width": 10,
+        "height": 480,
+        "font_size": 22,
+        "marker_size": 20,
+        "color": "#FFFFFF",
+        "track_color": "#5A5A5A",
+        "marker_color": "#FFD400"
+      }
+    ]
+  },
+  "design_width": 1920,
+  "design_height": 1080
+}

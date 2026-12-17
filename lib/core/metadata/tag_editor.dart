@@ -40,7 +40,14 @@ const List<TagGuide> tagGuide = [
   ),
 ];
 
-/// The file types the editor opens.
+/// What the editors say of a camera's RAW file: it is listed and its
+/// tags are shown, and nothing is written into it (spec §10.194).
+const rawReadOnlyText =
+    'A RAW file is never changed: its dates are shown only. A wrong '
+    'camera clock is put right with the clock offset on the Color page.';
+
+/// The file types the editor opens; a camera's RAW file besides, to look
+/// at ([rawReadOnlyText]).
 const tagEditorExtensions = {
   '.mp4',
   '.mov',

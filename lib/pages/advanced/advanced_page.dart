@@ -8,9 +8,12 @@ import 'dart:ffi' show Abi;
 
 import 'package:flutter/material.dart';
 import 'package:uwmedia_app/app/services.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
+import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/pages/advanced/advanced_controller.dart';
 import 'package:uwmedia_app/pages/shared/watermarks_section.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
@@ -181,6 +184,47 @@ class _AdvancedPageState extends State<AdvancedPage> {
             ],
           ),
           WatermarksSection(services: widget.services),
+          // What the Color page's videos are written as (owner,
+          // 2026-12-04; spec §10.169).
+          SectionCard(
+            title: 'Video format',
+            children: [
+              DropdownButton<VideoFormat>(
+                key: const ValueKey('video format'),
+                value: c.videoFormat,
+                items: [
+                  for (final format in VideoFormat.values)
+                    DropdownMenuItem(value: format, child: Text(format.label)),
+                ],
+                onChanged: (v) => c.videoFormat = v!,
+              ),
+              const MutedHint(videoFormatHint, more: videoFormatMore),
+            ],
+          ),
+          // Whose white balance a RAW photo is developed with (owner,
+          // 2026-12-15; spec §10.180): only where the RAW data is
+          // developed, not where the camera's JPEG inside is read.
+          if (rawDeveloper != null)
+            SectionCard(
+              title: 'RAW photos',
+              children: [
+                SegmentedButton<bool>(
+                  key: const ValueKey('raw balance'),
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: true,
+                      label: Text("The app's white balance"),
+                    ),
+                    ButtonSegment(value: false, label: Text("The camera's")),
+                  ],
+                  selected: {c.rawOwnBalance},
+                  onSelectionChanged: (picked) =>
+                      c.rawOwnBalance = picked.first,
+                ),
+                const MutedHint(rawBalanceHint, more: rawBalanceMore),
+              ],
+            ),
           if (widget.services.capabilities.nativeVideo &&
               widget.services.capabilities.externalTools)
             SectionCard(

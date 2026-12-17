@@ -49,10 +49,15 @@ const hudFilenameFormatField = 'hudpage_filename_format_select';
 const hudOverlaySizeField = 'hudpage_overlay_size';
 const hudOutputFormatField = 'hudpage_output_format';
 
-/// The brand, computer, page and tank setup of the overlay added last,
-/// which the picker starts on (owner, 2026-11-16; Python starts at the
-/// first brand each time; spec §10.64).
+/// The brand, computer, page and tank setup the picker stands on, kept
+/// whenever one of them changes and started on the next time (owner,
+/// 2026-11-16, then at "+ Add" only; Python starts at the first brand
+/// each time; spec §10.64, §10.162).
 const hudOverlayChoiceField = 'hudpage_overlay_choice';
+
+/// Whether the picker stands on "Custom…", and the file named there.
+const hudOverlayCustomField = 'hudpage_overlay_custom';
+const hudOverlayCustomPathField = 'hudpage_overlay_custom_path';
 
 /// The overlays added, in their order: each with its label and the
 /// template page it was picked from (`choice`), or the layout file of
@@ -146,7 +151,21 @@ class OverlayGeneratorController extends ChangeNotifier
   }) : timer = RunTimer(clock ?? _stopwatchClock()) {
     _restore();
     picker.restore(config.fields()[hudOverlayChoiceField]);
+    _keptChoice = jsonEncode(picker.choice);
+    picker.addListener(_keepChoice);
     overlaysRestored = _restoreOverlays();
+  }
+
+  // The picker's choice as it was last kept, so that a notice of the
+  // picker's that changed nothing writes nothing.
+  String _keptChoice = '';
+
+  void _keepChoice() {
+    final now = jsonEncode(picker.choice);
+    if (now != _keptChoice) {
+      _keptChoice = now;
+      _remember(hudOverlayChoiceField, picker.choice);
+    }
   }
 
   /// Done when the overlays kept from the last time are in [overlays]
@@ -447,6 +466,10 @@ class OverlayGeneratorController extends ChangeNotifier
       _sourceFiles = [...picked.whereType<String>()];
     }
     _logFile = text(hudLogFileField);
+    _custom = fields[hudOverlayCustomField] == true;
+    // A file of the user's that is gone is not named again.
+    final custom = text(hudOverlayCustomPathField);
+    _customPath = custom.isNotEmpty && File(custom).existsSync() ? custom : '';
     _logFileMode = fields[hudLogFileModeField] == true;
     _skipExisting = fields[_noOverwriteField] == true;
     _hwAccel = fields[_hwAccelField] is! bool || fields[_hwAccelField] as bool;
@@ -537,12 +560,14 @@ class OverlayGeneratorController extends ChangeNotifier
 
   set customPathText(String v) {
     _customPath = v;
+    _remember(hudOverlayCustomPathField, v);
     notifyListeners();
   }
 
   /// The brand list's choice: a brand's key, or [layoutCustom].
   void selectBrand(String key) {
     _custom = key == layoutCustom;
+    _remember(hudOverlayCustomField, _custom);
     if (!_custom) {
       picker.selectBrand(key);
     }
@@ -579,7 +604,6 @@ class OverlayGeneratorController extends ChangeNotifier
       if (picked == null) {
         return;
       }
-      _remember(hudOverlayChoiceField, picker.choice);
       _choices[picked.layoutPath] = picker.choice;
       _toTrueSize(picked);
       overlays.add((
@@ -913,6 +937,7 @@ class OverlayGeneratorController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    picker.removeListener(_keepChoice);
     _ticker?.cancel();
     _sourceDates.dispose();
     if (_running) {

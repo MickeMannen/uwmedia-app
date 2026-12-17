@@ -202,4 +202,59 @@ void main() {
     expect(parts, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('several parts: the others as bands, the chosen one with the '
+      'handles (spec §10.167)', (tester) async {
+    final sought = <double>[];
+    final parts = <(double, double)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 800,
+              child: VideoTimeline(
+                seconds: 100,
+                position: 50,
+                partStart: 40,
+                partEnd: 60,
+                others: const [
+                  (start: 5.0, end: 15.0),
+                  (start: 80.0, end: 90.0),
+                ],
+                depths: const [
+                  (seconds: 0.0, depth: 5.0),
+                  (seconds: 50.0, depth: 18.5),
+                  (seconds: 100.0, depth: 6.0),
+                ],
+                depthText: (metres) => '${metres.round()} m',
+                height: 96,
+                onSeek: sought.add,
+                onPart: (a, b) => parts.add((a, b)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final line = tester.getRect(find.byType(VideoTimeline));
+    expect(line.height, 96);
+    expect(tester.takeException(), isNull);
+    const inset = videoTimelineInset;
+    double x(double seconds) =>
+        line.left + inset + seconds / 100 * (800 - 2 * inset);
+    // A touch on another part's band goes to that time, and takes no
+    // handle: the handles are the chosen part's.
+    await tester.tapAt(Offset(x(10), line.top + 10));
+    expect(sought.single, closeTo(10, 0.2));
+    expect(parts, isEmpty);
+    // A drag from the chosen part's end moves it.
+    await tester.dragFrom(
+      Offset(x(60), line.top + 10),
+      Offset(x(70) - x(60) + 20, 0),
+    );
+    expect(parts, isNotEmpty);
+    expect(parts.last.$1, 40);
+    expect(parts.last.$2, greaterThan(60));
+  });
 }

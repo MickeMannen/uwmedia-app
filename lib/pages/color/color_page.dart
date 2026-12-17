@@ -42,6 +42,7 @@ import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart';
+import 'package:uwmedia_app/pages/color/video_page.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
 import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 import 'package:uwmedia_app/pages/shared/loading_icon.dart';
@@ -50,6 +51,7 @@ import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:uwmedia_app/widgets/player_bar.dart';
 import 'package:uwmedia_app/widgets/run_progress.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 import 'package:uwmedia_app/widgets/video_timeline.dart';
@@ -152,6 +154,8 @@ class DesktopColorPageEngine implements ColorPageEngine, FramePlayer {
       nativeFallback:
           !services.capabilities.nativeFrames &&
           services.capabilities.externalTools,
+      joinsParts: services.capabilities.externalTools,
+      nativeProRes: services.capabilities.nativeFrames,
     );
     try {
       // On a Mac: not slowed behind other windows (spec §10.98).
@@ -168,7 +172,8 @@ class DesktopColorPageEngine implements ColorPageEngine, FramePlayer {
 
 /// The engine on a phone: the phone's media engine for videos, the app's
 /// own readers for the dates, and the app's overlay drawing.
-class MobileColorPageEngine implements ColorPageEngine, FramePlayer {
+class MobileColorPageEngine
+    implements ColorPageEngine, FramePlayer, QuickFrames {
   MobileColorPageEngine(
     this.engine,
     this.library,
@@ -232,6 +237,23 @@ class MobileColorPageEngine implements ColorPageEngine, FramePlayer {
     maxWidth: width,
     maxHeight: height,
     exact: true,
+  );
+
+  @override
+  bool get quickFrames => services.capabilities.quickFrames;
+
+  @override
+  Future<RgbImage?> quickFrameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  ) => engine.frameAt(
+    path,
+    seconds,
+    maxWidth: width,
+    maxHeight: height,
+    quick: true,
   );
 
   @override
@@ -363,6 +385,8 @@ Future<ColorController> phoneColorSetup(AppServices services) async {
     templateBytes: templateFileBytes,
     relistTemplates: list,
     watermarkStore: services.watermarks,
+    partsJoined: services.capabilities.partsJoined,
+    partsFaded: services.capabilities.partsFaded,
     subjectTracker: services.capabilities.subjectTracker
         ? const PlatformMediaEngine()
         : null,
@@ -439,6 +463,9 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     home: services.home,
     keptLogsDir: services.logStore.folder.path,
     compareOffered: services.capabilities.desktop,
+    partsJoined: services.capabilities.partsJoined,
+    partsFaded: services.capabilities.partsFaded,
+    videoFormatOffered: services.capabilities.desktop,
     engine: () => engine ??= services
         .desktopTools()
         .then<ColorPageEngine>(
@@ -488,6 +515,7 @@ class ColorPage extends StatefulWidget {
     this.dialogs = const SystemColorDialogs(),
     this.setup = defaultColorSetup,
     this.phone = false,
+    this.startPage = false,
     this.pickMedia,
     this.pickFiles = pickFromFiles,
     this.photos,
@@ -509,6 +537,12 @@ class ColorPage extends StatefulWidget {
   /// The phone's page: media from the library, the kept logs, results
   /// into an album (spec §9.2).
   final bool phone;
+
+  /// Whether a phone with nothing chosen shows the page "Choose your
+  /// photos and videos" in the tools' place. Off for now (owner,
+  /// 2026-12-17: not decided whether it is kept; spec §10.210): the
+  /// tools are shown at once, with "Select media" over the picture.
+  final bool startPage;
 
   /// Photos and videos picked from the library (the phone's page); by
   /// default the library's own picker.
@@ -772,6 +806,10 @@ class _ColorPageState extends State<ColorPage> {
     widget.services.watermarksRevision.removeListener(_watermarksChanged);
     widget.services.keptLogsRevision.removeListener(_keptLogsChanged);
     _hold?.cancel();
+    _gone = true;
+    for (final picture in _linePictures) {
+      picture.dispose();
+    }
     controller?.dispose();
     _partKeys.dispose();
     _playKeys.dispose();
@@ -912,13 +950,18 @@ class _ColorPageState extends State<ColorPage> {
     ];
   }
 
-  Widget _preview(BoxConstraints constraints) {
+  Widget _preview(BoxConstraints constraints, {double? most}) {
     final c = controller!;
-    var width = constraints.maxWidth.clamp(200.0, 760.0);
+    // A wide phone page (an iPad) has room for a larger picture.
+    var width = constraints.maxWidth.clamp(
+      200.0,
+      widget.phone ? 1200.0 : 760.0,
+    );
     var height = width * c.viewHeight / c.viewWidth;
     // An upright picture as wide as the page would fill the screen and
     // push the controls off it: no higher than a share of the screen.
-    final room = previewRoom(MediaQuery.sizeOf(context), phone: widget.phone);
+    final room =
+        most ?? previewRoom(MediaQuery.sizeOf(context), phone: widget.phone);
     if (height > room) {
       height = room;
       width = height * c.viewWidth / c.viewHeight;
@@ -1113,24 +1156,22 @@ class _ColorPageState extends State<ColorPage> {
                   }
                 },
         ),
-        MutedText(
-          c.canShape
-              ? c.pictureText
-              : 'The shape and a part of the picture: with one photo or '
-                    'one video selected.',
-          size: 11,
-        ),
         // One video: the stage over the page, to play it and choose the
         // subject on (owner, 2026-11-29).
+        // Beside the shape, named in one word (owner on the phones,
+        // 2026-12-17).
         if (c.canFollowSubject)
-          OutlinedButton.icon(
-            key: const ValueKey('follow subject'),
-            onPressed: _followSubject,
-            icon: Icon(
-              c.hasSubject ? Icons.check : Icons.center_focus_weak,
-              size: 18,
+          Tooltip(
+            message: 'Follow a subject: the picture keeps it in view',
+            child: OutlinedButton.icon(
+              key: const ValueKey('follow subject'),
+              onPressed: _followSubject,
+              icon: Icon(
+                c.hasSubject ? Icons.check : Icons.center_focus_weak,
+                size: 18,
+              ),
+              label: const Text('Follow'),
             ),
-            label: const Text('Follow a subject…'),
           ),
         // The way to drop it again (owner on the iPhone, 2026-12-04).
         if (c.canFollowSubject && c.hasSubject)
@@ -1140,6 +1181,13 @@ class _ColorPageState extends State<ColorPage> {
             icon: const Icon(Icons.close, size: 18),
             label: const Text('Stop following'),
           ),
+        MutedText(
+          c.canShape
+              ? c.pictureText
+              : 'The shape and a part of the picture: with one photo or '
+                    'one video selected.',
+          size: 11,
+        ),
       ],
     );
   }
@@ -1240,10 +1288,89 @@ class _ColorPageState extends State<ColorPage> {
     }
   }
 
+  // The page for the one video (spec §10.168): over this one, on the same
+  // controller. While it is open the mark goes through the whole video;
+  // back here it stays within the part chosen.
+  bool _videoPageOpen = false;
+
+  Future<void> _openVideoPage() async {
+    final c = controller!;
+    if (_videoPageOpen) {
+      return;
+    }
+    _videoPageOpen = true;
+    try {
+      await c.pausePlay();
+      if (!mounted) {
+        return;
+      }
+      c.markFree = true;
+      // The window's close button closes this page, not the app (owner,
+      // 2026-12-15; spec §10.178).
+      final closing = widget.services.closing;
+      bool back() {
+        if (!mounted || !_videoPageOpen) {
+          return false;
+        }
+        Navigator.of(context, rootNavigator: true).pop();
+        return true;
+      }
+
+      closing?.back = back;
+      try {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => Dialog.fullscreen(
+            child: VideoPage(
+              controller: c,
+              desktop: widget.services.capabilities.desktop,
+              units: normalizeUnits(widget.services.config.settings()['units']),
+              beginStage: _beginStage,
+              endStage: (stage, unwatch, {required keep}) {
+                unwatch();
+                c.closeSubjectStage(stage, keep: keep);
+              },
+            ),
+          ),
+        );
+      } finally {
+        if (closing?.back == back) {
+          closing?.back = null;
+        }
+        await c.pausePlay();
+        c.markFree = false;
+      }
+    } finally {
+      _videoPageOpen = false;
+    }
+  }
+
   // Whether the stage is being opened or is open: a second touch of the
   // button while the first one's stage is made opens no second stage
   // over it.
   bool _stageOpen = false;
+
+  // The stage for the part chosen, as a job of the app while it follows
+  // (spec §10.157); `null` when there is none to open.
+  Future<({SubjectStage stage, void Function() unwatch})?> _beginStage() async {
+    final c = controller!;
+    final stage = await c.openSubjectStage();
+    if (stage == null) {
+      return null;
+    }
+    if (!mounted) {
+      stage.dispose();
+      return null;
+    }
+    final unwatch = widget.services.jobs.watch(
+      stage,
+      () => stage.following,
+      'Following a subject',
+      stop: () async => stage.stopFollowing(),
+    );
+    return (stage: stage, unwatch: unwatch);
+  }
 
   Future<void> _followSubject() async {
     if (_stageOpen) {
@@ -1252,21 +1379,12 @@ class _ColorPageState extends State<ColorPage> {
     _stageOpen = true;
     try {
       final c = controller!;
-      final stage = await c.openSubjectStage();
-      if (stage == null) {
+      final begun = await _beginStage();
+      if (begun == null || !mounted) {
+        begun?.unwatch();
         return;
       }
-      if (!mounted) {
-        stage.dispose();
-        return;
-      }
-      // Following is a job of the app while it lasts (spec §10.157).
-      final unwatch = widget.services.jobs.watch(
-        stage,
-        () => stage.following,
-        'Following a subject',
-        stop: () async => stage.stopFollowing(),
-      );
+      final stage = begun.stage;
       final bool? keep;
       try {
         keep = await showDialog<bool>(
@@ -1276,7 +1394,7 @@ class _ColorPageState extends State<ColorPage> {
               Dialog.fullscreen(child: SubjectStagePage(stage: stage)),
         );
       } finally {
-        unwatch();
+        begun.unwatch();
       }
       // "Cancel" leaves the page as it was.
       c.closeSubjectStage(stage, keep: keep ?? true);
@@ -1284,6 +1402,13 @@ class _ColorPageState extends State<ColorPage> {
       _stageOpen = false;
     }
   }
+
+  // How to zoom, behind a mark (spec §10.205).
+  static const _zoomTipPhone =
+      'Zoom in with two fingers and drag the picture to the part to keep.';
+  static const _zoomTipDesktop =
+      'Zoom in with the slider or a pinch on the trackpad, and drag the '
+      'picture to the part to keep.';
 
   // How far the picture is zoomed in, and the way back. On a computer
   // with a slider too: a mouse has no two fingers.
@@ -1312,16 +1437,9 @@ class _ColorPageState extends State<ColorPage> {
               onPressed: c.isRunning ? null : c.clearCrop,
               child: const Text('Reset'),
             ),
+            if (!widget.phone) const InfoTip(_zoomTipDesktop),
           ],
         ),
-      MutedText(
-        widget.phone
-            ? 'Zoom in with two fingers and drag the picture to the part '
-                  'to keep.'
-            : 'Zoom in with the slider or a pinch on the trackpad, and '
-                  'drag the picture to the part to keep.',
-        size: 11,
-      ),
     ];
   }
 
@@ -1471,105 +1589,46 @@ class _ColorPageState extends State<ColorPage> {
                 // pointer kept the column's scale (owner, 2026-11-19).
                 LayoutBuilder(builder: (context, inner) => _preview(inner)),
                 if (c.canCrop) ..._zoomRow(),
+                // The bar the video is played from (spec §10.189).
+                if (c.canPlay || c.playing)
+                  PlayerBar(
+                    name: 'preview',
+                    playing: c.playing,
+                    time: c.scrubTimeText,
+                    onPlay: c.togglePlay,
+                    playTip:
+                        'Play with the colour correction and the overlays'
+                        '${widget.services.capabilities.desktop ? '. The space bar plays and stops.' : ''}',
+                    onFrameBack: c.scrubEnabled && !c.isRunning
+                        ? () => c.stepFrames(-1)
+                        : null,
+                    onFrameOn: c.scrubEnabled && !c.isRunning
+                        ? () => c.stepFrames(1)
+                        : null,
+                    speed: c.playSpeed,
+                    onSpeed: (speed) => c.playSpeed = speed,
+                    trailing: [
+                      if (c.hasPlayLayers)
+                        Tooltip(
+                          message: 'Draws the overlays while the video plays',
+                          child: FilterChip(
+                            key: const ValueKey('preview overlays'),
+                            label: const Text('Overlays'),
+                            selected: c.playOverlays,
+                            onSelected: (on) => c.playOverlays = on,
+                          ),
+                        ),
+                    ],
+                  ),
                 Row(
                   children: [
-                    if (c.canPlay || c.playing)
-                      IconButton(
-                        key: const ValueKey('preview play'),
-                        icon: Icon(c.playing ? Icons.pause : Icons.play_arrow),
-                        tooltip: c.playing
-                            ? 'Pause'
-                            : 'Play with the colour correction (the overlays '
-                                  'show again when it stops)'
-                                  '${widget.services.capabilities.desktop ? '. The space bar plays and stops.' : ''}',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: c.togglePlay,
-                      ),
-                    Expanded(
-                      child: c.showsVideo
-                          // A video: one line for where it stands and for the
-                          // part the run keeps (owner, 2026-11-29; spec
-                          // §10.126). It shows the whole video until a part
-                          // is set, then the part with a margin around it,
-                          // so that ten seconds of a long video can be set
-                          // finely.
-                          ? VideoTimeline(
-                              key: const ValueKey('video timeline'),
-                              seconds: c.videoSeconds,
-                              position: c.scrubSeconds,
-                              from: c.partFrom,
-                              until: c.partUntil,
-                              partStart: c.trimmed ? c.part.start : null,
-                              partEnd: c.trimmed ? c.part.end : null,
-                              enabled: c.scrubEnabled && !c.isRunning,
-                              onSeek: c.scrubToSeconds,
-                              onPart: c.canTrim ? c.setPart : null,
-                              // The line's stretch moves only when the finger
-                              // is off it.
-                              onPartEnd: c.settlePartView,
-                            )
-                          // Several photos: the slider goes through them.
-                          : Slider(
-                              key: const ValueKey('scrub'),
-                              min: c.scrubFrom.toDouble(),
-                              max: math
-                                  .max(c.scrubUntil, c.scrubFrom + 1)
-                                  .toDouble(),
-                              value: c.scrubValue
-                                  .clamp(
-                                    c.scrubFrom,
-                                    math.max(c.scrubUntil, c.scrubFrom + 1),
-                                  )
-                                  .toDouble(),
-                              onChanged: c.scrubEnabled && !c.isRunning
-                                  ? (v) => c.scrubTo(v.round())
-                                  : null,
-                            ),
-                    ),
-                    Text(c.scrubTimeText),
+                    Expanded(child: _scrubLine()),
+                    if (!(c.canPlay || c.playing)) Text(c.scrubTimeText),
                   ],
                 ),
                 // The part of the video to write (spec §10.71, §10.75): a
                 // long video, ten seconds of it to share.
-                if (c.canTrim) ...[
-                  Focus(
-                    focusNode: _partKeys,
-                    onKeyEvent: _partKey,
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 4,
-                      children: [
-                        // Each end of the part with its time and its own
-                        // buttons (0.2 fixing FIX9: the handles alone were
-                        // too coarse): a second earlier or later, a frame when
-                        // held, and "here" for the frame shown. Always there,
-                        // off where there is no room: neither the line's
-                        // width nor the page's height changes when a part is
-                        // set (owner, 2026-11-29: the page jumped).
-                        _partEnd(c, start: true),
-                        _partEnd(c, start: false),
-                        MutedText(
-                          c.trimmed
-                              ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
-                              : 'The whole video',
-                          size: 12,
-                        ),
-                        IconButton(
-                          key: const ValueKey('whole video'),
-                          icon: const Icon(
-                            Icons.settings_backup_restore,
-                            size: 18,
-                          ),
-                          tooltip: 'The whole video again',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: !c.trimmed || c.isRunning
-                              ? null
-                              : c.clearPart,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                if (c.canTrim) ..._partControls(),
                 if (c.previewImage != null)
                   const MutedText(
                     'Press and hold the picture to see the original.',
@@ -1593,96 +1652,185 @@ class _ColorPageState extends State<ColorPage> {
             ),
           ),
         ),
-        SectionCard(
-          title: 'Overlays',
-          children: [
-            // As tall as its rows, each with its own way out (Python: a
-            // list of a fixed height and "Remove Selected"; spec §10.62).
-            if (c.overlays.isNotEmpty)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF3A3A3A),
-                  border: Border.all(color: const Color(0xFF4A4A4A)),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Column(
-                  children: [
-                    for (final (i, overlay) in c.overlays.indexed)
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 12),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(overlay.label)),
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 18),
-                              tooltip: 'Remove this overlay',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: c.isRunning
-                                  ? null
-                                  : () => c.removeOverlayAt(i),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FilledButton(
-                onPressed: c.isRunning ? null : _addOverlay,
-                child: const Text('+ Add Overlay…'),
-              ),
-            ),
-            if (c.watermarkStore != null) ...[
-              // Several can be on at once (owner, 2026-11-16). The label
-              // on a line of its own, so the first one starts under it
-              // like the rest (owner, 2026-11-24).
-              const Text('Watermarks'),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final name in c.watermarkList)
-                    FilterChip(
-                      label: Text(name),
-                      selected: c.isWatermarkOn(name),
-                      onSelected: c.isRunning
-                          ? null
-                          : (on) => c.setWatermark(name, on),
-                    ),
-                ],
-              ),
-              MutedText(
-                c.watermarkList.isEmpty
-                    ? 'Your logo or name on every photo and video: add it '
-                          'under Settings → My watermarks.'
-                    : 'Those ticked go on every photo and video of the run, '
-                          'with or without a dive. Drag one on the preview to '
-                          'move it for this session.',
-                size: 11,
-              ),
-              if (c.watermarksMoved)
-                Row(
-                  children: [
-                    const Expanded(
-                      child: MutedText(
-                        'Moved on the preview: used so until the app is '
-                        'closed. Settings keeps its own place.',
-                        size: 11,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: c.isRunning ? null : c.resetWatermarkPlaces,
-                      child: const Text('Put back'),
-                    ),
-                  ],
-                ),
-            ],
-          ],
-        ),
+        SectionCard(title: 'Overlays', children: _overlayControls()),
       ],
     );
+  }
+
+  // The overlays added and the watermarks.
+  List<Widget> _overlayControls() {
+    final c = controller!;
+    return [
+      // As tall as its rows, each with its own way out (Python: a
+      // list of a fixed height and "Remove Selected"; spec §10.62).
+      if (c.overlays.isNotEmpty)
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xFF3A3A3A),
+            border: Border.all(color: const Color(0xFF4A4A4A)),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Column(
+            children: [
+              for (final (i, overlay) in c.overlays.indexed)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 12),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(overlay.label)),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        tooltip: 'Remove this overlay',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: c.isRunning
+                            ? null
+                            : () => c.removeOverlayAt(i),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FilledButton(
+          onPressed: c.isRunning ? null : _addOverlay,
+          child: const Text('+ Add Overlay…'),
+        ),
+      ),
+      if (c.watermarkStore != null) ...[
+        // Several can be on at once (owner, 2026-11-16). The label
+        // on a line of its own, so the first one starts under it
+        // like the rest (owner, 2026-11-24).
+        const Text('Watermarks'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final name in c.watermarkList)
+              FilterChip(
+                label: Text(name),
+                selected: c.isWatermarkOn(name),
+                onSelected: c.isRunning
+                    ? null
+                    : (on) => c.setWatermark(name, on),
+              ),
+          ],
+        ),
+        MutedText(
+          c.watermarkList.isEmpty
+              ? 'Your logo or name on every photo and video: add it '
+                    'under Settings → My watermarks.'
+              : 'Those ticked go on every photo and video of the run, '
+                    'with or without a dive. Drag one on the preview to '
+                    'move it for this session.',
+          size: 11,
+        ),
+        if (c.watermarksMoved)
+          Row(
+            children: [
+              const Expanded(
+                child: MutedText(
+                  'Moved on the preview: used so until the app is '
+                  'closed. Settings keeps its own place.',
+                  size: 11,
+                ),
+              ),
+              TextButton(
+                onPressed: c.isRunning ? null : c.resetWatermarkPlaces,
+                child: const Text('Put back'),
+              ),
+            ],
+          ),
+      ],
+    ];
+  }
+
+  // The original and the corrected picture in one.
+  List<Widget> _compareControls() {
+    final c = controller!;
+    final running = c.isRunning;
+    return [
+      DropdownButton<String>(
+        key: const ValueKey('compare'),
+        isExpanded: true,
+        value: c.compare,
+        items: [
+          for (final label in c.compareList)
+            DropdownMenuItem(value: label, child: Text(label)),
+        ],
+        onChanged: running || !c.canCompare ? null : (v) => c.compare = v!,
+      ),
+      MutedText(
+        !c.canCompare
+            ? 'With one photo or one video and the color correction '
+                  'on: the original and the corrected picture in one.'
+            : c.compare == compareOffLabel
+            ? 'The original and the corrected picture in one, with '
+                  'the overlays on both.'
+            : 'Written as "… compare". A video is the part chosen '
+                  '${widget.phone ? 'under "Edit"' : 'under the preview'}, '
+                  'ten seconds at most; a wipe video of a photo is four '
+                  'seconds.',
+        size: 11,
+      ),
+    ];
+  }
+
+  // The part of the video to write, and the way to the Video page.
+  List<Widget> _partControls() {
+    final c = controller!;
+    return [
+      Focus(
+        focusNode: _partKeys,
+        onKeyEvent: _partKey,
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          children: [
+            // Each end of the part with its time and its own
+            // buttons (0.2 fixing FIX9: the handles alone were
+            // too coarse): a second earlier or later, a frame when
+            // held, and "here" for the frame shown. Always there,
+            // off where there is no room: neither the line's
+            // width nor the page's height changes when a part is
+            // set (owner, 2026-11-29: the page jumped).
+            _partEnd(c, start: true),
+            _partEnd(c, start: false),
+            MutedText(
+              c.trimmed
+                  ? '${(c.part.end - c.part.start).toStringAsFixed(1)} s'
+                  : 'The whole video',
+              size: 12,
+            ),
+            IconButton(
+              key: const ValueKey('whole video'),
+              icon: const Icon(Icons.settings_backup_restore, size: 18),
+              tooltip: 'The whole video again',
+              visualDensity: VisualDensity.compact,
+              onPressed: !c.trimmed || c.isRunning ? null : c.clearPart,
+            ),
+          ],
+        ),
+      ),
+      // The video on a page of its own (owner, 2026-12-11: this
+      // page is "too tiny with all functionality" on it; spec
+      // §10.168): a larger picture, and the parts.
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        children: [
+          OutlinedButton.icon(
+            key: const ValueKey('open video page'),
+            onPressed: c.isRunning ? null : _openVideoPage,
+            icon: const Icon(Icons.open_in_full, size: 18),
+            label: const Text('Video…'),
+          ),
+          MutedText(c.partsText, key: const ValueKey('parts line'), size: 12),
+        ],
+      ),
+    ];
   }
 
   Future<void> _addOverlay() async {
@@ -1714,52 +1862,741 @@ class _ColorPageState extends State<ColorPage> {
     await c.setSource(dir.path);
   }
 
-  Widget _phoneSource() {
+  // The line a video's mark, or the photo shown, is moved on.
+  Widget _scrubLine() {
     final c = controller!;
-    final logs = widget.services.logStore.files().length;
-    final matches = c.diveMatches;
-    return SectionCard(
-      title: 'Photos and videos',
+    return c.showsVideo
+        // A video: one line for where it stands and for the
+        // part the run keeps (owner, 2026-11-29; spec
+        // §10.126). It shows the whole video until a part
+        // is set, then the part with a margin around it,
+        // so that ten seconds of a long video can be set
+        // finely.
+        ? VideoTimeline(
+            key: const ValueKey('video timeline'),
+            seconds: c.videoSeconds,
+            position: c.scrubSeconds,
+            from: c.partFrom,
+            until: c.partUntil,
+            partStart: c.trimmed ? c.part.start : null,
+            partEnd: c.trimmed ? c.part.end : null,
+            // The other parts set on the Video page
+            // (spec §10.168), fainter.
+            others: [
+              for (final part in c.partList)
+                if (c.trimmed && part != c.part) part,
+            ],
+            enabled: c.scrubEnabled && !c.isRunning,
+            onSeek: c.scrubToSeconds,
+            onPart: c.canTrim ? c.setPart : null,
+            // The line's stretch moves only when the finger
+            // is off it.
+            onPartEnd: c.settlePartView,
+          )
+        // Several photos: the slider goes through them.
+        : Slider(
+            key: const ValueKey('scrub'),
+            min: c.scrubFrom.toDouble(),
+            max: math.max(c.scrubUntil, c.scrubFrom + 1).toDouble(),
+            value: c.scrubValue
+                .clamp(c.scrubFrom, math.max(c.scrubUntil, c.scrubFrom + 1))
+                .toDouble(),
+            onChanged: c.scrubEnabled && !c.isRunning
+                ? (v) => c.scrubTo(v.round(), dragged: true)
+                : null,
+          );
+  }
+
+  // -- a phone: the picture, one tool at a time, Save (spec §10.206) -------
+
+  // The small pictures of the phone's timeline, and the video they are
+  // of.
+  List<ui.Image> _linePictures = const [];
+  String? _linePicturesOf;
+  bool _gone = false;
+
+  Future<void> _loadLinePictures(String of) async {
+    final c = controller!;
+    final pictures = await c.timelinePictures(videoPagePicturesPhone);
+    if (_gone || _linePicturesOf != of) {
+      for (final picture in pictures) {
+        picture.dispose();
+      }
+      return;
+    }
+    final old = _linePictures;
+    setState(() => _linePictures = pictures);
+    for (final picture in old) {
+      picture.dispose();
+    }
+  }
+
+  // A phone's line under a video: the Video page's timeline, with the
+  // video's pictures, the dive's depth and the parts set there. It moves
+  // the mark and nothing else; the parts are set on that page.
+  Widget _phoneLine() {
+    final c = controller!;
+    final of = '${c.videoName} ${c.videoSeconds}';
+    if (of != _linePicturesOf && c.videoSeconds > 0) {
+      _linePicturesOf = of;
+      unawaited(_loadLinePictures(of));
+    }
+    final chosen = c.trimmed ? c.part : null;
+    return VideoTimeline(
+      key: const ValueKey('video timeline'),
+      seconds: c.videoSeconds,
+      position: c.scrubSeconds,
+      partStart: chosen?.start,
+      partEnd: chosen?.end,
+      others: [
+        for (final part in c.partList)
+          if (part != chosen) part,
+      ],
+      pictures: of == _linePicturesOf ? _linePictures : const [],
+      depths: c.videoDepths,
+      depthText: (metres) {
+        final units = normalizeUnits(
+          widget.services.config.settings()['units'],
+        );
+        return '${depth(metres, units).toStringAsFixed(1)} '
+            '${depthLabel(units)}';
+      },
+      height: videoPageTimelineHeightSide,
+      enabled: c.scrubEnabled && !c.isRunning,
+      onSeek: (seconds) => unawaited(c.scrubToSeconds(seconds, dragged: true)),
+    );
+  }
+
+  _ColorTool _tool = _ColorTool.color;
+
+  // Nothing chosen yet: the page says one thing.
+  Widget _phoneStart() {
+    final c = controller!;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 14,
+            children: [
+              const Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Icon(
+                  Icons.photo_library_outlined,
+                  size: 48,
+                  color: accent,
+                ),
+              ),
+              Text(
+                'Choose your photos and videos',
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const MutedText(
+                'The colours of the dive are put back, and the depth and the '
+                'time can be shown on the picture.',
+                size: 15,
+              ),
+              SizedBox(
+                height: 52,
+                child: FilledButton.icon(
+                  key: const ValueKey('pick library'),
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text(fromLibraryLabel),
+                  onPressed: () => _pickMedia(fromFiles: false),
+                ),
+              ),
+              SizedBox(
+                height: 52,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('pick files'),
+                  icon: const Icon(Icons.folder_outlined),
+                  label: const Text(fromFilesLabel),
+                  onPressed: () => _pickMedia(fromFiles: true),
+                ),
+              ),
+              const Divider(),
+              DiveLogsLink(
+                services: widget.services,
+                kept: widget.services.logStore.files().length,
+              ),
+              // Where the results go, and what the page need not say to
+              // everyone every time behind a mark beside it (owner on the
+              // phones, 2026-12-17; spec §10.205).
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [
+                  if (widget.services.capabilities.resultFolders)
+                    Flexible(
+                      child: SaveToButton(
+                        config: widget.services.config,
+                        enabled: !c.isRunning,
+                      ),
+                    )
+                  else
+                    const Flexible(
+                      child: MutedText(
+                        'The results are saved into a new album.',
+                      ),
+                    ),
+                  const InfoTip(
+                    key: ValueKey('saved tip'),
+                    'The results are saved here; the originals are left as they '
+                    'are. Output names and the default profile are set on the '
+                    'Settings page.',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // The dive of the file shown, as the page says it in a few words.
+  String _diveText({bool short = false}) {
+    final c = controller!;
+    final dive = c.matchedDive;
+    final taken = c.matchTime;
+    return dive == null && c.divesLoading
+        ? c.divesLoadingText
+        : dive == null
+        ? taken == null || short
+              ? 'No dive matched to this file'
+              // The time the logs were searched for: a camera clock off
+              // by hours shows here.
+              : 'No dive matched to this file (its time with the offset: '
+                    '${pyStrftime(taken, '%Y-%m-%d %H:%M:%S')})'
+        : 'Dive of ${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')}';
+  }
+
+  // The dive and the clock offset, a touch away from the picture.
+  Future<void> _diveSheet() {
+    final c = controller!;
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            0,
+            16,
+            16 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Text(
+                  'The dive',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                MutedText(_diveText()),
+                DiveMatchButton(
+                  matches: c.diveMatches,
+                  pending: c.diveMatchesPending,
+                  onDiveLogs: () {
+                    Navigator.of(sheet).pop();
+                    widget.services.openPage(diveLogsTitle);
+                  },
+                ),
+                GarminMissingOffer(
+                  services: widget.services,
+                  matches: c.garminMatches,
+                  enabled: !c.isRunning,
+                  onKey: (set) => c.datesWithoutLogs = set,
+                ),
+                DiveLogsLink(
+                  services: widget.services,
+                  kept: widget.services.logStore.files().length,
+                  enabled: !c.isRunning,
+                ),
+                const Divider(),
+                _offsetControls(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // What the last run said, for those who want to read it.
+  Future<void> _lastRunSheet() {
+    final c = controller!;
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                Text(
+                  'Last run',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                ..._progressLines(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // One look: the frame shown as the profile makes it, and its name.
+  Widget _lookTile(String name) {
+    final c = controller!;
+    final picked = c.look == name;
+    final image = c.lookImage(name);
+    return InkWell(
+      key: ValueKey('look $name'),
+      borderRadius: BorderRadius.circular(10),
+      onTap: c.isRunning ? null : () => c.look = name,
+      child: SizedBox(
+        width: 68,
+        child: Column(
+          spacing: 4,
+          children: [
+            Container(
+              width: 68,
+              height: 68,
+              clipBehavior: Clip.antiAlias,
+              foregroundDecoration: BoxDecoration(
+                border: Border.all(
+                  color: picked ? accent : Colors.transparent,
+                  width: 2.5,
+                ),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xFF3A3A3A),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: image == null
+                  ? null
+                  : RawImage(image: image, fit: BoxFit.cover),
+            ),
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: picked ? FontWeight.w600 : null,
+                color: picked ? null : mutedText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // The controls of the tool chosen.
+  List<Widget> _toolPanel(_ColorTool tool) {
+    final c = controller!;
+    final running = c.isRunning;
+    switch (tool) {
+      case _ColorTool.color:
+        final looks = c.lookList;
+        return [
+          SizedBox(
+            height: 92,
+            child: ListView.separated(
+              key: const ValueKey('looks'),
+              scrollDirection: Axis.horizontal,
+              itemCount: looks.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, i) => _lookTile(looks[i]),
+            ),
+          ),
+          if (c.autoColor && c.colorChecked)
+            MutedText(
+              c.autoColorSummary == null
+                  ? 'Auto works out a profile for each photo from the '
+                        'picture; a video takes $autoBaseProfileName.'
+                  : 'Auto, for the frame shown: ${c.autoColorSummary}. '
+                        'Each photo gets its own; a video takes '
+                        '$autoBaseProfileName.',
+              size: 13,
+            ),
+          if (c.compareOffered) ...[
+            const Text('Before and after'),
+            ..._compareControls(),
+          ],
+        ];
+      case _ColorTool.overlays:
+        return [
+          ..._overlayControls(),
+          if (c.hasPlayLayers)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Tooltip(
+                message: 'Draws the overlays while the video plays',
+                child: FilterChip(
+                  key: const ValueKey('preview overlays'),
+                  label: const Text('Shown while the video plays'),
+                  selected: c.playOverlays,
+                  onSelected: (on) => c.playOverlays = on,
+                ),
+              ),
+            ),
+        ];
+      case _ColorTool.crop:
+        final zoom = 1 / c.cropSize;
+        return [
+          Wrap(
+            key: const ValueKey('picture shape'),
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final (shape, label) in pictureShapeLabels)
+                if (c.shapeChoices.contains(shape))
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: c.pictureShape == shape,
+                    onSelected: running || !c.canShape
+                        ? null
+                        : (_) => c.pictureShape = shape,
+                  ),
+            ],
+          ),
+          MutedText(
+            c.canShape
+                ? c.pictureText
+                : 'The shape and a part of the picture: with one photo or '
+                      'one video selected.',
+            size: 12,
+          ),
+          // Following a subject is on the video's own page, the tab
+          // "Edit" (owner, 2026-12-17).
+          if (c.canCrop) ...[
+            if (c.cropSize < 1)
+              Row(
+                spacing: 8,
+                children: [
+                  const Icon(Icons.zoom_in, size: 18),
+                  Text('${zoom.toStringAsFixed(1)}×'),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: running ? null : c.clearCrop,
+                    child: const Text('Reset'),
+                  ),
+                ],
+              ),
+            const MutedText(_zoomTipPhone, size: 12),
+          ],
+        ];
+      // No panel of its own: the tab opens the Video page.
+      case _ColorTool.video:
+        return const [];
+      case _ColorTool.size:
+        return [
+          Wrap(
+            key: const ValueKey('output size'),
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final label in c.outputSizeList)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: c.outputSize == label,
+                  onSelected: running ? null : (_) => c.outputSize = label,
+                ),
+            ],
+          ),
+          const MutedText(
+            'For the videos; photos keep their size. A video smaller than a '
+            'size is not made larger.',
+            size: 12,
+          ),
+        ];
+    }
+  }
+
+  // The tools, one chosen.
+  Widget _toolTabs(List<_ColorTool> tools, _ColorTool tool) => Material(
+    color: cardBackground,
+    child: Row(
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: PickMediaButton(
-            label: pickMediaLabel,
+        for (final t in tools)
+          Expanded(
+            child: InkWell(
+              key: ValueKey('tool ${t.name}'),
+              onTap: t == _ColorTool.video
+                  ? (controller!.isRunning ? null : _openVideoPage)
+                  : () => setState(() => _tool = t),
+              child: Container(
+                height: 64,
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: t == tool ? accent : Colors.transparent,
+                      width: 3,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: 2,
+                  children: [
+                    Icon(
+                      t.icon,
+                      size: 22,
+                      color: t == tool ? accent : mutedText,
+                    ),
+                    Text(
+                      t.label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: t == tool ? accent : mutedText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  // Files chosen: the picture stays in view, with one tool's controls
+  // under it (owner, 2026-12-17: "most users are not like me").
+  Widget _phoneTools(BoxConstraints page) {
+    final c = controller!;
+    final video = c.canPlay || c.playing;
+    final tools = [
+      _ColorTool.color,
+      _ColorTool.overlays,
+      _ColorTool.crop,
+      // One video: its page, which sets the parts and more (owner,
+      // 2026-12-17: the Video page "do the same and more").
+      if (c.canTrim) _ColorTool.video,
+      _ColorTool.size,
+    ];
+    final tool = tools.contains(_tool) ? _tool : _ColorTool.color;
+    // A phone on its side has no room for a panel of its own: the whole
+    // page scrolls there.
+    final fixed = page.maxHeight >= 520;
+    final wide = page.maxWidth >= 700;
+    final top = [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: MutedText(
+                c.sourceCountText.isEmpty
+                    ? 'No photos or videos chosen yet'
+                    : c.sourceCountText,
+                size: 12,
+                maxLines: 2,
+              ),
+            ),
+            PickMediaButton(
+              label: 'Select media',
+              filled: false,
+              onPick: _pickMedia,
+            ),
+          ],
+        ),
+      ),
+      ColoredBox(
+        color: Colors.black,
+        child: LayoutBuilder(
+          builder: (context, inner) => _preview(
+            inner,
+            most: wide
+                ? page.maxHeight * 0.7
+                : fixed
+                ? page.maxHeight * 0.36
+                : null,
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const ValueKey('dive chip'),
+                  onPressed: _diveSheet,
+                  icon: Icon(
+                    c.matchedDive != null ? Icons.check : Icons.schedule,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _diveText(short: true),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
+            if (c.previewImage != null)
+              const InfoTip('Press and hold the picture to see the original.'),
+          ],
+        ),
+      ),
+      if (video)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            spacing: 4,
+            children: [
+              PlayerBar(
+                name: 'preview',
+                compact: true,
+                playing: c.playing,
+                time: c.scrubTimeText,
+                onPlay: c.togglePlay,
+                playTip: 'Play with the colour correction and the overlays',
+                // Play and the line alone: a frame's step and the parts
+                // are on the page "Edit" opens (owner, 2026-12-17; spec
+                // §10.209).
+                frameSteps: false,
+              ),
+              Expanded(child: _phoneLine()),
+            ],
+          ),
+        )
+      else if (c.scrubEnabled)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              Expanded(child: _scrubLine()),
+              Text(c.scrubTimeText),
+              const SizedBox(width: 8),
+            ],
+          ),
+        ),
+    ];
+    final tabs = _toolTabs(tools, tool);
+    final panel = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: _toolPanel(tool),
+      ),
+    );
+    // A wide page (an iPad, a phone on its side): the picture to the
+    // left, the tools beside it (owner, 2026-12-17: the phone's page on
+    // an iPad "looks rather funny").
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: top,
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1),
+          SizedBox(
+            width: math.min(420, page.maxWidth * 0.42),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                tabs,
+                Expanded(child: SingleChildScrollView(child: panel)),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return fixed
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ...top,
+              tabs,
+              Expanded(child: SingleChildScrollView(child: panel)),
+            ],
+          )
+        : SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [...top, tabs, panel],
+            ),
+          );
+  }
+
+  // What stands over the Save button: how the last run ended, and where
+  // the results go.
+  Widget _phoneAboveSave() {
+    final c = controller!;
+    final said = c.statusText != idleStatus;
+    final more = c.timingText.isNotEmpty || c.messages.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (said)
+          Row(
+            spacing: 4,
+            children: [
+              Expanded(
+                child: Text(
+                  c.statusText,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: mutedText, fontSize: 12),
+                ),
+              ),
+              // "Open" for the one file it wrote (0.2 fixing FIX10).
+              if (c.writtenFile != null)
+                TextButton.icon(
+                  key: const ValueKey('open written'),
+                  onPressed: () => _openWritten(c.writtenFile!),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('Open'),
+                ),
+              if (more)
+                IconButton(
+                  key: const ValueKey('last run'),
+                  onPressed: _lastRunSheet,
+                  icon: const Icon(Icons.info_outline, size: 20),
+                  tooltip: 'What the last run said',
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+          ),
+        if (widget.services.capabilities.resultFolders)
+          SaveToButton(
+            config: widget.services.config,
             enabled: !c.isRunning,
-            onPick: _pickMedia,
-          ),
-        ),
-        if (c.sourceCountText.isNotEmpty) MutedText(c.sourceCountText),
-        DiveMatchButton(
-          matches: matches,
-          pending: c.diveMatchesPending,
-          onDiveLogs: () => widget.services.openPage(diveLogsTitle),
-        ),
-        GarminMissingOffer(
-          services: widget.services,
-          matches: c.garminMatches,
-          enabled: !c.isRunning,
-          onKey: (set) => c.datesWithoutLogs = set,
-        ),
-        DiveLogsLink(
-          services: widget.services,
-          kept: logs,
-          enabled: !c.isRunning,
-        ),
-        if (widget.services.capabilities.resultFolders) ...[
-          SaveToButton(config: widget.services.config, enabled: !c.isRunning),
-          const MutedText(
-            'The originals are left as they are. Output names and the '
-            'default profile are set on the Settings page.',
-            size: 11,
-          ),
-        ] else
-          const MutedText(
-            'The results are saved into a new album; the originals are left '
-            'as they are. Output names and the default profile are set on '
-            'the Settings page.',
-            size: 11,
-          ),
+            line: true,
+          )
+        else
+          const MutedText('The results are saved into a new album.', size: 12),
       ],
     );
   }
@@ -1840,35 +2677,7 @@ class _ColorPageState extends State<ColorPage> {
           ],
         ),
         if (c.compareOffered)
-          SectionCard(
-            title: 'Before and after',
-            children: [
-              DropdownButton<String>(
-                key: const ValueKey('compare'),
-                isExpanded: true,
-                value: c.compare,
-                items: [
-                  for (final label in c.compareList)
-                    DropdownMenuItem(value: label, child: Text(label)),
-                ],
-                onChanged: running || !c.canCompare
-                    ? null
-                    : (v) => c.compare = v!,
-              ),
-              MutedText(
-                !c.canCompare
-                    ? 'With one photo or one video and the color correction '
-                          'on: the original and the corrected picture in one.'
-                    : c.compare == compareOffLabel
-                    ? 'The original and the corrected picture in one, with '
-                          'the overlays on both.'
-                    : 'Written as "… compare". A video is the part chosen '
-                          'under the preview, ten seconds at most; a wipe '
-                          'video of a photo is four seconds.',
-                size: 11,
-              ),
-            ],
-          ),
+          SectionCard(title: 'Before and after', children: _compareControls()),
         if (!widget.phone)
           SectionCard(
             title: 'Source & output',
@@ -2104,46 +2913,62 @@ class _ColorPageState extends State<ColorPage> {
               child: body,
             );
           }
-          // A phone picks its photos and videos first, above the preview;
-          // what the last run said comes last.
-          // With "Open" for the one file it wrote (0.2 fixing FIX10).
-          final lastRun = [
-            ?_writtenButtons(c),
-            ..._progressLines(status: false),
-          ];
+          // A phone (spec §10.206): nothing chosen, the page asks for the
+          // photos and videos; chosen, the picture stays in view with one
+          // tool's controls under it; in a run, the picture and the
+          // progress.
+          if (!c.wantLooks) {
+            c.wantLooks = true;
+          }
+          final count = c.runFileCount;
+          // Chosen: files a run would take. A source kept from before
+          // whose files are gone is nothing chosen.
+          final chosen = (count ?? 0) > 0;
           return Column(
             children: [
               Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: c.isRunning
-                      ? _phoneRunning()
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: 12,
-                          children: [
-                            _phoneSource(),
-                            body,
-                            if (lastRun.isNotEmpty)
-                              SectionCard(title: 'Last run', children: lastRun),
-                          ],
-                        ),
+                child: c.isRunning
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: _phoneRunning(),
+                      )
+                    : !chosen && widget.startPage
+                    ? _phoneStart()
+                    : _phoneTools(constraints),
+              ),
+              // Save and Stop under the page, with how the last run ended
+              // and where the results go above the button.
+              if (c.isRunning || chosen || !widget.startPage)
+                RunStartBar(
+                  running: c.isRunning,
+                  onStartStop: c.startOrStop,
+                  busyElsewhere: _busyElsewhere,
+                  startLabel: chosen
+                      ? 'Save $count file${count == 1 ? '' : 's'}'
+                      : 'Save',
+                  startIcon: Icons.save_alt,
+                  above: c.isRunning ? null : _phoneAboveSave(),
                 ),
-              ),
-              // Start and Stop under the page, with how the last run
-              // ended above the button.
-              RunStartBar(
-                running: c.isRunning,
-                onStartStop: c.startOrStop,
-                lines: [if (c.statusText != idleStatus) c.statusText],
-                busyElsewhere: _busyElsewhere,
-              ),
             ],
           );
         },
       ),
     );
   }
+}
+
+/// A phone's tools under the picture, one shown at a time.
+enum _ColorTool {
+  color('Color', Icons.water_drop_outlined),
+  overlays('Overlays', Icons.layers_outlined),
+  crop('Crop', Icons.crop),
+  video('Edit', Icons.movie_edit),
+  size('Size', Icons.photo_size_select_large_outlined);
+
+  const _ColorTool(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
 }
 
 /// The selected overlay's box and its corner handles on the preview.

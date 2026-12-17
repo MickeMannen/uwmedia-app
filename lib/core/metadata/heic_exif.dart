@@ -188,6 +188,22 @@ _ExifItem? _exifItem(Uint8List d) {
   return null;
 }
 
+/// The camera, the lens and the exposure of the HEIC photo [heic]
+/// ([cameraTags]). Throws a [FormatException] when it is no HEIF file.
+List<CameraValue> readHeicCamera(Uint8List heic) {
+  final item = _exifItem(heic);
+  if (item == null) {
+    return const [];
+  }
+  final data = Uint8List.sublistView(
+    heic,
+    item.dataAt,
+    item.dataAt + item.length,
+  );
+  final skip = ByteData.sublistView(data).getUint32(0);
+  return readTiffCamera(Uint8List.sublistView(data, 4 + skip));
+}
+
 /// The date and offset tags of the HEIC photo [heic] that it has, by
 /// exiftool name. Throws a [FormatException] when it is no HEIF file.
 Map<String, String> readHeicDates(Uint8List heic) {

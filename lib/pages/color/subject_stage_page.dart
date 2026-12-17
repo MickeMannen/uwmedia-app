@@ -54,9 +54,14 @@ String stageTime(double seconds, double fps) {
 enum SubjectTool { subject, window }
 
 class SubjectStagePage extends StatefulWidget {
-  const SubjectStagePage({required this.stage, super.key});
+  const SubjectStagePage({required this.stage, this.onClose, super.key});
 
   final SubjectStage stage;
+
+  /// Where the stage is part of another page (the Video page, spec
+  /// §10.171): told when it is done, with whether what was made is kept.
+  /// Without it the stage is a page of its own and closes itself.
+  final void Function(bool keep)? onClose;
 
   @override
   State<SubjectStagePage> createState() => _SubjectStagePageState();
@@ -1251,7 +1256,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
               // Nothing followed to check: on to what is written.
               : ('Next', () => _go(3)),
         2 => ('Next', () => _go(3)),
-        _ => ('Done', () => Navigator.of(context).pop(true)),
+        _ => ('Done', () => _close(context, true)),
       };
       onward = FilledButton(
         key: const ValueKey('guided next'),
@@ -1312,7 +1317,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     children: [
       TextButton(
         key: const ValueKey('guided cancel'),
-        onPressed: () => Navigator.of(context).pop(false),
+        onPressed: () => _close(context, false),
         child: const Text('Cancel'),
       ),
       Expanded(
@@ -1339,6 +1344,17 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       MutedText('${_stepShown + 1} of $_steps', size: 12),
     ],
   );
+
+  // The stage is done: its page closes, or the page it is part of is
+  // told.
+  void _close(BuildContext context, bool keep) {
+    final told = widget.onClose;
+    if (told != null) {
+      told(keep);
+    } else {
+      Navigator.of(context).pop(keep);
+    }
+  }
 
   // Back to the first step with nothing set; asked first when there are
   // keyframes to lose.
@@ -1504,7 +1520,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       ),
       FilledButton(
         key: const ValueKey('subject done'),
-        onPressed: () => Navigator.of(context).pop(true),
+        onPressed: () => _close(context, true),
         child: const Text('Done'),
       ),
     ],

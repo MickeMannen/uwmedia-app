@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
 import 'package:uwmedia_app/core/engine/progress.dart';
+import 'package:uwmedia_app/core/engine/video_format.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/free_space.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
@@ -77,8 +78,24 @@ class ColorRun {
     this.hwAccel = true,
     this.debug = false,
     this.part,
+    this.steady = true,
+    this.sound = true,
+    this.format = VideoFormat.hevc,
     this.freeSpace = freeBytes,
   });
+
+  /// What the run's videos are written as (spec §10.169); a copy for
+  /// sharing is H.264 whatever this says.
+  final VideoFormat format;
+
+  /// Whether the run writes the source's sound; not for one part of
+  /// several, whose sound the join makes from the source (spec §10.167).
+  final bool sound;
+
+  /// Whether a clip's analyses are held steady before they become its
+  /// LUTs ([steadyFilters], spec §10.166); off only where each analysis
+  /// is wanted as it is (the tests of the LUTs themselves).
+  final bool steady;
 
   /// The bytes free on the disk of a folder, `null` when not known
   /// ([freeBytes]; the tests give their own).
@@ -178,7 +195,11 @@ class ColorRun {
         analysisProgressEnd * (n + indices.length) / wanted.length,
       );
     }
-    return (frames: frames, filters: filters, samples: wanted.length);
+    return (
+      frames: frames,
+      filters: steady ? steadyFilters(filters) : filters,
+      samples: wanted.length,
+    );
   }
 
   /// Writes the LUTs of the distinct filters into [lutDir] (one as a
@@ -294,6 +315,12 @@ class ColorRun {
     }
     final encoder = await tools.encoder(hwAccel: hwAccel);
     final kept = part;
+    // A copy for sharing brings H.264 and its own rate; the run's own
+    // H.264 has the rate that gives HEVC's picture.
+    final written = h264 ? VideoFormat.hevc : format;
+    if (written == VideoFormat.h264 && bitrate != null) {
+      bitrate = h264BitrateFor(bitrate);
+    }
     return (
       input: [
         ...colorInputArgs(
@@ -308,11 +335,15 @@ class ColorRun {
       output: colorOutputArgs(
         output: output,
         creationDate: creationDate,
-        encoder: h264 ? h264EncoderFor(encoder) : encoder,
+        encoder: h264
+            ? h264EncoderFor(encoder)
+            : encoderForFormat(written, encoder),
         tenBit: tenBit,
         sourceBitrate: bitrate,
         tzOffsetMins: tzOffsetMins,
         h264: h264,
+        format: written,
+        sound: sound ? null : noSoundArgs,
       ),
     );
   }

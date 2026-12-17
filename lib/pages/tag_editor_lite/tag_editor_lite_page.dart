@@ -158,6 +158,9 @@ class _TagEditorLitePageState extends State<TagEditorLitePage> {
                       final now =
                           '${liteDateText(item.local)} '
                           '${item.offset == null ? '' : tzIso(item.offset!)}';
+                      if (item.readOnly) {
+                        return '$now · RAW, shown only';
+                      }
                       if (item.pending == null) {
                         return now;
                       }
@@ -188,7 +191,9 @@ class _TagEditorLitePageState extends State<TagEditorLitePage> {
               '$tag: ${item.tags[tag]}',
               style: const TextStyle(fontSize: 12),
             ),
-        if (item.error == null) ...[
+        if (item.readOnly)
+          const MutedText(rawReadOnlyText, key: ValueKey('lite-read-only')),
+        if (item.error == null && !item.readOnly) ...[
           TextField(
             key: const ValueKey('lite-date'),
             controller: _date,

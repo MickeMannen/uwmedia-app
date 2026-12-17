@@ -32,6 +32,7 @@ import 'package:uwmedia_app/engine/keep_awake.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/engine/secret_store.dart';
+import 'package:uwmedia_app/engine/subsurface_cloud.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/tank_names.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
@@ -54,11 +55,16 @@ class DiveLogsController extends ChangeNotifier {
     this.onChanged,
     SecretStore? secrets,
     GarminClient? garmin,
+    SubsurfaceCloud? cloud,
     this.radio,
     this.download,
     this.jobs,
   }) : secrets = secrets ?? MemorySecretStore(),
-       garmin = garmin ?? GarminClient();
+       garmin = garmin ?? GarminClient(),
+       cloud = cloud ?? SubsurfaceCloud();
+
+  /// Subsurface's cloud (spec §10.170).
+  final SubsurfaceCloud cloud;
 
   /// The radio to the dive computers near; `null` where there is none.
   final DiveComputerRadio? radio;
@@ -527,6 +533,107 @@ class DiveLogsController extends ChangeNotifier {
     }
   }
 
+  // -- Subsurface's cloud (spec §10.170) ---------------------------------
+
+  /// The mail address of the account of Subsurface's cloud that is kept;
+  /// `null` when none is, or until the store has answered.
+  String? cloudMail;
+
+  /// What the card says of the last thing asked of the cloud.
+  String cloudStatus = '';
+
+  /// Whether an account is kept, asked of the system's store.
+  Future<void> loadCloudAccount() async {
+    try {
+      final mail = await secrets.read(subsurfaceCloudMailSecret);
+      final password = await secrets.read(subsurfaceCloudPasswordSecret);
+      cloudMail = mail != null && password != null ? mail : null;
+    } on SecretStoreException {
+      cloudMail = null;
+    }
+    notifyListeners();
+  }
+
+  /// The log of Subsurface's cloud as it is there now, kept in the app
+  /// in place of the one fetched before. With [mail] and [password] the
+  /// account they name is asked and, when the cloud takes them, kept in
+  /// the system's store for secrets; without them the account kept is
+  /// asked. The app only reads from the cloud.
+  Future<void> fetchCloud({String? mail, String? password}) async {
+    if (fetching) {
+      return;
+    }
+    fetching = true;
+    cloudStatus = "Asking Subsurface's cloud…";
+    notifyListeners();
+    var changed = false;
+    try {
+      final given = mail != null && password != null;
+      final account = given
+          ? mail
+          : await secrets.read(subsurfaceCloudMailSecret);
+      final secret = given
+          ? password
+          : await secrets.read(subsurfaceCloudPasswordSecret);
+      if (account == null || secret == null) {
+        cloudMail = null;
+        cloudStatus = "No account of Subsurface's cloud is set.";
+      } else {
+        final log = await cloud.fetch(account, secret);
+        if (given) {
+          await secrets.write(
+            subsurfaceCloudMailSecret,
+            subsurfaceCloudAccount(account),
+          );
+          await secrets.write(subsurfaceCloudPasswordSecret, secret);
+          cloudMail = subsurfaceCloudAccount(account);
+          AppLog.note('Dive Logs', "An account of Subsurface's cloud was set.");
+        }
+        store.keepText(subsurfaceCloudLogName, log.ssrf);
+        changed = true;
+        cloudStatus = log.dives == 0
+            ? "Subsurface's cloud has no dives in this account."
+            : "${log.dives} ${log.dives == 1 ? 'dive' : 'dives'} from "
+                  "Subsurface's cloud, kept as \"$subsurfaceCloudLogName\". "
+                  'A dive that is here from another log too is shown once.';
+        AppLog.note('Dive Logs', "Subsurface's cloud: ${log.dives} dives.");
+      }
+    } on SubsurfaceCloudException catch (e) {
+      cloudStatus = e.message;
+    } on SecretStoreException catch (e) {
+      cloudStatus = e.message;
+    } on FileSystemException catch (e) {
+      cloudStatus = 'The log could not be kept (${e.message}).';
+    }
+    fetching = false;
+    if (changed) {
+      onChanged?.call();
+      await load();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// The account taken out of the system's store. The log fetched from
+  /// it stays until it is removed as any log is.
+  Future<void> forgetCloudAccount() async {
+    try {
+      await secrets.delete(subsurfaceCloudMailSecret);
+      await secrets.delete(subsurfaceCloudPasswordSecret);
+      cloudMail = null;
+      cloudStatus =
+          'The account is forgotten here. The dives fetched from it stay '
+          'until you remove their log.';
+      AppLog.note(
+        'Dive Logs',
+        "The account of Subsurface's cloud was forgotten.",
+      );
+    } on SecretStoreException catch (e) {
+      cloudStatus = e.message;
+    }
+    notifyListeners();
+  }
+
   /// The fetch that goes on ended after the dive it is at.
   void stopGarminFetch() {
     _stopFetch = true;
@@ -650,6 +757,8 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
   );
 
   final _garminKey = TextEditingController();
+  final _cloudMail = TextEditingController();
+  final _cloudPassword = TextEditingController();
 
   /// The tank sensors' names (here since 2026-11-30, from the Settings
   /// and Advanced pages: spec §10.139).
@@ -855,6 +964,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     services.logsRevision.addListener(_opened);
     controller.load();
     controller.loadGarminKey();
+    controller.loadCloudAccount();
   }
 
   // Logs opened with UWMedia were kept: listed again, and what was kept
@@ -869,6 +979,8 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     widget.services.logsRevision.removeListener(_opened);
     controller.dispose();
     _garminKey.dispose();
+    _cloudMail.dispose();
+    _cloudPassword.dispose();
     _tanks.dispose();
     super.dispose();
   }
@@ -1073,6 +1185,94 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     ],
   );
 
+  // Subsurface's cloud (spec §10.170): the account's mail address and
+  // password once, then a fetch at a press.
+  Widget _subsurfaceCloud(DiveLogsController c) => SectionCard(
+    title: "Subsurface's cloud",
+    children: [
+      if (c.cloudMail case final mail?) ...[
+        Text(
+          'The account $mail is kept: "Fetch" brings the log as it is in '
+          "Subsurface's cloud now, in place of the one fetched before. "
+          'The app only reads from the cloud.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              key: const ValueKey('subsurface fetch'),
+              onPressed: c.fetching ? null : c.fetchCloud,
+              child: const Text("Fetch from Subsurface's cloud"),
+            ),
+            TextButton(
+              key: const ValueKey('subsurface forget'),
+              onPressed: c.fetching ? null : c.forgetCloudAccount,
+              child: const Text('Forget the account'),
+            ),
+          ],
+        ),
+      ] else ...[
+        const Text(
+          'If you keep your log in Subsurface with "Cloud storage", the '
+          'app fetches it from there: the mail address and the password '
+          'of that account. They are kept in this system\'s store for '
+          'secrets, not in the settings. The app only reads from the '
+          'cloud.',
+          style: TextStyle(fontSize: 13),
+        ),
+        TextField(
+          key: const ValueKey('subsurface mail'),
+          controller: _cloudMail,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(
+            labelText: 'Mail address',
+            isDense: true,
+          ),
+        ),
+        TextField(
+          key: const ValueKey('subsurface password'),
+          controller: _cloudPassword,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: 'Password',
+            isDense: true,
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            key: const ValueKey('subsurface sign in'),
+            onPressed: c.fetching
+                ? null
+                : () async {
+                    await c.fetchCloud(
+                      mail: _cloudMail.text,
+                      password: _cloudPassword.text,
+                    );
+                    if (c.cloudMail != null) {
+                      _cloudMail.clear();
+                      _cloudPassword.clear();
+                    }
+                  },
+            child: const Text('Fetch the log'),
+          ),
+        ),
+      ],
+      if (c.cloudStatus.isNotEmpty)
+        MutedText(
+          c.cloudStatus,
+          key: const ValueKey('subsurface status'),
+          size: 13,
+        ),
+    ],
+  );
+
   // The order among the computers, where the logs are of more than one.
   Widget _computers(DiveLogsController c) {
     final order = c.computers;
@@ -1160,9 +1360,21 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
         style: const TextStyle(fontSize: 13),
       );
     }
+    // A log may hold two dives that start at the same second (the same
+    // dive read from two computers, kept as two in Subsurface): the later
+    // ones are told apart by their place, or the list cannot be drawn
+    // (owner's own log from Subsurface's cloud, 2026-12-15).
+    var before = 0;
+    for (var i = index - 1; i >= 0; i--) {
+      final other = c.dives[i];
+      if (other.file == dive.file && other.logged == dive.logged) {
+        before++;
+      }
+    }
+    final twin = before == 0 ? '' : ' #${before + 1}';
     // A tap sets the dive's start (a computer's clock set wrong).
     final tappable = InkWell(
-      key: ValueKey('dive ${dive.file} ${formatNaive(dive.logged)}'),
+      key: ValueKey('dive ${dive.file} ${formatNaive(dive.logged)}$twin'),
       onTap: c.fetching ? null : () => _setStart(index),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1363,6 +1575,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
           ),
           if (c.radio != null) _diveComputers(c),
           _garmin(c),
+          _subsurfaceCloud(c),
           _recipe(
             'Garmin, by hand',
             [

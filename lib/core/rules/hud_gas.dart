@@ -78,12 +78,16 @@ Map<int, int?> _buildGtrTimeline(
       continue;
     }
     history.add((t, pressure, ambient));
-    while (history.isNotEmpty && t - history.first.$1 > window) {
+    // The newest sample at or before the window's start is kept, so
+    // samples that are not evenly spaced have a full window too (spec
+    // §10.198); with even samples it is the same sample.
+    while (history.length > 1 && t - history[1].$1 >= window - 1e-6) {
       history.removeAt(0);
     }
     final stop = wp.decoStopDepth;
     final inDeco = stop != null && stop != 0;
-    if (inDeco || t - history.first.$1 < window - 1e-6) {
+    final span = t - history.first.$1;
+    if (inDeco || span < window - 1e-6 || span > 2 * window) {
       timeline[wp.timeSinceStart] = null;
       continue;
     }
