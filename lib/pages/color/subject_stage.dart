@@ -37,6 +37,23 @@ abstract interface class FramePlayer {
   );
 }
 
+/// The frames of [played]; where it gives none (an engine's player that
+/// cannot read this video, such as Android's with an HDR clip), those of
+/// [grabbed], asked for only then.
+Stream<(double, RgbImage)> playedOrGrabbed(
+  Stream<(double, RgbImage)> played,
+  Stream<(double, RgbImage)> Function() grabbed,
+) async* {
+  var any = false;
+  await for (final frame in played) {
+    any = true;
+    yield frame;
+  }
+  if (!any) {
+    yield* grabbed();
+  }
+}
+
 /// A video's frames asked for one at a time with [frameAt], each at the
 /// time the clock has come to (never less than a frame of [fps] on from
 /// the one before): what plays where the engine has no player, with
@@ -769,7 +786,10 @@ class SubjectStage extends ChangeNotifier {
     final (w, h) = _sized(subjectPlayWidth);
     final streamed = player;
     final frames = streamed != null && streamed.plays
-        ? streamed.playFrames(path, from, playFps, w, h)
+        ? playedOrGrabbed(
+            streamed.playFrames(path, from, playFps, w, h),
+            () => _grabbed(from, w, h, ticket),
+          )
         : _grabbed(from, w, h, ticket);
     final watch = Stopwatch()..start();
     SubjectLook? look;

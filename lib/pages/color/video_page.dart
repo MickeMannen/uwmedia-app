@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -639,18 +640,21 @@ class _VideoPageState extends State<VideoPage> {
           child: Row(
             spacing: 8,
             children: [
-              Tooltip(
-                message: _playWrittenTip,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('play written'),
-                  style: tight.copyWith(
-                    padding: const WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(horizontal: 12),
+              // Half the row each, whatever stands in the other half.
+              Expanded(
+                child: Tooltip(
+                  message: _playWrittenTip,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('play written'),
+                    style: tight.copyWith(
+                      padding: const WidgetStatePropertyAll(
+                        EdgeInsets.symmetric(horizontal: 12),
+                      ),
                     ),
+                    onPressed: c.canPlay && !c.playing ? c.playWritten : null,
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: word('Play the result'),
                   ),
-                  onPressed: c.canPlay && !c.playing ? c.playWritten : null,
-                  icon: const Icon(Icons.play_arrow, size: 18),
-                  label: const Text('Play the result'),
                 ),
               ),
               // What comes and goes stands last, where it moves nothing.
@@ -695,7 +699,9 @@ class _VideoPageState extends State<VideoPage> {
                     size: 11,
                     maxLines: 2,
                   ),
-                ),
+                )
+              else
+                const Spacer(),
             ],
           ),
         ),
@@ -940,11 +946,43 @@ class _VideoPageState extends State<VideoPage> {
   // A phone on its side (sketch P2 of the design note; spec §10.181):
   // the picture as large as the phone allows, the way back and the
   // parts' sum over its corners, and under it one row to play and step
-  // by and the timeline. Parts are added, removed and followed upright.
-  Widget _onItsSide(BuildContext context) {
+  // by and the timeline. The buttons of the upright page stand beside
+  // the picture (spec §10.213).
+  Widget _onItsSide(BuildContext context, double width) {
     return Column(
       key: const ValueKey('video page on its side'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _sidePicture(context)),
+              const SizedBox(width: 8),
+              // The buttons beside the picture, as upright (owner on
+              // the iPhone, 2026-12-17: on its side "no buttons are
+              // visible"; spec §10.213).
+              SizedBox(
+                key: const ValueKey('video page side controls'),
+                width: math.min(300, width * 0.38),
+                child: SingleChildScrollView(child: _phoneControls()),
+              ),
+            ],
+          ),
+        ),
+        Row(
+          children: [
+            _transport(compact: true),
+            const SizedBox(width: 8),
+            Expanded(child: _timeline(height: videoPageTimelineHeightSide)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _sidePicture(BuildContext context) {
+    return Column(
       children: [
         Expanded(
           child: Stack(
@@ -984,13 +1022,6 @@ class _VideoPageState extends State<VideoPage> {
               ),
             ],
           ),
-        ),
-        Row(
-          children: [
-            _transport(compact: true),
-            const SizedBox(width: 8),
-            Expanded(child: _timeline(height: videoPageTimelineHeightSide)),
-          ],
         ),
       ],
     );
@@ -1034,7 +1065,7 @@ class _VideoPageState extends State<VideoPage> {
                       widget.desktop && box.maxWidth >= videoPageListFrom;
                   // A phone on its side (sketch P2): for looking.
                   if (!widget.desktop && box.maxWidth > box.maxHeight) {
-                    return _onItsSide(context);
+                    return _onItsSide(context, box.maxWidth);
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,

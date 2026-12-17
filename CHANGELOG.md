@@ -4,7 +4,19 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-17
+
+### Changed
+
+- Color on a phone: before anything is chosen, the picture's place and the profiles' boxes show the app's icon, not black.
+- Following a subject where the window is placed by hand (Android, Windows, Linux): "Follow" now opens at the start of the part, where the first place is set, not where the video happened to stand.
+
+### Fixed
+
+- Android: a video plays more smoothly on the Color page, the Video page and while following a subject. The app now reads the video straight through while it plays; before, it opened the video again for every frame shown.
+- Color on a phone held on its side: the whole picture, every tool (Color, Overlays, Crop, Edit, Size) and Save are now in view at once, with Save beside the picture. Before, the picture and the tools were cut off.
+- Color on a phone: the names of the tools (Color, Overlays, Crop, Edit, Size) stay on one line and are made smaller where the screen is narrow. Before, the last letter of "Overlays" could fall onto a second line.
+- Video page on a phone held on its side: the buttons (Mark, Undo, Remove, Start here, End here, Follow, Play the result) are now there too, beside the picture. Before, they were only shown with the phone upright.
 
 ## [0.3.0] - 2026-12-17
 

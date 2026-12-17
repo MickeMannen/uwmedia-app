@@ -48,10 +48,11 @@ import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart'
-    show grabbedFrames, subjectSmoothness;
+    show grabbedFrames, playedOrGrabbed, subjectSmoothness;
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
     show SubjectStagePage;
 import 'package:uwmedia_app/pages/color/video_page.dart';
+import 'package:uwmedia_app/pages/shared/loading_icon.dart' show AppIconMark;
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
@@ -880,11 +881,16 @@ void main() {
       expect(c.canFollowSubject, isTrue);
       expect(c.subjectBox, isNull);
       final stage = (await c.openSubjectStage())!;
-      // The video's own shape and length, standing where the preview does.
+      // The video's own shape and length. Nothing follows by itself
+      // here, so the window is placed by hand from the first frame: the
+      // stage opens at the start, not where the preview stands (owner,
+      // 2026-12-17). With a tracker it opens where the preview does (the
+      // test of the stage opened while the preview plays).
       expect((stage.width, stage.height), (1280, 720));
       expect(stage.fps, 25);
       expect(stage.seconds, 10);
-      expect(stage.position, 10 / 25);
+      expect(c.scrubSeconds, 10 / 25);
+      expect(stage.position, 0);
       // The fake engine has no player: a frame at a time.
       expect(stage.player, isNull);
       engine.frames.clear();
@@ -919,10 +925,10 @@ void main() {
       expect(cut.position, 3);
       expect((cut.partStart, cut.partEnd), (3, 8));
       c.closeSubjectStage(cut, keep: false);
-      // Inside the part, it opens where the preview stands.
+      // Inside the part too, placed by hand: at the part's start.
       await c.scrubToSeconds(5);
       final inside = (await c.openSubjectStage())!;
-      expect(inside.position, closeTo(5, 0.05));
+      expect(inside.position, 3);
       c.closeSubjectStage(inside, keep: false);
       c.clearPart();
       expect(c.subjectAt, isNull);
@@ -1500,7 +1506,11 @@ void main() {
   testWidgets('the stage opened while the preview plays: the playing '
       'stops', (tester) async {
     await tester.runAsync(() async {
-      final c = controller(correct: (job) async => job.$2);
+      // With a tracker: the subject is marked where the user is.
+      final c = controller(
+        correct: (job) async => job.$2,
+        tracker: _JumpTracker(),
+      );
       await c.setSource(clip);
       final going = c.play();
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -1648,6 +1658,35 @@ void main() {
       expect(c.playing, isFalse);
       c.dispose();
     });
+  });
+
+  test('a player that gives no frames (Android with an HDR video): a '
+      'frame at a time then, asked for only then (spec §10.214)', () async {
+    final frame = RgbImage(2, 2, Uint8List(12));
+    var grabbed = 0;
+    Stream<(double, RgbImage)> slow() async* {
+      grabbed++;
+      yield (5.0, frame);
+    }
+
+    // The player has frames: its own, and the other way is not started.
+    expect(
+      await playedOrGrabbed(
+        Stream.fromIterable([(1.0, frame), (2.0, frame)]),
+        slow,
+      ).map((f) => f.$1).toList(),
+      [1.0, 2.0],
+    );
+    expect(grabbed, 0);
+    // It has none: the frames asked for one at a time.
+    expect(
+      await playedOrGrabbed(
+        const Stream.empty(),
+        slow,
+      ).map((f) => f.$1).toList(),
+      [5.0],
+    );
+    expect(grabbed, 1);
   });
 
   test('frames asked for as the clock goes, at twice the speed: twice as '
@@ -3252,12 +3291,37 @@ void main() {
 
     // The phone on its side (sketch P2): the picture, one row to play
     // and step by with the timeline, and the way back; the parts'
-    // buttons are upright only.
+    // buttons beside the picture (owner on the iPhone, 2026-12-17: on
+    // its side "no buttons are visible"; spec §10.213).
     tester.view.physicalSize = const Size(800, 390);
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('video page on its side')), findsOne);
-    expect(find.byKey(const ValueKey('mark part')), findsNothing);
+    final side = find.byKey(const ValueKey('video page side controls'));
+    for (final name in ['cancel mark', 'remove part', 'video page follow']) {
+      expect(
+        find.descendant(of: side, matching: find.byKey(ValueKey(name))),
+        findsOneWidget,
+        reason: name,
+      );
+    }
+    expect(
+      find.descendant(
+        of: side,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key == const ValueKey('mark part') ||
+              w.key == const ValueKey('split part'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    // A small phone on its side: nothing runs off the page.
+    tester.view.physicalSize = const Size(568, 320);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(800, 390);
+    await tester.pump();
     expect(find.byKey(const ValueKey('video page play')), findsOneWidget);
     expect(find.byKey(const ValueKey('video page back')), findsOneWidget);
     expect(find.byType(VideoTimeline), findsOneWidget);
@@ -3690,6 +3754,48 @@ void main() {
     await _settleReal(tester);
     expect(find.byType(VideoPage), findsNothing);
     expect(find.byKey(const ValueKey('looks')), findsOneWidget);
+    // The phone on its side (the page's room on a Galaxy S25, and a
+    // small phone's): the whole picture with play under it, every tool
+    // and Save in view at once, Save beside the picture (owner,
+    // 2026-12-17: "all settings are not visible", "the whole video
+    // screen is not visible either").
+    for (final size in const [Size(780, 290), Size(700, 260), Size(600, 300)]) {
+      tester.view.physicalSize = size;
+      await _settleReal(tester);
+      expect(tester.takeException(), isNull, reason: '$size');
+      final page = Offset.zero & size;
+      for (final key in [
+        'preview play',
+        'video timeline',
+        'tool color',
+        'tool overlays',
+        'tool crop',
+        'tool video',
+        'tool size',
+      ]) {
+        final at = tester.getRect(find.byKey(ValueKey(key)));
+        expect(page.expandToInclude(at), page, reason: '$key at $at of $size');
+      }
+      // Each tab's name on one line, however narrow the tab.
+      for (final name in ['Color', 'Overlays', 'Crop', 'Edit', 'Size']) {
+        final tabs = find.byKey(const ValueKey('tool overlays'));
+        final label = find.descendant(
+          of: find.ancestor(of: tabs, matching: find.byType(Row)).first,
+          matching: find.text(name),
+        );
+        expect(tester.getSize(label).height, lessThan(20), reason: name);
+      }
+      final save = tester.getRect(find.text('Save 1 file'));
+      expect(page.expandToInclude(save), page, reason: 'Save of $size');
+      expect(
+        save.left,
+        greaterThan(
+          tester.getRect(find.byKey(const ValueKey('looks'))).left - 20,
+        ),
+      );
+    }
+    tester.view.physicalSize = const Size(420, 1800);
+    await _settleReal(tester);
     engine.results = const [
       (
         file: 'clip.mp4',
@@ -3826,6 +3932,16 @@ void main() {
     expect(find.text('No photos or videos chosen yet'), findsOneWidget);
     expect(find.text('Select media'), findsOneWidget);
     expect(find.byKey(const ValueKey('tool color')), findsOneWidget);
+    // Nothing to show yet: the app's icon in the picture's place and in
+    // each profile's box, not black (owner, 2026-12-17).
+    expect(find.byKey(const ValueKey('preview empty')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('looks')),
+        matching: find.byType(AppIconMark),
+      ),
+      findsWidgets,
+    );
     expect(find.text('Save'), findsOneWidget);
   });
 

@@ -166,7 +166,9 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    the version being on Google Play and how it updates): "New in
    <version>:" and what is new for an Android user (Play's "What's
    new", a line each), what is known and not fixed, and how to answer (a reply to the
-   thread, or "Mail the report" on the About page). The tool opens the
+   thread, or "Mail the report" on the About page). The tool ends the
+   text with the link to Play's page of the closed test (owner,
+   2026-12-17: the mail of 0.3.0 had none). The tool opens the
    message in the owner's mail program (eM Client, not the Mac's Mail),
    filled in, and names the account it must be sent from (a mail link
    cannot choose it; the first one went from the wrong account); the

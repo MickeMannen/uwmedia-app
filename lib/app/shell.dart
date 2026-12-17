@@ -205,6 +205,17 @@ Future<bool> askStopAndClose(BuildContext context, List<String> running) async {
 /// Below this width the rail gives way to a menu.
 const railMinWidth = 720.0;
 
+/// A phone on its side is wide and low: the menu beside the page would
+/// take a quarter of the width from the picture, so the menu stays
+/// behind its button there (owner on both phones, 2026-12-17; spec
+/// §10.217).
+const railMinHeightPhone = 520.0;
+
+/// Whether the menu stands beside the page.
+bool menuBeside(BoxConstraints window, {required bool desktop}) =>
+    window.maxWidth >= railMinWidth &&
+    (desktop || window.maxHeight >= railMinHeightPhone);
+
 class AppShell extends StatefulWidget {
   const AppShell({
     super.key,
@@ -329,7 +340,8 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      if (constraints.maxWidth >= railMinWidth) {
+      final desktop = widget.services.capabilities.desktop;
+      if (menuBeside(constraints, desktop: desktop)) {
         // Clear of the system's bars and a phone's cut-out (on a
         // computer there are none).
         return Scaffold(
@@ -347,7 +359,11 @@ class _AppShellState extends State<AppShell> {
         );
       }
       return Scaffold(
-        appBar: AppBar(title: Text(pages[current].title)),
+        appBar: AppBar(
+          title: Text(pages[current].title),
+          // Lower where the window is low: the page needs the height.
+          toolbarHeight: constraints.maxHeight < railMinHeightPhone ? 44 : null,
+        ),
         drawer: Builder(
           builder: (context) => Drawer(
             backgroundColor: navBackground,

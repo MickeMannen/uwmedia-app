@@ -81,7 +81,7 @@ class Capabilities {
     // Windows' own).
     movingCrop: true,
     subjectTracker: Platform.isMacOS || Platform.isIOS,
-    framePlayer: Platform.isIOS,
+    framePlayer: Platform.isIOS || Platform.isAndroid,
     // Android's exact frame is decoded from the key frame before it,
     // seconds for a 4K clip; its retriever gives the key frame at once.
     quickFrames: Platform.isAndroid,
@@ -165,8 +165,9 @@ class Capabilities {
 
   /// Whether a phone's media engine hands out a video's frames one
   /// after the other fast enough to play it (spec §10.120): the Apple
-  /// engine does; Android's gives a frame at a time, so a video plays
-  /// with fewer frames there. (The desktops play by ffmpeg.)
+  /// engine does, and Android's from 0.3.1 (spec §10.214), except for
+  /// a video it cannot read that way (HDR), which is played a frame at
+  /// a time ([playedOrGrabbed]). (The desktops play by ffmpeg.)
   final bool framePlayer;
 
   /// Whether the phone's engine has a quick frame beside the exact one

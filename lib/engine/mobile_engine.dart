@@ -387,8 +387,9 @@ class PlatformMediaEngine implements MobileMediaEngine, SubjectTracker {
   /// The frames of [path] from [seconds] on, [fps] a second, as RGB at
   /// [width] by [height], each with its time (spec §10.120): one reader
   /// going through the file, a frame handed over when the listener is
-  /// ready for the next. Only the Apple engine has it
-  /// ([Capabilities.framePlayer]).
+  /// ready for the next. The Apple engine has it, and Android's
+  /// (spec §10.214), which gives no frames for a video it cannot read
+  /// this way ([Capabilities.framePlayer]).
   Stream<(double, RgbImage)> playFrames(
     String path,
     double seconds,

@@ -7,6 +7,29 @@ import 'package:flutter/material.dart';
 /// The icon's file among the app's assets.
 const appIconAsset = 'assets/icon/app_icon.png';
 
+/// The app's icon, still and dimmed: what an empty picture's place
+/// shows before anything is chosen (owner, 2026-12-17: "too much
+/// black since nothing is loaded").
+class AppIconMark extends StatelessWidget {
+  const AppIconMark({super.key, this.size = 72});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: 0.55,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.22),
+      child: Image.asset(
+        appIconAsset,
+        width: size,
+        height: size,
+        errorBuilder: (_, _, _) => SizedBox.square(dimension: size),
+      ),
+    ),
+  );
+}
+
 class LoadingIcon extends StatefulWidget {
   const LoadingIcon({super.key, this.size = 72});
 

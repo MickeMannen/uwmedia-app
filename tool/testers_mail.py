@@ -2,7 +2,8 @@
 """Opens a new message to the testers' Google Group in the owner's mail
 program, filled in and not sent: a new thread for a build that went to
 Google Play's closed test (owner, 2026-12-03). The owner reads it and
-presses Send; nothing is sent from here.
+presses Send; nothing is sent from here. The link to Play's page of
+the closed test is put at the end of the text when it is not in it.
 
   tool/testers_mail.py <subject> <text file>
 
@@ -20,6 +21,11 @@ import os
 import subprocess
 import sys
 import urllib.parse
+
+# Where a tester gets the build: Play's page of the closed test. Every
+# message ends with it (owner, 2026-12-17: the mail of 0.3.0 had no
+# link).
+PLAY_TEST_LINK = "https://play.google.com/apps/testing/org.christersson.uwmedia"
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -47,6 +53,8 @@ def main():
     sender = os.environ.get("TESTERS_MAIL_FROM") or local.get("TESTERS_MAIL_FROM")
     with open(sys.argv[2]) as f:
         body = f.read().strip()
+    if PLAY_TEST_LINK not in body:
+        body += f"\n\nGet it from Google Play: {PLAY_TEST_LINK}"
     query = urllib.parse.urlencode(
         {"subject": sys.argv[1], "body": body}, quote_via=urllib.parse.quote
     )

@@ -80,6 +80,31 @@ class MediaEngine(private val context: Context) {
                     call.argument<Boolean>("quick") ?: false,
                 )
             }
+            "playOpen" -> played(result) {
+                playSession?.close()
+                playSession = null
+                val session = PlaySession(
+                    call.argument<String>("path")!!,
+                    call.argument<Double>("start") ?: 0.0,
+                    call.argument<Double>("fps") ?: 30.0,
+                    call.argument<Int>("width")!!,
+                    call.argument<Int>("height")!!,
+                )
+                playSession = session
+                playNumber += 1
+                playNumber
+            }
+            "playNext" -> played(result) {
+                // A reading opened after this one is not this one's.
+                if (call.argument<Int>("session") == playNumber) playSession?.next() else null
+            }
+            "playClose" -> played(result) {
+                if (call.argument<Int>("session") == playNumber) {
+                    playSession?.close()
+                    playSession = null
+                }
+                null
+            }
             "encode" -> encode(call, result)
             "join" -> join(call, result)
             "progress" -> result.success(currentProgress())
@@ -95,6 +120,254 @@ class MediaEngine(private val context: Context) {
                 result.success(null)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    // A video read straight through for playing (spec §10.214): one
+    // reading at a time, on a thread of its own so that a frame asked
+    // for elsewhere does not wait for it.
+    private val player = Executors.newSingleThreadExecutor()
+    private var playSession: PlaySession? = null
+    private var playNumber = 0
+
+    private fun played(result: MethodChannel.Result, work: () -> Any?) {
+        player.execute {
+            try {
+                val value = work()
+                main.post { result.success(value) }
+            } catch (e: Exception) {
+                main.post { result.error(e.javaClass.simpleName, e.message, null) }
+            }
+        }
+    }
+
+    // One decoder going through [path] from [start] seconds on, giving
+    // [fps] frames a second of the video as RGB at [outWidth] by
+    // [outHeight] (the picture upright): the frames between are decoded
+    // and dropped, and a frame is made small as it is read, not after.
+    // It throws for a clip it cannot read this way (HDR, no YUV picture):
+    // the caller then asks for a frame at a time.
+    private inner class PlaySession(
+        path: String,
+        start: Double,
+        fps: Double,
+        private val outWidth: Int,
+        private val outHeight: Int,
+    ) {
+        private val extractor = MediaExtractor()
+        private var decoder: MediaCodec? = null
+        private val info = MediaCodec.BufferInfo()
+        private val rotation: Int
+        private val frameUs: Double
+        private val stepUs: Double
+        private var targetUs: Double
+        private var inputDone = false
+        private var ended = false
+
+        init {
+            try {
+                extractor.setDataSource(path)
+                var track = -1
+                for (i in 0 until extractor.trackCount) {
+                    if (extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)
+                            ?.startsWith("video/") == true
+                    ) {
+                        track = i
+                        break
+                    }
+                }
+                if (track < 0) throw IllegalStateException("No video in the file")
+                val format = extractor.getTrackFormat(track)
+                if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                    val transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+                    if (transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+                        transfer == MediaFormat.COLOR_TRANSFER_HLG
+                    ) {
+                        throw IllegalStateException("An HDR video is not read this way")
+                    }
+                }
+                rotation = if (format.containsKey(MediaFormat.KEY_ROTATION)) {
+                    format.getInteger(MediaFormat.KEY_ROTATION)
+                } else {
+                    0
+                }
+                val own = if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    format.getNumber(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 0.0
+                } else {
+                    0.0
+                }
+                frameUs = if (own > 0) 1_000_000 / own else 1_000_000 / 30.0
+                stepUs = 1_000_000 / maxOf(1.0, fps)
+                targetUs = start * 1_000_000
+                extractor.selectTrack(track)
+                extractor.seekTo(
+                    maxOf(0.0, targetUs - frameUs).toLong(),
+                    MediaExtractor.SEEK_TO_PREVIOUS_SYNC,
+                )
+                format.setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+                )
+                val made = MediaCodec.createDecoderByType(
+                    format.getString(MediaFormat.KEY_MIME)!!,
+                )
+                decoder = made
+                made.configure(format, null, null, 0)
+                made.start()
+            } catch (e: Exception) {
+                close()
+                throw e
+            }
+        }
+
+        // The next frame, as a map of its time, size and RGB; `null` at
+        // the video's end.
+        fun next(): Map<String, Any>? {
+            val codec = decoder ?: return null
+            if (ended) return null
+            // A guard against a decoder that never answers.
+            val deadline = System.nanoTime() + 20_000_000_000L
+            while (System.nanoTime() < deadline) {
+                if (!inputDone) {
+                    val input = codec.dequeueInputBuffer(5_000)
+                    if (input >= 0) {
+                        val size = extractor.readSampleData(codec.getInputBuffer(input)!!, 0)
+                        if (size < 0) {
+                            codec.queueInputBuffer(
+                                input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                            )
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(input, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val output = codec.dequeueOutputBuffer(info, 5_000)
+                if (output < 0) continue
+                val last = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                if (info.size > 0 && info.presentationTimeUs >= targetUs - frameUs / 2) {
+                    val at = info.presentationTimeUs
+                    val image = codec.getOutputImage(output)
+                    val rgb = image?.let { rgbOf(it) }
+                    image?.close()
+                    codec.releaseOutputBuffer(output, false)
+                    if (last) ended = true
+                    if (rgb == null) {
+                        throw IllegalStateException("The decoder gives no YUV picture")
+                    }
+                    // The next one a step on, from the frame shown where
+                    // the reading fell behind.
+                    targetUs = maxOf(targetUs, at.toDouble()) + stepUs
+                    return mapOf(
+                        "seconds" to at / 1_000_000.0,
+                        "width" to outWidth,
+                        "height" to outHeight,
+                        "rgb" to rgb,
+                    )
+                }
+                codec.releaseOutputBuffer(output, false)
+                if (last) {
+                    ended = true
+                    return null
+                }
+            }
+            return null
+        }
+
+        // [image] (YUV 4:2:0, 8 or 10 bits, video range) as RGB by the
+        // BT.601 matrix at the size asked for, each pixel from the
+        // source sample at its middle, turned upright; `null` for
+        // another layout.
+        private fun rgbOf(image: Image): ByteArray? {
+            val wide = when (image.format) {
+                ImageFormat.YUV_420_888 -> false
+                ImageFormat.YCBCR_P010 -> true
+                else -> return null
+            }
+            val crop = image.cropRect
+            val width = crop.width()
+            val height = crop.height()
+            val (yPlane, uPlane, vPlane) = image.planes
+            val yBuffer = yPlane.buffer
+            val uBuffer = uPlane.buffer
+            val vBuffer = vPlane.buffer
+            val yRow = yPlane.rowStride
+            val yStep = yPlane.pixelStride
+            val uRow = uPlane.rowStride
+            val uStep = uPlane.pixelStride
+            val vRow = vPlane.rowStride
+            val vStep = vPlane.pixelStride
+            // P010 holds its 10 bits at the top of 16, little-endian:
+            // the high byte is the 8-bit value.
+            val high = if (wide) 1 else 0
+            val turned = rotation == 90 || rotation == 270
+            // The upright picture's size in source pixels.
+            val upWidth = if (turned) height else width
+            val upHeight = if (turned) width else height
+            val rgb = ByteArray(outWidth * outHeight * 3)
+            var at = 0
+            for (oy in 0 until outHeight) {
+                val uy = minOf(upHeight - 1, ((oy + 0.5) * upHeight / outHeight).toInt())
+                for (ox in 0 until outWidth) {
+                    val ux = minOf(upWidth - 1, ((ox + 0.5) * upWidth / outWidth).toInt())
+                    // From the upright picture back to the decoder's.
+                    val column: Int
+                    val row: Int
+                    when (rotation) {
+                        90 -> {
+                            column = uy
+                            row = height - 1 - ux
+                        }
+                        180 -> {
+                            column = width - 1 - ux
+                            row = height - 1 - uy
+                        }
+                        270 -> {
+                            column = width - 1 - uy
+                            row = ux
+                        }
+                        else -> {
+                            column = ux
+                            row = uy
+                        }
+                    }
+                    val sx = crop.left + column
+                    val sy = crop.top + row
+                    val luma = (yBuffer.get(sy * yRow + sx * yStep + high).toInt() and 0xff) - 16
+                    val cb = (uBuffer.get((sy / 2) * uRow + (sx / 2) * uStep + high).toInt()
+                        and 0xff) - 128
+                    val cr = (vBuffer.get((sy / 2) * vRow + (sx / 2) * vStep + high).toInt()
+                        and 0xff) - 128
+                    // Whole numbers, 16 bits of fraction: this runs for
+                    // every pixel of every frame played.
+                    val y = 76309 * luma
+                    val r = (y + 104597 * cr + 32768) shr 16
+                    val g = (y - 25675 * cb - 53279 * cr + 32768) shr 16
+                    val b = (y + 132201 * cb + 32768) shr 16
+                    rgb[at] = (if (r < 0) 0 else if (r > 255) 255 else r).toByte()
+                    rgb[at + 1] = (if (g < 0) 0 else if (g > 255) 255 else g).toByte()
+                    rgb[at + 2] = (if (b < 0) 0 else if (b > 255) 255 else b).toByte()
+                    at += 3
+                }
+            }
+            return rgb
+        }
+
+        fun close() {
+            try {
+                decoder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                decoder?.release()
+            } catch (_: Exception) {
+            }
+            decoder = null
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
         }
     }
 

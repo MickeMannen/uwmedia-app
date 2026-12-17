@@ -1636,19 +1636,22 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       // video has them: twice the speed reads every other frame.
       final shown = _fps > 30 ? _fps / 2 : math.max(1.0, _fps);
       final rate = (shown / speed).clamp(1.0, math.max(1.0, _fps)).toDouble();
+      Stream<(double, RgbImage)> grabbed() => grabbedFrames(
+        (seconds, width, height) => tools.frameAt(path, seconds, width, height),
+        from: from,
+        until: until,
+        fps: rate,
+        width: w,
+        height: h,
+        live: () => ticket == _playTicket && !_disposed,
+        speed: speed,
+      );
       final frames = tools is FramePlayer && (tools as FramePlayer).plays
-          ? (tools as FramePlayer).playFrames(path, from, rate, w, h)
-          : grabbedFrames(
-              (seconds, width, height) =>
-                  tools.frameAt(path, seconds, width, height),
-              from: from,
-              until: until,
-              fps: rate,
-              width: w,
-              height: h,
-              live: () => ticket == _playTicket && !_disposed,
-              speed: speed,
-            );
+          ? playedOrGrabbed(
+              (tools as FramePlayer).playFrames(path, from, rate, w, h),
+              grabbed,
+            )
+          : grabbed();
       final watch = Stopwatch()..start();
       SubjectLook? look;
       var lookAt = double.negativeInfinity;
@@ -2930,7 +2933,13 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         player: tools is FramePlayer ? tools as FramePlayer : null,
         lookOf: _subjectLook,
         imageOf: _subjectImage,
-        at: _elapsed >= part.end - 2 / _fps ? part.start : _elapsed,
+        // Placed by hand (no tracker, as on Android): the first place is
+        // the part's first frame, so the stage opens there (owner,
+        // 2026-12-17). With a tracker the subject is marked where the
+        // user is, and followed both ways from there.
+        at: subjectTracker == null || _elapsed >= part.end - 2 / _fps
+            ? part.start
+            : _elapsed,
         box: same ? _subjectBox : null,
         boxAt: same ? _subjectAt : null,
         shapes: [

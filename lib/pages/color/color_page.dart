@@ -500,6 +500,15 @@ const previewHeightShareLandscape = 0.8;
 
 /// The most height the preview takes on a [screen]: a share of it, on a
 /// phone by which way it is held.
+/// A phone on its side: wide enough for the tools beside the picture,
+/// and too low for the Save button under the whole page.
+bool phoneOnItsSide(BoxConstraints page) =>
+    page.maxWidth >= 560 && page.maxHeight < 520;
+
+// What stands over and under the picture of a phone on its side: the
+// line with "Select media", the dive's line, the play button's line.
+const _phoneSideLines = 164.0;
+
 double previewRoom(Size screen, {required bool phone}) =>
     screen.height *
     (!phone
@@ -1066,6 +1075,8 @@ class _ColorPageState extends State<ColorPage> {
           children: [
             if (image != null) RawImage(image: image, fit: BoxFit.fill),
             if (c.previewLoading) const Center(child: LoadingIcon()),
+            if (image == null && !c.previewLoading)
+              const Center(child: AppIconMark(key: ValueKey('preview empty'))),
             if (original)
               const Align(
                 alignment: Alignment.topLeft,
@@ -2190,7 +2201,7 @@ class _ColorPageState extends State<ColorPage> {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: image == null
-                  ? null
+                  ? const Center(child: AppIconMark(size: 36))
                   : RawImage(image: image, fit: BoxFit.cover),
             ),
             Text(
@@ -2362,12 +2373,23 @@ class _ColorPageState extends State<ColorPage> {
                       size: 22,
                       color: t == tool ? accent : mutedText,
                     ),
-                    Text(
-                      t.label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: t == tool ? accent : mutedText,
+                    // One line, made smaller where the tab is narrow
+                    // (owner, 2026-12-17: the "s" of "Overlays" ended
+                    // up on a line of its own).
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          t.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: t == tool ? accent : mutedText,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -2381,7 +2403,10 @@ class _ColorPageState extends State<ColorPage> {
 
   // Files chosen: the picture stays in view, with one tool's controls
   // under it (owner, 2026-12-17: "most users are not like me").
-  Widget _phoneTools(BoxConstraints page) {
+  // [save]: the Save button, when the page is a phone on its side and
+  // has it beside the picture, not under the whole page (owner,
+  // 2026-12-17: the picture and the tools were not all in view there).
+  Widget _phoneTools(BoxConstraints page, {Widget? save}) {
     final c = controller!;
     final video = c.canPlay || c.playing;
     final tools = [
@@ -2397,7 +2422,7 @@ class _ColorPageState extends State<ColorPage> {
     // A phone on its side has no room for a panel of its own: the whole
     // page scrolls there.
     final fixed = page.maxHeight >= 520;
-    final wide = page.maxWidth >= 700;
+    final wide = page.maxWidth >= 700 || save != null;
     final top = [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
@@ -2426,7 +2451,11 @@ class _ColorPageState extends State<ColorPage> {
         child: LayoutBuilder(
           builder: (context, inner) => _preview(
             inner,
-            most: wide
+            // On its side, a phone's picture takes what the page's
+            // height has left beside the lines over and under it.
+            most: save != null
+                ? math.max(100, page.maxHeight - _phoneSideLines)
+                : wide
                 ? page.maxHeight * 0.7
                 : fixed
                 ? page.maxHeight * 0.36
@@ -2526,7 +2555,28 @@ class _ColorPageState extends State<ColorPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 tabs,
-                Expanded(child: SingleChildScrollView(child: panel)),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: save == null
+                        ? panel
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              panel,
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  8,
+                                ),
+                                child: _phoneAboveSave(),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+                ?save,
               ],
             ),
           ),
@@ -2924,6 +2974,23 @@ class _ColorPageState extends State<ColorPage> {
           // Chosen: files a run would take. A source kept from before
           // whose files are gone is nothing chosen.
           final chosen = (count ?? 0) > 0;
+          final showTools = !c.isRunning && (chosen || !widget.startPage);
+          // A phone on its side: Save beside the picture, under the
+          // tools, so the picture has the page's whole height.
+          if (showTools && phoneOnItsSide(constraints)) {
+            return _phoneTools(
+              constraints,
+              save: RunStartBar(
+                running: false,
+                onStartStop: c.startOrStop,
+                busyElsewhere: _busyElsewhere,
+                startLabel: chosen
+                    ? 'Save $count file${count == 1 ? '' : 's'}'
+                    : 'Save',
+                startIcon: Icons.save_alt,
+              ),
+            );
+          }
           return Column(
             children: [
               Expanded(

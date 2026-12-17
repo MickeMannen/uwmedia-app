@@ -114,4 +114,15 @@ void main() {
     }
     expect(problems, isEmpty);
   });
+
+  test('the menu beside the page: not on a phone on its side', () {
+    const side = BoxConstraints(maxWidth: 932, maxHeight: 430);
+    const upright = BoxConstraints(maxWidth: 430, maxHeight: 932);
+    const tablet = BoxConstraints(maxWidth: 1024, maxHeight: 768);
+    expect(menuBeside(side, desktop: false), isFalse);
+    expect(menuBeside(upright, desktop: false), isFalse);
+    expect(menuBeside(tablet, desktop: false), isTrue);
+    // A computer's window keeps the menu however low it is.
+    expect(menuBeside(side, desktop: true), isTrue);
+  });
 }
