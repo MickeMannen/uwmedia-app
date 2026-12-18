@@ -4,6 +4,24 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.2] - 2026-12-18
+
+### Changed
+
+- Color on a computer: a new layout, as on the phone. The picture is much larger, with the player and the timeline (now with the video's pictures and the dive's depth) under it, and the tools are tabs beside it: Color, Overlays, Crop, Edit, Size and Files, with Save at the foot. Every profile is shown as a small picture to click. The menu shows its icons only while the Color page is open, with the names on hover.
+- Video page on a computer: the same layout as the Color page. The picture is much larger, with the player and the timeline under it, and the tools are tabs beside it: Parts (mark, split, remove, the ends of a part, a cut or a fade, and the list of the parts) and Follow, with "Play the result" and "Done" at the foot.
+- Color on a computer: a video plays sharper in the preview, at 1280 pixels wide instead of 960.
+- Color and Video page, a video: "Overlays" off takes the overlays off the still picture too, not only while it plays; the run still writes them. The switch now stands to the left of the speed buttons.
+- Windows and Linux, Color: a RAW photo opens in the preview several times quicker; the preview is developed at half the size, which is still more than it shows.
+- Following a subject on Windows, Linux and Android: "Draw subject" and the Subject step are gone, as nothing follows a drawn subject there; the window is placed by hand with keyframes.
+- Color on a phone: a fresh install starts on "Auto", so the looks shown are Off, Auto and vivid from the start. Before, "default" was chosen and shown too, and fell out of the row once another look was chosen.
+- About, Report a problem: the report carries the log of the app's present run only, from its start, not the earlier runs' lines too.
+
+### Fixed
+
+- Windows: the app can be closed again. After the window's close button had closed the Video page, the app could no longer be closed with it.
+- Color and Video page on a computer: changing the speed while a video plays no longer makes it stand still for up to a second; it plays on at the new speed.
+
 ## [0.3.1] - 2026-12-17
 
 ### Changed

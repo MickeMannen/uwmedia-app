@@ -68,6 +68,19 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('a preview may develop a RAW file smaller; a run never does (spec '
+      '§10.221)', () async {
+    final file = File(p.join(tmp.path, 'DSC2.ARW'))..writeAsBytesSync(_raw(50));
+    addTearDown(() => rawPreviewDeveloper = null);
+    rawDeveloper = (path) async => Uint8List.fromList([1]);
+    rawPreviewDeveloper = (path) async => Uint8List.fromList([2]);
+    expect(await photoBytes(file.path, preview: true), [2]);
+    expect(await photoBytes(file.path), [1]);
+    // None for previews: the whole one.
+    rawPreviewDeveloper = null;
+    expect(await photoBytes(file.path, preview: true), [1]);
+  });
+
   test('a photo that is no RAW file is read as it is', () async {
     final jpg = File(p.join(tmp.path, 'a.jpg'))..writeAsBytesSync([1, 2, 3]);
     rawDeveloper = (path) async => fail('not asked for a JPEG');

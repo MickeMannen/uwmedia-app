@@ -115,6 +115,13 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     super.initState();
     stage.addListener(_hold);
     _hold();
+    // Where nothing follows a subject, there is no subject to draw: the
+    // window is placed by hand (owner on Windows, 2026-12-18; spec
+    // §10.222).
+    if (!_follows) {
+      _tool = SubjectTool.window;
+      _tab = 1;
+    }
     // The frame the preview stands at, at the stage's size.
     stage.seek(stage.position);
     // Opened again: where the work was left.
@@ -1567,13 +1574,16 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 10,
                     children: [
-                      _heading('1 · SUBJECT'),
-                      _subjectStep(withTool: true),
-                      const Divider(),
-                      _heading('2 · CROP WINDOW'),
+                      // The subject is drawn only where it is followed.
+                      if (_follows) ...[
+                        _heading('1 · SUBJECT'),
+                        _subjectStep(withTool: true),
+                        const Divider(),
+                      ],
+                      _heading('${_follows ? 2 : 1} · CROP WINDOW'),
                       _windowStep(),
                       const Divider(),
-                      _heading('3 · KEYFRAMES'),
+                      _heading('${_follows ? 3 : 2} · KEYFRAMES'),
                       _keyframesStep(),
                     ],
                   ),
@@ -1622,10 +1632,10 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         child: SegmentedButton<int>(
           key: const ValueKey('subject tabs'),
           showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Subject')),
-            ButtonSegment(value: 1, label: Text('Window')),
-            ButtonSegment(value: 2, label: Text('Keyframes')),
+          segments: [
+            if (_follows) const ButtonSegment(value: 0, label: Text('Subject')),
+            const ButtonSegment(value: 1, label: Text('Window')),
+            const ButtonSegment(value: 2, label: Text('Keyframes')),
           ],
           selected: {_tab},
           onSelectionChanged: (picked) => setState(() => _tab = picked.first),

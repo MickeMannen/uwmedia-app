@@ -93,12 +93,28 @@ Uri reportMailUri(String version) {
   );
 }
 
-/// The report: the [facts] (name and value, in order), then the [log]'s
-/// last [reportLogLines] lines, a stack trace cut short ([shortTrace])
-/// and a line said several times running said once ([withoutRepeats]).
+/// What the app writes to its log as it starts (`main.dart`): where a
+/// run's lines begin.
+const runStartNote = '[App] Started on ';
+
+/// The lines of the run under way: from the last [runStartNote] on. A
+/// log with no such line in it is this run's alone (its start is
+/// further back than the lines given).
+List<String> thisRunLines(List<String> log) {
+  final start = log.lastIndexWhere((line) => line.contains(runStartNote));
+  return start < 0 ? log : log.sublist(start);
+}
+
+/// The report: the [facts] (name and value, in order), then the lines of
+/// the [log] written since the app started this time ([thisRunLines];
+/// owner, 2026-12-18: the earlier runs' lines were in it too), at most
+/// the last [reportLogLines], a stack trace cut short ([shortTrace]) and
+/// a line said several times running said once ([withoutRepeats]).
 String reportText(Map<String, String> facts, List<String> log) {
   // Lines of a build before the traces were cut are cut here.
-  final all = withoutRepeats([for (final line in log) shortTrace(line)]);
+  final all = withoutRepeats([
+    for (final line in thisRunLines(log)) shortTrace(line),
+  ]);
   final lines = all.length > reportLogLines
       ? all.sublist(all.length - reportLogLines)
       : all;
@@ -106,7 +122,9 @@ String reportText(Map<String, String> facts, List<String> log) {
     'UWMedia problem report',
     for (final MapEntry(:key, :value) in facts.entries) '$key: $value',
     '',
-    lines.isEmpty ? 'The log is empty.' : 'Log (last ${lines.length} lines):',
+    lines.isEmpty
+        ? 'The log is empty.'
+        : 'Log of this run (${lines.length} lines):',
     ...lines,
     '',
   ].join('\n');

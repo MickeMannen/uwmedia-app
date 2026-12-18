@@ -110,12 +110,14 @@ void main() {
             onPlay: () {},
             partSteps: true,
             onSpeed: (_) {},
-            trailing: [
+            leading: [
               FilterChip(
                 label: const Text('Overlays'),
                 selected: true,
                 onSelected: (_) {},
               ),
+            ],
+            trailing: [
               FilterChip(
                 label: const Text('Original'),
                 selected: true,
@@ -136,4 +138,44 @@ void main() {
     final speed = tester.getRect(find.byKey(const ValueKey('bar speed')));
     expect(speed.right, lessThanOrEqualTo(320));
   });
+
+  for (final width in [900.0, 560.0]) {
+    testWidgets('"Overlays" stands just left of the speed, in its row, '
+        '$width wide (owner on Windows, 2026-12-18)', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: width,
+                child: PlayerBar(
+                  name: 'bar',
+                  playing: false,
+                  time: '1:23.4',
+                  total: '6:10.0',
+                  onPlay: () {},
+                  onSpeed: (_) {},
+                  leading: [
+                    FilterChip(
+                      label: const Text('Overlays'),
+                      selected: true,
+                      onSelected: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final chip = tester.getRect(find.widgetWithText(FilterChip, 'Overlays'));
+      final speed = tester.getRect(find.byKey(const ValueKey('bar speed')));
+      expect(chip.right, lessThanOrEqualTo(speed.left));
+      expect(chip.center.dy, closeTo(speed.center.dy, 2));
+    });
+  }
 }

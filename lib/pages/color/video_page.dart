@@ -1,11 +1,14 @@
 /// The page for one video, opened over the Color page (owner,
-/// 2026-12-11 and 2026-12-15: sketch D1 of `docs/design/video-page.md`
-/// on a wide window, the list of the parts beside the picture, and D2
-/// on a narrow one and a phone; spec §10.167, §10.168, §10.177): the
-/// picture, under it one timeline with small pictures of the video and the parts the run keeps
-/// as bands, and the buttons that add, split and remove a part at the
-/// mark. The Color page keeps the colour, the overlays, the output and
-/// the run; this page works on the same [ColorController].
+/// 2026-12-11 and 2026-12-15; spec §10.167, §10.168, §10.177): the
+/// picture, under it one timeline with small pictures of the video and
+/// the parts the run keeps as bands, and the buttons that add, split and
+/// remove a part at the mark. On a computer it is laid out as the Color
+/// page (owner, 2026-12-18: "video should have same layout"; spec
+/// §10.224): the picture large, the player and the timeline under it,
+/// the tools as tabs beside it (Parts, Follow) and "Done" at the panel's
+/// foot. A phone has sketch D2 of `docs/design/video-page.md`. The Color
+/// page keeps the colour, the overlays, the output and the run; this
+/// page works on the same [ColorController].
 library;
 
 import 'dart:async';
@@ -19,6 +22,8 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
+import 'package:uwmedia_app/pages/color/color_page.dart'
+    show desktopFixedFrom, desktopPanelWidth, desktopSideFrom;
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart';
 import 'package:uwmedia_app/widgets/player_bar.dart';
@@ -27,13 +32,6 @@ import 'package:uwmedia_app/widgets/video_timeline.dart';
 
 /// The timeline's height on the page: the ruler holds the pictures.
 const videoPageTimelineHeight = 96.0;
-
-/// From this width of the page on, the list of the parts stands beside
-/// the picture (sketch D1); under it the page is sketch D2.
-const videoPageListFrom = 900.0;
-
-/// The width of the list of the parts.
-const videoPageListWidth = 250.0;
 
 /// The timeline's height on a phone held on its side, where the picture
 /// has the room.
@@ -81,8 +79,23 @@ class VideoPage extends StatefulWidget {
   State<VideoPage> createState() => _VideoPageState();
 }
 
+/// The tools of a computer's Video page, one shown at a time beside the
+/// picture (spec §10.224).
+enum VideoTool {
+  parts('Parts', Icons.view_timeline_outlined),
+  follow('Follow', Icons.center_focus_weak);
+
+  const VideoTool(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 class _VideoPageState extends State<VideoPage> {
   final _keys = FocusNode(debugLabel: 'the video page');
+
+  // The tab shown on a computer.
+  VideoTool _tool = VideoTool.parts;
   List<ui.Image> _pictures = const [];
   bool _gone = false;
 
@@ -255,23 +268,15 @@ class _VideoPageState extends State<VideoPage> {
     unawaited(c.scrubToSeconds(to));
   }
 
+  // A phone's top: the way back, the name, the parts and "Done".
   Widget _top(BuildContext context) => Row(
     children: [
-      // A phone has no room for the word.
-      if (widget.desktop)
-        TextButton.icon(
-          key: const ValueKey('video page back'),
-          onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.arrow_back, size: 18),
-          label: const Text('Color'),
-        )
-      else
-        IconButton(
-          key: const ValueKey('video page back'),
-          onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.arrow_back),
-          tooltip: 'Back to Color',
-        ),
+      IconButton(
+        key: const ValueKey('video page back'),
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(Icons.arrow_back),
+        tooltip: 'Back to Color',
+      ),
       const SizedBox(width: 8),
       Expanded(
         child: Text(
@@ -343,10 +348,10 @@ class _VideoPageState extends State<VideoPage> {
       onNext: on ? () => _toPart(next: true) : null,
       speed: c.playSpeed,
       onSpeed: compact ? null : (speed) => c.playSpeed = speed,
-      trailing: [
+      leading: [
         if (!compact && c.hasPlayLayers)
           Tooltip(
-            message: 'Draws the overlays while the video plays',
+            message: overlaysSwitchTip,
             child: FilterChip(
               key: const ValueKey('video page overlays'),
               label: const Text('Overlays'),
@@ -354,6 +359,8 @@ class _VideoPageState extends State<VideoPage> {
               onSelected: (on) => c.playOverlays = on,
             ),
           ),
+      ],
+      trailing: [
         if (!compact)
           Tooltip(
             message: 'Shows the video without the colour correction',
@@ -737,120 +744,322 @@ class _VideoPageState extends State<VideoPage> {
     ],
   );
 
-  // The parts as a list beside the picture (sketch D1): each with its
-  // times, its length and whether a subject is followed in it; a click
-  // chooses the part and shows its start.
-  Widget _partList() {
+  // -- a computer: the picture large, the tools beside it (spec §10.224) -----
+
+  // The parts, a row each with its times, its length and whether a
+  // subject is followed in it; a click chooses the part and shows its
+  // start.
+  Widget _partRows() {
     final parts = c.partList;
     final chosen = c.partIndex;
     const figures = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
-    return SizedBox(
+    return Column(
       key: const ValueKey('video page list'),
-      width: videoPageListWidth,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(8, 0, 8, 6),
-            child: Text('Parts', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          Expanded(
-            child: parts.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: MutedText(
-                      'None: the whole video is written.',
-                      key: ValueKey('video page list empty'),
-                    ),
-                  )
-                : ListView(
-                    children: [
-                      for (final (index, part) in parts.indexed)
-                        ListTile(
-                          key: ValueKey('video page row $index'),
-                          dense: true,
-                          selected: index == chosen,
-                          selectedTileColor: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withValues(alpha: 0.12),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                          ),
-                          leading: Text('${index + 1}', style: figures),
-                          minLeadingWidth: 16,
-                          title: Text(
-                            '${partClock(part.start)} to '
-                            '${partClock(part.end)}',
-                            style: figures,
-                          ),
-                          subtitle: Text(
-                            '${(part.end - part.start).toStringAsFixed(1)} s, '
-                            '${c.partFollowed(index) ? 'a subject is followed' : 'no subject followed'}',
-                          ),
-                          onTap: c.isRunning ? null : () => c.choosePart(index),
-                        ),
-                    ],
-                  ),
-          ),
-          if (c.canFollowSubject && chosen != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-              child: _followButton(),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (parts.isEmpty)
+          const MutedText(
+            'None: the whole video is written.',
+            key: ValueKey('video page list empty'),
+          )
+        else
+          for (final (index, part) in parts.indexed)
+            ListTile(
+              key: ValueKey('video page row $index'),
+              dense: true,
+              selected: index == chosen,
+              selectedTileColor: Theme.of(context).colorScheme.primary
+                  .withValues(alpha: 0.12),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              leading: Text('${index + 1}', style: figures),
+              minLeadingWidth: 16,
+              title: Text(
+                '${partClock(part.start)} to ${partClock(part.end)}',
+                style: figures,
+              ),
+              subtitle: Text(
+                '${(part.end - part.start).toStringAsFixed(1)} s, '
+                '${c.partFollowed(index) ? 'a subject is followed' : 'no subject followed'}',
+              ),
+              onTap: c.isRunning ? null : () => c.choosePart(index),
             ),
-        ],
-      ),
+      ],
     );
   }
 
-  Widget _partLine({required bool listed}) {
+  // The part chosen and its ends set at the mark, or what the whole
+  // video being written means.
+  Widget _partLine() {
     final index = c.partIndex;
     if (index == null) {
-      // The whole video can have its subject followed too.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          MutedText(
-            'The whole video is written. To write only a part of it, '
-            'put the mark where the part starts and press "Mark", '
-            'then where it ends and press "Mark" again.',
-            key: const ValueKey('video page whole'),
-          ),
-          if (c.canFollowSubject) _followButton(),
-        ],
+      return const MutedText(
+        'The whole video is written. To write only a part of it, put the '
+        'mark where the part starts and press "Mark", then where it ends '
+        'and press "Mark" again.',
+        key: ValueKey('video page whole'),
       );
     }
     final on = !c.isRunning;
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 10,
-      runSpacing: 4,
+    // The part on one line, its two buttons together under it (in one
+    // wrap "End here" fell alone onto a line of its own).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
       children: [
-        Text(
-          'Part ${index + 1} of ${c.partList.length}',
-          key: const ValueKey('video page part'),
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        Wrap(
+          spacing: 10,
+          children: [
+            Text(
+              'Part ${index + 1} of ${c.partList.length}',
+              key: const ValueKey('video page part'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            Text(c.partText),
+          ],
         ),
-        Text(c.partText),
-        // Beside the picture this is said in the list.
-        if (!listed)
-          MutedText(
-            c.partFollowed(index)
-                ? 'a subject is followed'
-                : 'no subject followed',
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton(
+              key: const ValueKey('video page start here'),
+              onPressed: on ? c.partStartHere : null,
+              child: const Text('Start here'),
+            ),
+            OutlinedButton(
+              key: const ValueKey('video page end here'),
+              onPressed: on ? c.partEndHere : null,
+              child: const Text('End here'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // The controls of a tab.
+  List<Widget> _panel(VideoTool tool) {
+    switch (tool) {
+      case VideoTool.parts:
+        return [
+          _partLine(),
+          _buttons(),
+          ?_join(),
+          const Divider(),
+          const Text(
+            'Parts',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
           ),
-        TextButton(
-          key: const ValueKey('video page start here'),
-          onPressed: on ? c.partStartHere : null,
-          child: const Text('Start here'),
+          _partRows(),
+        ];
+      case VideoTool.follow:
+        final index = c.partIndex;
+        final followed = index != null ? c.partFollowed(index) : c.hasSubject;
+        return [
+          const MutedText(
+            'The picture keeps a subject in view: the window kept moves '
+            'with it through the part chosen, or through the whole video '
+            'where no part is chosen.',
+          ),
+          Text(
+            index == null
+                ? 'The whole video'
+                : 'Part ${index + 1} of ${c.partList.length}, ${c.partText}',
+            key: const ValueKey('video page follow part'),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          MutedText(
+            followed ? 'A subject is followed.' : 'No subject followed.',
+            key: const ValueKey('video page followed'),
+          ),
+          if (c.canFollowSubject)
+            _followButton()
+          else
+            const MutedText(
+              'Following needs one video chosen, and no run going.',
+            ),
+        ];
+    }
+  }
+
+  // The tabs, one chosen.
+  Widget _tabs() => Material(
+    color: cardBackground,
+    child: Row(
+      children: [
+        for (final t in VideoTool.values)
+          Expanded(
+            child: InkWell(
+              key: ValueKey('video tool ${t.name}'),
+              onTap: () => setState(() => _tool = t),
+              child: Container(
+                height: 64,
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: t == _tool ? accent : Colors.transparent,
+                      width: 3,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: 2,
+                  children: [
+                    Icon(
+                      t.icon,
+                      size: 22,
+                      color: t == _tool ? accent : mutedText,
+                    ),
+                    Text(
+                      t.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: t == _tool ? accent : mutedText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  // The panel's foot: what is written played, and back to Color.
+  Widget _foot(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        Tooltip(
+          message: _playWrittenTip,
+          child: OutlinedButton.icon(
+            key: const ValueKey('play written'),
+            onPressed: c.canPlay && !c.playing ? c.playWritten : null,
+            icon: const Icon(Icons.play_arrow, size: 18),
+            label: const Text('Play the result'),
+          ),
         ),
-        TextButton(
-          key: const ValueKey('video page end here'),
-          onPressed: on ? c.partEndHere : null,
-          child: const Text('End here'),
+        SizedBox(
+          height: 44,
+          child: FilledButton(
+            key: const ValueKey('video page done'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Done'),
+          ),
         ),
-        if (c.canFollowSubject && !listed) _followButton(),
+      ],
+    ),
+  );
+
+  // The picture side: the way back, the video's name and its parts, the
+  // picture, the player and the timeline. [fixed]: the picture takes the
+  // height the rest leaves; otherwise it has a height of its own.
+  Widget _desktopPicture(BuildContext context, {required bool fixed}) {
+    final top = Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+      child: Row(
+        spacing: 8,
+        children: [
+          TextButton.icon(
+            key: const ValueKey('video page back'),
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.arrow_back, size: 18),
+            label: const Text('Color'),
+          ),
+          Expanded(
+            child: Text(
+              c.videoName ?? '',
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+          ),
+          Flexible(
+            child: MutedText(
+              c.partsText,
+              key: const ValueKey('video page parts'),
+              maxLines: 1,
+            ),
+          ),
+        ],
+      ),
+    );
+    final under = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [_transport(), _timeline()],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        top,
+        if (fixed)
+          Expanded(child: _player())
+        else
+          SizedBox(height: 360, child: _player()),
+        under,
+      ],
+    );
+  }
+
+  // A computer's page (owner, 2026-12-18: "video should have same
+  // layout"): as the Color page's (spec §10.223), the same tabs at every
+  // size of the window.
+  Widget _desktop(BuildContext context, BoxConstraints page) {
+    final panel = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: _panel(_tool),
+      ),
+    );
+    // Narrower than a computer's smallest window: one column that
+    // scrolls, the picture over the tools.
+    if (page.maxWidth < desktopSideFrom) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _desktopPicture(context, fixed: false),
+            _tabs(),
+            panel,
+            _foot(context),
+          ],
+        ),
+      );
+    }
+    final fixed = page.maxHeight >= desktopFixedFrom;
+    final picture = _desktopPicture(context, fixed: fixed);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          // Lower than that, the picture side scrolls.
+          child: fixed ? picture : SingleChildScrollView(child: picture),
+        ),
+        const VerticalDivider(width: 1),
+        SizedBox(
+          key: const ValueKey('video page panel'),
+          width: math.min(desktopPanelWidth, page.maxWidth * 0.4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _tabs(),
+              Expanded(child: SingleChildScrollView(child: panel)),
+              const Divider(height: 1),
+              _foot(context),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -908,40 +1117,44 @@ class _VideoPageState extends State<VideoPage> {
           icon: const Icon(Icons.delete_outline, size: 18),
           label: const Text('Remove'),
         ),
-      Tooltip(
-        message: _playWrittenTip,
-        child: OutlinedButton.icon(
-          key: const ValueKey('play written'),
-          onPressed: c.canPlay && !c.playing ? c.playWritten : null,
-          icon: const Icon(Icons.play_arrow, size: 18),
-          label: const Text('Play the result'),
-        ),
-      ),
-      if (c.partList.length > 1 && c.partsFaded) ...[
-        const SizedBox(width: 8),
-        const MutedText('Between two parts:'),
-        SegmentedButton<PartJoin>(
-          key: const ValueKey('part join'),
-          showSelectedIcon: false,
-          style: const ButtonStyle(visualDensity: VisualDensity.compact),
-          segments: const [
-            ButtonSegment(value: PartJoin.cut, label: Text('A cut')),
-            ButtonSegment(value: PartJoin.fade, label: Text('A fade')),
-          ],
-          selected: {c.partJoin},
-          onSelectionChanged: c.isRunning
-              ? null
-              : (picked) => c.partJoin = picked.first,
-        ),
-      ],
-      if (!c.partsJoined && c.partList.isNotEmpty)
-        const MutedText(
-          'One part on this system: several parts as one video are not '
-          'written here yet.',
-          key: ValueKey('video page one part'),
-        ),
     ],
   );
+
+  // How the parts are joined, on a line of its own: a cut or a fade
+  // where there are two or more, or that this system writes one part.
+  Widget? _join() {
+    if (c.partList.length > 1 && c.partsFaded) {
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          const MutedText('Between two parts:'),
+          SegmentedButton<PartJoin>(
+            key: const ValueKey('part join'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: PartJoin.cut, label: Text('A cut')),
+              ButtonSegment(value: PartJoin.fade, label: Text('A fade')),
+            ],
+            selected: {c.partJoin},
+            onSelectionChanged: c.isRunning
+                ? null
+                : (picked) => c.partJoin = picked.first,
+          ),
+        ],
+      );
+    }
+    if (!c.partsJoined && c.partList.isNotEmpty) {
+      return const MutedText(
+        'One part on this system: several parts as one video are not '
+        'written here yet.',
+        key: ValueKey('video page one part'),
+      );
+    }
+    return null;
+  }
 
   // A phone on its side (sketch P2 of the design note; spec §10.181):
   // the picture as large as the phone allows, the way back and the
@@ -1053,60 +1266,45 @@ class _VideoPageState extends State<VideoPage> {
       child: Material(
         color: pageBackground,
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: ListenableBuilder(
-              listenable: c,
-              builder: (context, _) => LayoutBuilder(
-                builder: (context, box) {
-                  // A wide window: the list of the parts beside the
-                  // picture (sketch D1).
-                  final listed =
-                      widget.desktop && box.maxWidth >= videoPageListFrom;
-                  // A phone on its side (sketch P2): for looking.
-                  if (!widget.desktop && box.maxWidth > box.maxHeight) {
-                    return _onItsSide(context, box.maxWidth);
-                  }
-                  return Column(
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (context, _) => LayoutBuilder(
+              builder: (context, box) {
+                if (widget.desktop) {
+                  return _desktop(context, box);
+                }
+                // A phone on its side (sketch P2): for looking.
+                if (box.maxWidth > box.maxHeight) {
+                  return Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: _onItsSide(context, box.maxWidth - 24),
+                  );
+                }
+                return Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _top(context),
                       const SizedBox(height: 8),
-                      Expanded(
-                        child: listed
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(child: _player()),
-                                  const SizedBox(width: 8),
-                                  _partList(),
-                                ],
-                              )
-                            : _player(),
-                      ),
+                      Expanded(child: _player()),
                       const SizedBox(height: 8),
                       _transport(),
                       const SizedBox(height: 8),
                       _timeline(),
                       const SizedBox(height: 6),
-                      // On a phone in a box of one height, which scrolls
-                      // when it must: the picture keeps its size
-                      // whatever is marked (owner, 2026-12-17; spec
-                      // §10.208).
-                      if (widget.desktop) ...[
-                        _partLine(listed: listed),
-                        const SizedBox(height: 6),
-                        _buttons(),
-                      ] else
-                        SizedBox(
-                          key: const ValueKey('video page controls'),
-                          height: videoPageControlsHeight,
-                          child: SingleChildScrollView(child: _phoneControls()),
-                        ),
+                      // In a box of one height, which scrolls when it
+                      // must: the picture keeps its size whatever is
+                      // marked (owner, 2026-12-17; spec §10.208).
+                      SizedBox(
+                        key: const ValueKey('video page controls'),
+                        height: videoPageControlsHeight,
+                        child: SingleChildScrollView(child: _phoneControls()),
+                      ),
                     ],
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
           ),
         ),

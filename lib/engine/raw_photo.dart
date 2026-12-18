@@ -26,6 +26,10 @@ typedef RawDeveloper = Future<Uint8List?> Function(String path);
 /// own.
 RawDeveloper? rawDeveloper;
 
+/// A quicker developer for a preview, at a smaller size; [rawDeveloper]
+/// where it is `null` (spec §10.221: LibRaw's at half the size).
+RawDeveloper? rawPreviewDeveloper;
+
 /// A picture of more than 8 bits: three 16-bit values a pixel (red,
 /// green, blue; sRGB, the whole range), upright.
 class DeepImage {
@@ -252,12 +256,19 @@ List<double>? balanceGainsOf((double, double, double) gw) {
 
 /// The bytes of the photo at [path] for the picture reader, and for a
 /// RAW file how it was read. Throws an [EngineException] for a RAW file
-/// that neither the system develops nor carries a JPEG.
-Future<(Uint8List bytes, RawSource? raw)> readPhoto(String path) async {
+/// that neither the system develops nor carries a JPEG. With [preview]
+/// a RAW file may be developed smaller ([rawPreviewDeveloper]).
+Future<(Uint8List bytes, RawSource? raw)> readPhoto(
+  String path, {
+  bool preview = false,
+}) async {
   if (!isRawPath(path)) {
     return (await File(path).readAsBytes(), null);
   }
-  final developed = await rawDeveloper?.call(path);
+  final developer = rawDeveloper == null
+      ? null
+      : (preview ? rawPreviewDeveloper : null) ?? rawDeveloper;
+  final developed = await developer?.call(path);
   if (developed != null) {
     return (developed, RawSource.developed);
   }
@@ -271,7 +282,8 @@ Future<(Uint8List bytes, RawSource? raw)> readPhoto(String path) async {
 }
 
 /// [readPhoto]'s bytes alone.
-Future<Uint8List> photoBytes(String path) async => (await readPhoto(path)).$1;
+Future<Uint8List> photoBytes(String path, {bool preview = false}) async =>
+    (await readPhoto(path, preview: preview)).$1;
 
 /// What a run says of a RAW file read as the camera's JPEG.
 const cameraJpegNote =

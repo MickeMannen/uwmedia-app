@@ -126,11 +126,21 @@ void main() {
     await tester.pump();
     if (fine) {
       // The fine-tuning by hand, by way of the steps: the shape, then
-      // "Fine-tune by hand" on the step that places the window (no
-      // tracker here).
+      // "Fine-tune by hand" on the step that places the window, or
+      // "Place the window by hand instead" on the one that marks the
+      // subject where a tracker follows it (that stage has no shape
+      // yet: the portrait one).
+      if (tracker) {
+        await tester.tap(
+          find.byKey(const ValueKey('guided shape portraitCropped')),
+        );
+        await tester.pump();
+      }
       await tester.tap(find.byKey(const ValueKey('guided next')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('guided fine')));
+      await tester.tap(
+        find.byKey(ValueKey(tracker ? 'guided by hand' : 'guided fine')),
+      );
       await tester.pump();
     }
     return s;
@@ -198,17 +208,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a wide window without a tracker: no subject to draw, the '
+      'window and the keyframes (owner on Windows, 2026-12-18; spec '
+      '§10.222)', (tester) async {
+    await pump(tester, const Size(1280, 800));
+    expect(find.text('1 · SUBJECT'), findsNothing);
+    expect(find.text('Draw subject'), findsNothing);
+    expect(key('subject follow'), findsNothing);
+    expect(find.text('1 · CROP WINDOW'), findsOneWidget);
+    expect(find.text('2 · KEYFRAMES'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a phone without a tracker: no Subject tab (spec §10.222)', (
+    tester,
+  ) async {
+    await pump(tester, const Size(390, 844));
+    expect(key('subject tabs'), findsOneWidget);
+    expect(find.text('Subject'), findsNothing);
+    expect(find.text('Window'), findsOneWidget);
+    expect(find.text('Keyframes'), findsOneWidget);
+    expect(key('subject follow'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a wide window: the three steps beside the picture', (
     tester,
   ) async {
-    final s = await pump(tester, const Size(1280, 800));
+    final s = await pump(tester, const Size(1280, 800), tracker: true);
     expect(find.text('Follow a subject · Abyss.MP4'), findsOneWidget);
     expect(find.text('1 · SUBJECT'), findsOneWidget);
     expect(find.text('2 · CROP WINDOW'), findsOneWidget);
     expect(find.text('3 · KEYFRAMES'), findsOneWidget);
     expect(key('subject tabs'), findsNothing);
     expect(find.text('0:12.08 / 1:05.00', findRichText: true), findsOneWidget);
-    // Following is not built: its button is there, and off.
+    // No subject drawn yet: following's button is there, and off.
     expect(
       tester.widget<FilledButton>(key('subject follow')).onPressed,
       isNull,
@@ -726,7 +760,7 @@ void main() {
   });
 
   testWidgets('a phone: the picture on top, the steps as tabs', (tester) async {
-    final s = await pump(tester, const Size(390, 844));
+    final s = await pump(tester, const Size(390, 844), tracker: true);
     expect(find.text('Follow a subject'), findsOneWidget);
     expect(find.text('1 · SUBJECT'), findsNothing);
     expect(key('subject tabs'), findsOneWidget);

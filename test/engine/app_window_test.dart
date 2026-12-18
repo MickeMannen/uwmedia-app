@@ -253,6 +253,45 @@ void main() {
       expect(did, ['back', 'save', 'hide', 'stop', 'kill', 'destroy']);
     });
 
+    test('Windows: one click is a close and a quit; with a page over the '
+        'others both are the page\'s, and the next click closes the app '
+        '(owner on Windows, 2026-12-18; spec §10.219)', () async {
+      // The page answers both parts of one click, closing itself once.
+      var taken = false;
+      guard.back = () {
+        if (!taken) {
+          taken = true;
+          did.add('back');
+        }
+        return true;
+      };
+      expect(await close(), isFalse);
+      // The quit part, as the desktop's host asks it off a Mac.
+      expect(guard.pageTakesClose(), isTrue);
+      expect(did, ['back'], reason: 'nothing saved or ended');
+      // The page is gone.
+      guard.back = null;
+      final closing = close();
+      expect(guard.pageTakesClose(), isFalse);
+      expect(await quit(), isTrue);
+      expect(await closing, isTrue);
+      expect(did.last, 'destroy');
+      expect(did.where((d) => d == 'hide'), hasLength(1));
+    });
+
+    test('a quit the system did not end the app with: the close button '
+        'still closes it (spec §10.219)', () async {
+      expect(await quit(), isTrue);
+      expect(did, ['save', 'stop', 'kill']);
+      // Before: going already, every click did nothing.
+      expect(await close(), isTrue);
+      expect(did.last, 'destroy');
+      // Once closing, a second click does nothing more.
+      did.clear();
+      expect(await close(), isFalse);
+      expect(did, isEmpty);
+    });
+
     test('quitting the app does not ask the page over the others', () async {
       guard.back = () {
         did.add('back');

@@ -608,6 +608,72 @@ void main() {
       );
     });
 
+    testWidgets('the frame on a computer: the menu as icons while the '
+        'Color page is shown, with the names elsewhere (spec §10.223)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      expect(
+        [
+          for (final page in pagesFor(const Capabilities(desktop: true)))
+            if (page.menuAsIcons) page.title,
+        ],
+        ['Color'],
+      );
+      final pages = [
+        for (final page in _lightPages(services()))
+          AppPage(
+            title: page.title,
+            icon: page.icon,
+            menuAsIcons: page.title == 'Color',
+            build: page.build,
+          ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: AppShell(services: services(), pages: pages),
+        ),
+      );
+      // The Color page first: icons, each name on its tip.
+      expect(find.text('Dive Profile Builder'), findsNothing);
+      expect(find.byTooltip('Dive Profile Builder'), findsOneWidget);
+      final rail = find.ancestor(
+        of: find.byKey(const ValueKey('menu Color')),
+        matching: find.byType(SizedBox),
+      );
+      expect(tester.getSize(rail.last).width, railIconsWidth);
+      await tester.tap(find.byKey(const ValueKey('menu Overlay Generator')));
+      await tester.pump();
+      // Another page: the names again.
+      expect(find.text('Dive Profile Builder'), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu Color')), findsNothing);
+      await tester.tap(find.text('Color'));
+      await tester.pump();
+      expect(find.text('Dive Profile Builder'), findsNothing);
+      // A phone's frame (an iPad) keeps the names.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: AppShell(
+            services: services(desktop: false),
+            pages: [
+              for (final page in _lightPages(services(desktop: false)))
+                AppPage(
+                  title: page.title,
+                  icon: page.icon,
+                  menuAsIcons: page.title == 'Color',
+                  build: page.build,
+                ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('Tag Editor'), findsOneWidget);
+    });
+
     testWidgets('the frame: a rail when wide, a menu when narrow', (
       tester,
     ) async {

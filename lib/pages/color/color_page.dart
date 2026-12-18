@@ -102,6 +102,10 @@ class DesktopColorPageEngine implements ColorPageEngine, FramePlayer {
   @override
   bool get plays => true;
 
+  // An ffmpeg a reading.
+  @override
+  bool get readsTwoAtOnce => true;
+
   // Played by ffmpeg whichever engine writes the videos, as the preview's
   // frames are; the hardware decodes where it can (a 4K HEVC clip is
   // otherwise slower than it plays).
@@ -200,6 +204,9 @@ class MobileColorPageEngine
   @override
   bool get plays =>
       services.capabilities.framePlayer && engine is PlatformMediaEngine;
+
+  @override
+  bool get readsTwoAtOnce => false;
 
   @override
   Stream<(double, RgbImage)> playFrames(
@@ -390,6 +397,7 @@ Future<ColorController> phoneColorSetup(AppServices services) async {
     subjectTracker: services.capabilities.subjectTracker
         ? const PlatformMediaEngine()
         : null,
+    firstProfile: autoProfileName,
   )..setOutput(services.tempDir('uwmedia_color_out_').path);
   // Read while the page is shown: the kept logs' dives take seconds on a
   // phone (8.6 s for 119 logs on the iPhone, spec §10.89).
@@ -466,6 +474,7 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     partsJoined: services.capabilities.partsJoined,
     partsFaded: services.capabilities.partsFaded,
     videoFormatOffered: services.capabilities.desktop,
+    playWidth: desktopPlayWidth,
     engine: () => engine ??= services
         .desktopTools()
         .then<ColorPageEngine>(
@@ -488,6 +497,14 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     freeSpace: freeBytes,
   );
 }
+
+/// A computer's page (spec §10.223): from [desktopFixedFrom] the picture takes the height the rest leaves
+/// (lower, the side scrolls); under [desktopSideFrom] of width the tools
+/// are under the picture; the panel beside it is at most
+/// [desktopPanelWidth] wide.
+const desktopFixedFrom = 560.0;
+const desktopSideFrom = 760.0;
+const desktopPanelWidth = 440.0;
 
 /// The most of the screen's height the preview takes on a phone (owner,
 /// 2026-11-18: a portrait picture took too much).
@@ -857,49 +874,61 @@ class _ColorPageState extends State<ColorPage> {
   }
 
   // Where the desktop's photos and videos come from and where the
-  // results go: picked, not typed (owner, 2026-11-16; spec §10.65).
-  List<Widget> _sourceAndOutput() {
+  // results go: picked, not typed (owner, 2026-11-16; spec §10.65). The
+  // button that picks them stands over the picture (spec §10.223).
+  Widget _chooser() => PlaceMenuButton(
+    label: chooseMediaLabel,
+    icon: Icons.photo_library_outlined,
+    filled: false,
+    enabled: !controller!.isRunning,
+    places: [
+      (
+        icon: Icons.description_outlined,
+        label: filesPlaceLabel,
+        onPressed: _pickSourceFiles,
+      ),
+      if (_photos != null)
+        (
+          icon: Icons.photo_library_outlined,
+          label: photoLibraryPlaceLabel,
+          onPressed: _fromPhotos,
+        ),
+    ],
+  );
+
+  // Where the results go, as the page says it; `null` before a folder
+  // is chosen.
+  String? _outputPlace() {
     final c = controller!;
-    final running = c.isRunning;
-    final fromPhotos = _photosSource != null && c.sourceText == _photosSource;
-    final output = _photosOut != null
+    return _photosOut != null
         ? saveToText(null, keptResultAlbum(widget.services.config))
         : c.outputText.trim().isEmpty
         ? null
         : c.displayPath(c.outputText);
-    final matches = c.diveMatches;
+  }
+
+  // The tab "Files" on a computer: what was chosen, where the results go
+  // and how they are written.
+  List<Widget> _filesPanel() {
+    final c = controller!;
+    final running = c.isRunning;
+    final fromPhotos = _photosSource != null && c.sourceText == _photosSource;
     return [
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: PlaceMenuButton(
-          label: chooseMediaLabel,
-          icon: Icons.photo_library_outlined,
-          filled: true,
-          enabled: !running,
-          places: [
-            (
-              icon: Icons.description_outlined,
-              label: filesPlaceLabel,
-              onPressed: _pickSourceFiles,
-            ),
-            if (_photos != null)
-              (
-                icon: Icons.photo_library_outlined,
-                label: photoLibraryPlaceLabel,
-                onPressed: _fromPhotos,
-              ),
-          ],
-        ),
-      ),
+      _heading('Photos and videos'),
       if (_photos != null) const PhotosFetching(),
       if (c.hasSource)
         SelectableText(
           fromPhotos ? fromPhotosText(_photosCount) : c.sourceSummary,
           style: const TextStyle(fontSize: 12),
+        )
+      else
+        const MutedText(
+          'None chosen yet: "$chooseMediaLabel" over the picture.',
+          size: 12,
         ),
-      if (c.sourceCountText.isNotEmpty) MutedText(c.sourceCountText),
+      _heading('Saved to'),
       SaveToPlace(
-        location: output,
+        location: _outputPlace(),
         enabled: !running && !_savingPhotos,
         places: [
           (
@@ -939,8 +968,53 @@ class _ColorPageState extends State<ColorPage> {
                 ],
               )
             : MutedText(c.spaceText),
+      const Text('Output filename'),
+      DropdownButton<String>(
+        isExpanded: true,
+        value: c.filenameFormat,
+        items: [
+          for (final label in c.filenameFormatList)
+            DropdownMenuItem(value: label, child: Text(label)),
+        ],
+        onChanged: running ? null : (v) => c.filenameFormat = v!,
+      ),
+      Tooltip(
+        message:
+            'Leave a file alone when its output is already in the '
+            'output folder, instead of writing a _1 copy. Lets an '
+            'interrupted batch pick up where it stopped.',
+        child: Row(
+          children: [
+            const Expanded(child: Text('Skip if target exists')),
+            Switch(
+              value: c.skipExisting,
+              onChanged: running ? null : (v) => c.skipExisting = v,
+            ),
+          ],
+        ),
+      ),
+      Row(
+        children: [
+          const Expanded(child: Text('Hardware acceleration')),
+          Switch(
+            value: c.hwAccel,
+            onChanged: running ? null : (v) => c.hwAccel = v,
+          ),
+        ],
+      ),
+    ];
+  }
+
+  // The dive of the file shown, its logs and the clock offset: with the
+  // overlays on a computer, which draw its values (spec §10.223).
+  List<Widget> _diveLines() {
+    final c = controller!;
+    final running = c.isRunning;
+    return [
+      _heading('The dive'),
+      MutedText(_diveText()),
       DiveMatchButton(
-        matches: matches,
+        matches: c.diveMatches,
         pending: c.diveMatchesPending,
         onDiveLogs: () => widget.services.openPage(diveLogsTitle),
       ),
@@ -956,15 +1030,27 @@ class _ColorPageState extends State<ColorPage> {
         kept: keptLogsIn(c.keptLogsDir),
         enabled: !running,
       ),
+      _offsetRow(),
     ];
   }
+
+  // A heading in a computer's panel.
+  Widget _heading(String text) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+    ),
+  );
 
   Widget _preview(BoxConstraints constraints, {double? most}) {
     final c = controller!;
     // A wide phone page (an iPad) has room for a larger picture.
+    // A computer's picture takes what its side of the page has (spec
+    // §10.223), up to the preview's own width.
     var width = constraints.maxWidth.clamp(
       200.0,
-      widget.phone ? 1200.0 : 760.0,
+      widget.phone ? 1200.0 : previewWorkingWidth.toDouble(),
     );
     var height = width * c.viewHeight / c.viewWidth;
     // An upright picture as wide as the page would fill the screen and
@@ -1140,69 +1226,6 @@ class _ColorPageState extends State<ColorPage> {
   double _moved = 0;
   double _trackpadScale = 1;
 
-  // The shape of the videos written and the way to the window (owner,
-  // 2026-11-18: with the picture, not with the size).
-  Widget _pictureRow() {
-    final c = controller!;
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        // A list, not buttons in a row: five shapes do not fit a phone.
-        DropdownButton<ShareShape>(
-          key: const ValueKey('picture shape'),
-          value: c.pictureShape,
-          isDense: true,
-          items: [
-            for (final (shape, label) in pictureShapeLabels)
-              if (c.shapeChoices.contains(shape))
-                DropdownMenuItem(value: shape, child: Text(label)),
-          ],
-          onChanged: c.isRunning || !c.canShape
-              ? null
-              : (picked) {
-                  if (picked != null) {
-                    c.pictureShape = picked;
-                  }
-                },
-        ),
-        // One video: the stage over the page, to play it and choose the
-        // subject on (owner, 2026-11-29).
-        // Beside the shape, named in one word (owner on the phones,
-        // 2026-12-17).
-        if (c.canFollowSubject)
-          Tooltip(
-            message: 'Follow a subject: the picture keeps it in view',
-            child: OutlinedButton.icon(
-              key: const ValueKey('follow subject'),
-              onPressed: _followSubject,
-              icon: Icon(
-                c.hasSubject ? Icons.check : Icons.center_focus_weak,
-                size: 18,
-              ),
-              label: const Text('Follow'),
-            ),
-          ),
-        // The way to drop it again (owner on the iPhone, 2026-12-04).
-        if (c.canFollowSubject && c.hasSubject)
-          TextButton.icon(
-            key: const ValueKey('follow subject off'),
-            onPressed: c.stopFollowingSubject,
-            icon: const Icon(Icons.close, size: 18),
-            label: const Text('Stop following'),
-          ),
-        MutedText(
-          c.canShape
-              ? c.pictureText
-              : 'The shape and a part of the picture: with one photo or '
-                    'one video selected.',
-          size: 11,
-        ),
-      ],
-    );
-  }
-
   // One end of the part to write: its name and time, a second earlier
   // and later (held: a frame), and the end put at the frame shown.
   Widget _partEnd(ColorController c, {required bool start}) {
@@ -1319,10 +1342,17 @@ class _ColorPageState extends State<ColorPage> {
       // The window's close button closes this page, not the app (owner,
       // 2026-12-15; spec §10.178).
       final closing = widget.services.closing;
+      // One click comes twice on Windows (as a close and as a quit,
+      // spec §10.219): the page is closed once, and both are taken.
+      var taken = false;
       bool back() {
+        if (taken) {
+          return true;
+        }
         if (!mounted || !_videoPageOpen) {
           return false;
         }
+        taken = true;
         Navigator.of(context, rootNavigator: true).pop();
         return true;
       }
@@ -1574,100 +1604,6 @@ class _ColorPageState extends State<ColorPage> {
     );
   }
 
-  Widget _leftColumn() {
-    final c = controller!;
-    final dive = c.matchedDive;
-    final taken = c.matchTime;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
-      children: [
-        // The heading is the card's own, so the card starts level with
-        // the first one beside it (owner, 2026-11-16).
-        // On a computer the space bar plays and stops while one works
-        // in this card (owner, 2026-12-11).
-        Focus(
-          focusNode: _playKeys,
-          onKeyEvent: _playKey,
-          child: Listener(
-            onPointerDown: (_) => _playKeysWanted(),
-            child: SectionCard(
-              title: 'Live preview',
-              children: [
-                _pictureRow(),
-                // The card's own width, inside its padding: the column's would
-                // squeeze the picture into the card while the box and the
-                // pointer kept the column's scale (owner, 2026-11-19).
-                LayoutBuilder(builder: (context, inner) => _preview(inner)),
-                if (c.canCrop) ..._zoomRow(),
-                // The bar the video is played from (spec §10.189).
-                if (c.canPlay || c.playing)
-                  PlayerBar(
-                    name: 'preview',
-                    playing: c.playing,
-                    time: c.scrubTimeText,
-                    onPlay: c.togglePlay,
-                    playTip:
-                        'Play with the colour correction and the overlays'
-                        '${widget.services.capabilities.desktop ? '. The space bar plays and stops.' : ''}',
-                    onFrameBack: c.scrubEnabled && !c.isRunning
-                        ? () => c.stepFrames(-1)
-                        : null,
-                    onFrameOn: c.scrubEnabled && !c.isRunning
-                        ? () => c.stepFrames(1)
-                        : null,
-                    speed: c.playSpeed,
-                    onSpeed: (speed) => c.playSpeed = speed,
-                    trailing: [
-                      if (c.hasPlayLayers)
-                        Tooltip(
-                          message: 'Draws the overlays while the video plays',
-                          child: FilterChip(
-                            key: const ValueKey('preview overlays'),
-                            label: const Text('Overlays'),
-                            selected: c.playOverlays,
-                            onSelected: (on) => c.playOverlays = on,
-                          ),
-                        ),
-                    ],
-                  ),
-                Row(
-                  children: [
-                    Expanded(child: _scrubLine()),
-                    if (!(c.canPlay || c.playing)) Text(c.scrubTimeText),
-                  ],
-                ),
-                // The part of the video to write (spec §10.71, §10.75): a
-                // long video, ten seconds of it to share.
-                if (c.canTrim) ..._partControls(),
-                if (c.previewImage != null)
-                  const MutedText(
-                    'Press and hold the picture to see the original.',
-                    size: 11,
-                  ),
-                MutedText(
-                  dive == null && c.divesLoading
-                      ? c.divesLoadingText
-                      : dive == null
-                      ? taken == null
-                            ? 'No dive matched to this file'
-                            // The time the logs were searched for: a camera
-                            // clock off by hours shows here.
-                            : 'No dive matched to this file (its time with '
-                                  'the offset: '
-                                  '${pyStrftime(taken, '%Y-%m-%d %H:%M:%S')})'
-                      : 'Dive of ${pyStrftime(dive.startTime, '%Y-%m-%d %H:%M')}',
-                ),
-                _offsetRow(),
-              ],
-            ),
-          ),
-        ),
-        SectionCard(title: 'Overlays', children: _overlayControls()),
-      ],
-    );
-  }
-
   // The overlays added and the watermarks.
   List<Widget> _overlayControls() {
     final c = controller!;
@@ -1897,6 +1833,12 @@ class _ColorPageState extends State<ColorPage> {
               for (final part in c.partList)
                 if (c.trimmed && part != c.part) part,
             ],
+            // The video's pictures and the dive's depth along it, as on
+            // the Video page (spec §10.223).
+            pictures: _linePicturesNow(),
+            depths: c.videoDepths,
+            depthText: _depthText,
+            height: videoPageTimelineHeightSide,
             enabled: c.scrubEnabled && !c.isRunning,
             onSeek: c.scrubToSeconds,
             onPart: c.canTrim ? c.setPart : null,
@@ -1928,7 +1870,9 @@ class _ColorPageState extends State<ColorPage> {
 
   Future<void> _loadLinePictures(String of) async {
     final c = controller!;
-    final pictures = await c.timelinePictures(videoPagePicturesPhone);
+    final pictures = await c.timelinePictures(
+      widget.phone ? videoPagePicturesPhone : videoPagePictures,
+    );
     if (_gone || _linePicturesOf != of) {
       for (final picture in pictures) {
         picture.dispose();
@@ -1942,16 +1886,29 @@ class _ColorPageState extends State<ColorPage> {
     }
   }
 
-  // A phone's line under a video: the Video page's timeline, with the
-  // video's pictures, the dive's depth and the parts set there. It moves
-  // the mark and nothing else; the parts are set on that page.
-  Widget _phoneLine() {
+  // The pictures along the line of the video shown, asked for when the
+  // video is another one; none while they are made.
+  List<ui.Image> _linePicturesNow() {
     final c = controller!;
     final of = '${c.videoName} ${c.videoSeconds}';
     if (of != _linePicturesOf && c.videoSeconds > 0) {
       _linePicturesOf = of;
       unawaited(_loadLinePictures(of));
     }
+    return of == _linePicturesOf ? _linePictures : const [];
+  }
+
+  // A depth on the line, in the units of the settings.
+  String _depthText(double metres) {
+    final units = normalizeUnits(widget.services.config.settings()['units']);
+    return '${depth(metres, units).toStringAsFixed(1)} ${depthLabel(units)}';
+  }
+
+  // A phone's line under a video: the Video page's timeline, with the
+  // video's pictures, the dive's depth and the parts set there. It moves
+  // the mark and nothing else; the parts are set on that page.
+  Widget _phoneLine() {
+    final c = controller!;
     final chosen = c.trimmed ? c.part : null;
     return VideoTimeline(
       key: const ValueKey('video timeline'),
@@ -1963,15 +1920,9 @@ class _ColorPageState extends State<ColorPage> {
         for (final part in c.partList)
           if (part != chosen) part,
       ],
-      pictures: of == _linePicturesOf ? _linePictures : const [],
+      pictures: _linePicturesNow(),
       depths: c.videoDepths,
-      depthText: (metres) {
-        final units = normalizeUnits(
-          widget.services.config.settings()['units'],
-        );
-        return '${depth(metres, units).toStringAsFixed(1)} '
-            '${depthLabel(units)}';
-      },
+      depthText: _depthText,
       height: videoPageTimelineHeightSide,
       enabled: c.scrubEnabled && !c.isRunning,
       onSeek: (seconds) => unawaited(c.scrubToSeconds(seconds, dragged: true)),
@@ -2260,10 +2211,10 @@ class _ColorPageState extends State<ColorPage> {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: Tooltip(
-                message: 'Draws the overlays while the video plays',
+                message: overlaysSwitchTip,
                 child: FilterChip(
                   key: const ValueKey('preview overlays'),
-                  label: const Text('Shown while the video plays'),
+                  label: const Text('Shown in the preview'),
                   selected: c.playOverlays,
                   onSelected: (on) => c.playOverlays = on,
                 ),
@@ -2318,6 +2269,9 @@ class _ColorPageState extends State<ColorPage> {
       // No panel of its own: the tab opens the Video page.
       case _ColorTool.video:
         return const [];
+      // A computer's alone.
+      case _ColorTool.files:
+        return _filesPanel();
       case _ColorTool.size:
         return [
           Wrap(
@@ -2600,6 +2554,348 @@ class _ColorPageState extends State<ColorPage> {
           );
   }
 
+  // -- a computer: the picture large, the tools beside it (spec §10.223) -----
+
+  // A computer's page (owner, 2026-12-18, of the layouts shown: "do b"):
+  // the phone's wide page, with the picture as large as the window lets
+  // it be and the tools as tabs beside it, and Save at the panel's foot.
+  Widget _desktop(BoxConstraints page) {
+    final c = controller!;
+    if (!c.wantLooks) {
+      c.wantLooks = true;
+    }
+    final tools = [
+      _ColorTool.color,
+      // Always a tab of its own (owner, 2026-12-18: "it should be a
+      // tab"; spec §10.223).
+      _ColorTool.overlays,
+      _ColorTool.crop,
+      // One video: its page, with the parts and following a subject.
+      if (c.canTrim) _ColorTool.video,
+      _ColorTool.size,
+      _ColorTool.files,
+    ];
+    final tool = tools.contains(_tool) ? _tool : _ColorTool.color;
+    final tabs = _toolTabs(tools, tool);
+    final panel = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: _desktopPanel(tool),
+      ),
+    );
+    final foot = _desktopFoot();
+    // A window narrower than a computer's smallest: one column that
+    // scrolls, the picture over the tools.
+    if (page.maxWidth < desktopSideFrom) {
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [_desktopPicture(fixed: false), tabs, panel, foot],
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: _desktopPicture(fixed: page.maxHeight >= desktopFixedFrom),
+        ),
+        const VerticalDivider(width: 1),
+        SizedBox(
+          width: math.min(desktopPanelWidth, page.maxWidth * 0.4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              tabs,
+              Expanded(child: SingleChildScrollView(child: panel)),
+              const Divider(height: 1),
+              foot,
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // The picture side: what was chosen and the button to choose, the
+  // picture, the dive, the player and the line. [fixed]: the picture
+  // takes the height the rest leaves; otherwise it has a height of its
+  // own and the page scrolls.
+  Widget _desktopPicture({required bool fixed}) {
+    final c = controller!;
+    final video = c.canPlay || c.playing;
+    final top = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: MutedText(
+              c.sourceCountText.isEmpty
+                  ? 'No photos or videos chosen yet'
+                  : c.sourceCountText,
+              size: 13,
+              maxLines: 1,
+            ),
+          ),
+          _chooser(),
+        ],
+      ),
+    );
+    final picture = ColoredBox(
+      color: Colors.black,
+      child: LayoutBuilder(
+        builder: (context, inner) =>
+            Center(child: _preview(inner, most: fixed ? inner.maxHeight : 360)),
+      ),
+    );
+    final under = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  // The dive and its clock offset are with the overlays.
+                  child: TextButton.icon(
+                    key: const ValueKey('dive chip'),
+                    onPressed: () =>
+                        setState(() => _tool = _ColorTool.overlays),
+                    icon: Icon(
+                      c.matchedDive != null ? Icons.check : Icons.schedule,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _diveText(short: true),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              if (c.previewImage != null)
+                const InfoTip(
+                  'Press and hold the picture to see the original.',
+                ),
+            ],
+          ),
+          // The bar the video is played from (spec §10.189).
+          if (video)
+            PlayerBar(
+              name: 'preview',
+              playing: c.playing,
+              time: c.scrubTimeText,
+              onPlay: c.togglePlay,
+              playTip:
+                  'Play with the colour correction and the overlays. The '
+                  'space bar plays and stops.',
+              onFrameBack: c.scrubEnabled && !c.isRunning
+                  ? () => c.stepFrames(-1)
+                  : null,
+              onFrameOn: c.scrubEnabled && !c.isRunning
+                  ? () => c.stepFrames(1)
+                  : null,
+              speed: c.playSpeed,
+              onSpeed: (speed) => c.playSpeed = speed,
+              leading: [
+                if (c.hasPlayLayers)
+                  Tooltip(
+                    message: overlaysSwitchTip,
+                    child: FilterChip(
+                      key: const ValueKey('preview overlays'),
+                      label: const Text('Overlays'),
+                      selected: c.playOverlays,
+                      onSelected: (on) => c.playOverlays = on,
+                    ),
+                  ),
+              ],
+            ),
+          Row(
+            children: [
+              Expanded(child: _scrubLine()),
+              if (!video) Text(c.scrubTimeText),
+            ],
+          ),
+          // The part of the video to write (spec §10.71, §10.75), on
+          // one line where the side is wide enough.
+          if (c.canTrim)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 4,
+              children: _partControls(),
+            ),
+        ],
+      ),
+    );
+    // On a computer the space bar plays and stops while one works on
+    // this side (owner, 2026-12-11).
+    return Focus(
+      focusNode: _playKeys,
+      onKeyEvent: _playKey,
+      child: Listener(
+        onPointerDown: (_) => _playKeysWanted(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            top,
+            if (fixed) Expanded(child: picture) else picture,
+            under,
+          ],
+        ),
+      ),
+    );
+  }
+
+  // The controls of a computer's tab.
+  List<Widget> _desktopPanel(_ColorTool tool) {
+    final c = controller!;
+    final running = c.isRunning;
+    switch (tool) {
+      case _ColorTool.color:
+        return [
+          // Every profile, as a small picture of the frame shown: a
+          // computer lists them all (spec §10.211).
+          Wrap(
+            key: const ValueKey('looks'),
+            spacing: 8,
+            runSpacing: 8,
+            children: [for (final name in c.everyLook) _lookTile(name)],
+          ),
+          if (c.autoColor && c.colorChecked)
+            MutedText(
+              c.autoColorSummary == null
+                  ? 'Auto works out a profile for each photo from the '
+                        'picture; a video takes $autoBaseProfileName.'
+                  : 'Auto, for the frame shown: ${c.autoColorSummary}. '
+                        'Each photo gets its own; a video takes '
+                        '$autoBaseProfileName.',
+              size: 13,
+            ),
+          if (c.compareOffered) ...[
+            _heading('Before and after'),
+            ..._compareControls(),
+          ],
+        ];
+      case _ColorTool.overlays:
+        return [..._overlayControls(), ..._diveLines()];
+      case _ColorTool.crop:
+        return [
+          Wrap(
+            key: const ValueKey('picture shape'),
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final (shape, label) in pictureShapeLabels)
+                if (c.shapeChoices.contains(shape))
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: c.pictureShape == shape,
+                    onSelected: running || !c.canShape
+                        ? null
+                        : (_) => c.pictureShape = shape,
+                  ),
+            ],
+          ),
+          MutedText(
+            c.canShape
+                ? c.pictureText
+                : 'The shape and a part of the picture: with one photo or '
+                      'one video selected.',
+            size: 12,
+          ),
+          if (c.canCrop) ..._zoomRow(),
+          // One video: the stage over the page, to play it and choose
+          // the subject on (owner, 2026-11-29).
+          if (c.canFollowSubject)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Tooltip(
+                  message: 'Follow a subject: the picture keeps it in view',
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('follow subject'),
+                    onPressed: _followSubject,
+                    icon: Icon(
+                      c.hasSubject ? Icons.check : Icons.center_focus_weak,
+                      size: 18,
+                    ),
+                    label: const Text('Follow'),
+                  ),
+                ),
+                // The way to drop it again (owner on the iPhone,
+                // 2026-12-04).
+                if (c.hasSubject)
+                  TextButton.icon(
+                    key: const ValueKey('follow subject off'),
+                    onPressed: c.stopFollowingSubject,
+                    icon: const Icon(Icons.close, size: 18),
+                    label: const Text('Stop following'),
+                  ),
+              ],
+            ),
+        ];
+      case _ColorTool.video:
+      case _ColorTool.size:
+      case _ColorTool.files:
+        return _toolPanel(tool);
+    }
+  }
+
+  // The foot of a computer's panel: how the run goes or how the last one
+  // ended, and Save or Stop.
+  Widget _desktopFoot() {
+    final c = controller!;
+    final count = c.runFileCount ?? 0;
+    final said = c.isRunning || c.statusText != idleStatus;
+    final lines = _progressLines(status: said);
+    final place = _outputPlace();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          if (lines.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 4,
+                  children: lines,
+                ),
+              ),
+            ),
+          if (!c.isRunning && place != null)
+            MutedText(
+              'Saved to $place',
+              key: const ValueKey('saved to line'),
+              size: 12,
+              maxLines: 1,
+            ),
+          StartStopButton(
+            running: c.isRunning,
+            onStartStop: _startOrStop,
+            busyElsewhere: _busyElsewhere,
+            height: 44,
+            startLabel: count > 0
+                ? 'Save $count file${count == 1 ? '' : 's'}'
+                : 'Save',
+            startIcon: Icons.save_alt,
+          ),
+        ],
+      ),
+    );
+  }
+
   // What stands over the Save button: how the last run ended, and where
   // the results go.
   Widget _phoneAboveSave() {
@@ -2647,132 +2943,6 @@ class _ColorPageState extends State<ColorPage> {
           )
         else
           const MutedText('The results are saved into a new album.', size: 12),
-      ],
-    );
-  }
-
-  Widget _settingsColumn() {
-    final c = controller!;
-    final running = c.isRunning;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 10,
-      children: [
-        SectionCard(
-          title: 'Color correction',
-          children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('Apply color correction'),
-                Switch(
-                  value: c.colorChecked,
-                  onChanged: running ? null : (v) => c.colorChecked = v,
-                ),
-                const SizedBox(width: 8),
-                DropdownButton<String>(
-                  value: c.colorProfile,
-                  items: [
-                    for (final name in c.colorProfileList)
-                      DropdownMenuItem(value: name, child: Text(name)),
-                  ],
-                  onChanged: running || !c.colorChecked
-                      ? null
-                      : (v) => c.colorProfile = v!,
-                ),
-              ],
-            ),
-            if (c.autoColor && c.colorChecked)
-              MutedText(
-                c.autoColorSummary == null
-                    ? 'Auto works out a profile for each photo from the '
-                          'picture; a video takes $autoBaseProfileName.'
-                    : 'Auto, for the frame shown: ${c.autoColorSummary}. '
-                          'Each photo gets its own; a video takes '
-                          '$autoBaseProfileName.',
-                size: 14,
-              ),
-            if (!widget.phone)
-              Row(
-                children: [
-                  const MutedText('Hardware acceleration', size: 14),
-                  Switch(
-                    value: c.hwAccel,
-                    onChanged: running ? null : (v) => c.hwAccel = v,
-                  ),
-                ],
-              ),
-          ],
-        ),
-        SectionCard(
-          title: 'Output size',
-          children: [
-            DropdownButton<String>(
-              key: const ValueKey('output size'),
-              isExpanded: true,
-              value: c.outputSize,
-              items: [
-                for (final label in c.outputSizeList)
-                  DropdownMenuItem(value: label, child: Text(label)),
-              ],
-              onChanged: running ? null : (v) => c.outputSize = v!,
-            ),
-            if (c.outputSize != originalSizeLabel)
-              const MutedText(
-                'For the videos; photos keep their size. A video smaller '
-                'than a size is not made larger. The shape and the part of '
-                'the picture kept are chosen above the preview.',
-                size: 11,
-              ),
-          ],
-        ),
-        if (c.compareOffered)
-          SectionCard(title: 'Before and after', children: _compareControls()),
-        if (!widget.phone)
-          SectionCard(
-            title: 'Source & output',
-            children: [
-              ..._sourceAndOutput(),
-              const Text('Output filename'),
-              DropdownButton<String>(
-                isExpanded: true,
-                value: c.filenameFormat,
-                items: [
-                  for (final label in c.filenameFormatList)
-                    DropdownMenuItem(value: label, child: Text(label)),
-                ],
-                onChanged: running ? null : (v) => c.filenameFormat = v!,
-              ),
-              Tooltip(
-                message:
-                    'Leave a file alone when its output is already in the '
-                    'output folder, instead of writing a _1 copy. Lets an '
-                    'interrupted batch pick up where it stopped.',
-                child: Row(
-                  children: [
-                    const Text('Skip if target exists'),
-                    Switch(
-                      value: c.skipExisting,
-                      onChanged: running ? null : (v) => c.skipExisting = v,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        // A phone has the run under the page instead (see [build]).
-        if (!widget.phone)
-          SectionCard(
-            title: 'Progress',
-            children: [
-              ..._progressLines(),
-              StartStopButton(
-                running: c.isRunning,
-                onStartStop: _startOrStop,
-                busyElsewhere: _busyElsewhere,
-              ),
-            ],
-          ),
       ],
     );
   }
@@ -2941,27 +3111,8 @@ class _ColorPageState extends State<ColorPage> {
       listenable: Listenable.merge([c, widget.services.batches]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 1000;
-          final left = _leftColumn();
-          final body = wide
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 12,
-                  children: [
-                    Expanded(flex: 3, child: left),
-                    Expanded(flex: 2, child: _settingsColumn()),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [left, _settingsColumn()],
-                );
           if (!widget.phone) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: body,
-            );
+            return _desktop(constraints);
           }
           // A phone (spec §10.206): nothing chosen, the page asks for the
           // photos and videos; chosen, the picture stays in view with one
@@ -3024,13 +3175,15 @@ class _ColorPageState extends State<ColorPage> {
   }
 }
 
-/// A phone's tools under the picture, one shown at a time.
+/// The tools under the picture (a phone) or beside it (a wide page, a
+/// computer), one shown at a time.
 enum _ColorTool {
   color('Color', Icons.water_drop_outlined),
   overlays('Overlays', Icons.layers_outlined),
   crop('Crop', Icons.crop),
   video('Edit', Icons.movie_edit),
-  size('Size', Icons.photo_size_select_large_outlined);
+  size('Size', Icons.photo_size_select_large_outlined),
+  files('Files', Icons.folder_outlined);
 
   const _ColorTool(this.label, this.icon);
 

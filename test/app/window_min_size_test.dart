@@ -100,7 +100,12 @@ void main() {
       });
       for (final page in pages) {
         current = page.title;
-        await tester.tap(find.text(page.title).first);
+        // The menu with the names, or its icons alone while a page that
+        // wants the width is shown (the Color page, spec §10.223).
+        final icon = find.byKey(ValueKey('menu ${page.title}'));
+        await tester.tap(
+          icon.evaluate().isNotEmpty ? icon : find.text(page.title).first,
+        );
         // What the page loads when it is first shown (templates, fonts).
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 500)),

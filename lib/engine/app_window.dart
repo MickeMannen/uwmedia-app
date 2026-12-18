@@ -163,11 +163,18 @@ class CloseGuard {
   /// A page that lies over the app's pages (the Video page, spec
   /// §10.178) sets this while it is open: the window's close button then
   /// closes that page, not the app. True when it took the close. Quitting
-  /// the app (Cmd+Q) does not ask it.
+  /// the app (Cmd+Q) does not ask it. On Windows one click on the close
+  /// button comes as a close and as a quit (spec §10.219): the page takes
+  /// both, so it answers true again until it is gone.
   bool Function()? back;
 
   bool _asking = false;
   bool _going = false;
+  bool _destroying = false;
+
+  /// Whether a page over the others takes the close button's click
+  /// (spec §10.178): never once the app is going.
+  bool pageTakesClose() => !_going && (back?.call() ?? false);
 
   /// Whether the app may go now. False while the question is on the
   /// screen already: a second close then is not a second question, and
@@ -225,13 +232,17 @@ class CloseGuard {
     required Future<void> Function() hide,
     required Future<void> Function() destroy,
   }) async {
-    if (!_going && (back?.call() ?? false)) {
+    if (pageTakesClose()) {
       // A page over the others took it: the app stays.
       return false;
     }
-    if (_going || !await _agreed()) {
+    // Going already by a quit the system did not end the app with (on
+    // Windows the close button asks both; spec §10.219): the window is
+    // closed now. Only one close is under way at a time.
+    if (_destroying || !await _agreed()) {
       return false;
     }
+    _destroying = true;
     await save();
     await hide();
     await _end();

@@ -13,6 +13,16 @@ const playSpeeds = [(0.5, '½×'), (1.0, '1×'), (2.0, '2×')];
 /// speed stand over the buttons.
 const playerBarOneRowFrom = 620.0;
 
+/// The tip of the switch that shows a video's overlays in the preview
+/// (spec §10.190, §10.221).
+const overlaysSwitchTip =
+    'Shows the overlays in the preview, still and playing; the run writes '
+    'them either way';
+
+/// The width from which [PlayerBar.leading] stands beside the speed also
+/// where the bar is two rows.
+const playerBarLeadingBesideFrom = 480.0;
+
 class PlayerBar extends StatelessWidget {
   const PlayerBar({
     required this.name,
@@ -29,6 +39,7 @@ class PlayerBar extends StatelessWidget {
     this.keysHint = false,
     this.speed = 1,
     this.onSpeed,
+    this.leading = const [],
     this.trailing = const [],
     this.compact = false,
     this.frameSteps = true,
@@ -63,6 +74,11 @@ class PlayerBar extends StatelessWidget {
 
   /// Null where no speed is offered.
   final ValueChanged<double>? onSpeed;
+
+  /// What stands just before the speed, beside it also where the bar is
+  /// two rows and there is room (owner on Windows, 2026-12-18: "Overlays"
+  /// to the left of the speed, to save space).
+  final List<Widget> leading;
 
   /// What stands at the bar's end, after the speed.
   final List<Widget> trailing;
@@ -194,7 +210,7 @@ class PlayerBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: LayoutBuilder(
           builder: (context, box) {
-            final end = [?speed, ...trailing];
+            final end = [...leading, ?speed, ...trailing];
             if (box.maxWidth >= playerBarOneRowFrom) {
               // The buttons in the bar's middle, whatever stands at its
               // two ends.
@@ -227,6 +243,10 @@ class PlayerBar extends StatelessWidget {
                 ],
               );
             }
+            // Beside the speed where it fits; on a phone in its own row
+            // with what stands at the end.
+            final besideSpeed = box.maxWidth >= playerBarLeadingBesideFrom;
+            final ending = [if (!besideSpeed) ...leading, ...trailing];
             return Column(
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
@@ -240,6 +260,11 @@ class PlayerBar extends StatelessWidget {
                         child: FittedBox(fit: BoxFit.scaleDown, child: _time()),
                       ),
                     ),
+                    if (besideSpeed)
+                      for (final item in leading) ...[
+                        const SizedBox(width: 8),
+                        item,
+                      ],
                     if (speed != null) ...[const SizedBox(width: 8), speed],
                   ],
                 ),
@@ -255,13 +280,13 @@ class PlayerBar extends StatelessWidget {
                 // here, and a second one where a phone is too narrow
                 // (owner on an iPhone, 2026-12-16: "Original" stood
                 // partly outside the screen).
-                if (trailing.isNotEmpty)
+                if (ending.isNotEmpty)
                   Wrap(
                     spacing: 8,
                     runSpacing: 4,
                     alignment: WrapAlignment.center,
                     crossAxisAlignment: WrapCrossAlignment.center,
-                    children: trailing,
+                    children: ending,
                   ),
               ],
             );

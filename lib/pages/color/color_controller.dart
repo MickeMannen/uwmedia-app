@@ -322,6 +322,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     bool? partsFaded,
     this.videoFormatOffered = false,
     this.subjectTracker,
+    this.playWidth = subjectPlayWidth,
+    this.firstProfile,
     this.freeSpace,
     double Function()? clock,
     DateTime Function()? now,
@@ -480,6 +482,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     final names = colorProfileList;
     _profile = names.contains(fields[colorProfileField])
         ? fields[colorProfileField] as String
+        : names.contains(firstProfile)
+        ? firstProfile!
         : names.first;
     final hours = fields[offsetHoursField];
     final seconds = fields[offsetSecondsField];
@@ -1286,8 +1290,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   Future<ui.Image?> _photo(String path) async {
     try {
       final codec = await ui.instantiateImageCodec(
-        // A RAW file developed, or the camera's JPEG in it (spec §10.172).
-        await photoBytes(path),
+        // A RAW file developed, or the camera's JPEG in it (spec §10.172);
+        // smaller where that is quicker (§10.221).
+        await photoBytes(path, preview: true),
         targetWidth: previewWorkingWidth,
       );
       final image = (await codec.getNextFrame()).image;
@@ -1491,7 +1496,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// the frame shown.
   double get playSpeed => _playSpeed;
   double _playSpeed = 1;
-  bool _replay = false;
   set playSpeed(double value) {
     if (value == _playSpeed || value <= 0) {
       return;
@@ -1512,14 +1516,18 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
   }
 
-  /// Whether the overlays are drawn while the preview plays (spec
-  /// §10.190); the still frame always has them.
+  /// Whether a video's preview shows the overlays, the still frame and
+  /// while it plays (spec §10.190, §10.221); the run writes them either
+  /// way.
   bool get playOverlays => _playOverlays;
   bool _playOverlays = true;
   set playOverlays(bool value) {
     if (value != _playOverlays) {
       _playOverlays = value;
       notifyListeners();
+      if (!_playing) {
+        unawaited(_compose());
+      }
     }
   }
 
@@ -1554,25 +1562,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// what is kept and what is not. Whether it played to its end (not
   /// stopped on the way).
   Future<bool> play() async {
-    if (_videoPath == null || _playing || !canPlay) {
-      return false;
-    }
-    while (true) {
-      _replay = false;
-      final ended = await _playOnce();
-      // A change of the speed: on from the frame shown.
-      if (!_replay || _disposed || _videoPath == null) {
-        return ended;
-      }
-    }
-  }
-
-  Future<bool> _playOnce() async {
     final path = _videoPath;
-    if (path == null) {
+    if (path == null || _playing || !canPlay) {
       return false;
     }
-    final speed = _playSpeed;
     final ticket = ++_playTicket;
     _playing = true;
     notifyListeners();
@@ -1630,34 +1623,53 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       final source = _grabbed;
       final sourceW = source?.width ?? _viewW.toInt();
       final sourceH = source?.height ?? _viewH.toInt();
-      final w = math.max(2, math.min(subjectPlayWidth, sourceW) ~/ 2 * 2);
+      final w = math.max(2, math.min(playWidth, sourceW) ~/ 2 * 2);
       final h = math.max(2, (w * sourceH / sourceW / 2).round() * 2);
       // As many frames a second on the page at every speed, where the
       // video has them: twice the speed reads every other frame.
       final shown = _fps > 30 ? _fps / 2 : math.max(1.0, _fps);
-      final rate = (shown / speed).clamp(1.0, math.max(1.0, _fps)).toDouble();
-      Stream<(double, RgbImage)> grabbed() => grabbedFrames(
-        (seconds, width, height) => tools.frameAt(path, seconds, width, height),
+      final player = tools is FramePlayer && (tools as FramePlayer).plays
+          ? tools as FramePlayer
+          : null;
+      // The frames from a time at a speed; a change of the speed while it
+      // plays goes on from the frame shown (spec §10.189, §10.221).
+      Stream<(double, RgbImage)> opened(double start, double speed) {
+        final rate = (shown / speed).clamp(1.0, math.max(1.0, _fps)).toDouble();
+        Stream<(double, RgbImage)> grabbed() => grabbedFrames(
+          (seconds, width, height) =>
+              tools.frameAt(path, seconds, width, height),
+          from: start,
+          until: until,
+          fps: rate,
+          width: w,
+          height: h,
+          live: () => ticket == _playTicket && !_disposed,
+          speed: speed,
+        );
+        return player != null
+            ? playedOrGrabbed(
+                player.playFrames(path, start, rate, w, h),
+                grabbed,
+              )
+            : grabbed();
+      }
+
+      final frames = switchingFrames(
+        opened,
         from: from,
-        until: until,
-        fps: rate,
-        width: w,
-        height: h,
-        live: () => ticket == _playTicket && !_disposed,
-        speed: speed,
+        speed: () => _playSpeed,
+        overlap: player?.readsTwoAtOnce ?? false,
       );
-      final frames = tools is FramePlayer && (tools as FramePlayer).plays
-          ? playedOrGrabbed(
-              (tools as FramePlayer).playFrames(path, from, rate, w, h),
-              grabbed,
-            )
-          : grabbed();
+      // Each frame shown at its time from the last change of the speed.
       final watch = Stopwatch()..start();
+      var paceFrom = from;
+      var paceSpeed = _playSpeed;
+      var shownAt = from;
       SubjectLook? look;
       var lookAt = double.negativeInfinity;
       var looking = false;
       var first = true;
-      await for (final (at, frame) in frames) {
+      await for (final (at, frame, speed) in frames) {
         if (ticket != _playTicket || _disposed) {
           stopped = true;
           break;
@@ -1665,15 +1677,17 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         if (at > until) {
           break;
         }
-        if (_playSpeed != speed) {
-          _replay = true;
-          break;
+        if (speed != paceSpeed) {
+          paceFrom = shownAt;
+          paceSpeed = speed;
+          watch.reset();
         }
         final shaped = _shaped(frame, seconds: at);
         if (first) {
           look = await _subjectLook(shaped);
           lookAt = at;
           first = false;
+          paceFrom = at;
           watch.reset();
         } else if (at - lookAt >= subjectLookSeconds && !looking) {
           // A later frame is analysed beside the playing.
@@ -1690,7 +1704,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           );
         }
         final due =
-            ((at - from) / speed * 1e6).round() - watch.elapsedMicroseconds;
+            ((at - paceFrom) / paceSpeed * 1e6).round() -
+            watch.elapsedMicroseconds;
         if (due > 0) {
           await Future<void>.delayed(Duration(microseconds: due));
         }
@@ -1715,6 +1730,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         }
         _preview?.dispose();
         _preview = image;
+        shownAt = at;
         last = (at * _fps).round().clamp(0, _scrubMax);
         _scrubValue = last;
         _scrubTimeText = clockText(last ~/ _fps);
@@ -1725,9 +1741,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       stopped = true;
     } finally {
       layer?.dispose();
-      if (_replay && ticket == _playTicket && !_disposed) {
-        // Played on at the new speed, from the frame shown.
-      } else if (ticket == _playTicket && !_disposed) {
+      if (ticket == _playTicket && !_disposed) {
         // The end: the still frame of where it stopped, overlays and all.
         if (free) {
           _chooseAt(last / _fps);
@@ -2561,6 +2575,15 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   /// §10.123); `null` where the system has nothing that does.
   final SubjectTracker? subjectTracker;
 
+  /// The width a video is played at in the preview: [subjectPlayWidth]
+  /// on a phone, [desktopPlayWidth] on a computer.
+  final int playWidth;
+
+  /// The profile chosen where none was saved yet (a fresh install):
+  /// "Auto" on a phone, whose page offers Off, Auto and vivid (spec
+  /// §10.218); `null` for the first of the list, as on a computer.
+  final String? firstProfile;
+
   String _compare = compareOffLabel;
 
   /// Whether a comparison can be chosen now: with one photo or one video
@@ -2928,6 +2951,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         width: w,
         height: h,
         stillWidth: previewWorkingWidth,
+        playWidth: playWidth,
         frameAt: (seconds, width, height) =>
             tools.frameAt(path, seconds, width, height),
         player: tools is FramePlayer ? tools as FramePlayer : null,
@@ -3584,6 +3608,18 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     ];
   }
 
+  /// Every look, for a computer's page, which lists all the profiles
+  /// (spec §10.223): [lookOff], "Auto", then the profiles in their order.
+  List<String> get everyLook {
+    final all = colorProfileList;
+    return [
+      lookOff,
+      if (all.contains(autoProfileName)) autoProfileName,
+      for (final name in all)
+        if (name != autoProfileName) name,
+    ];
+  }
+
   /// The look chosen: [lookOff] with the correction off.
   String get look => _color ? _profile : lookOff;
 
@@ -3596,8 +3632,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
   }
 
-  /// Whether the small pictures of the looks are made (a phone's page
-  /// asks for them; spec §10.206). Off, nothing is worked out.
+  /// Whether the small pictures of the looks are made (the page asks
+  /// for them; spec §10.206, §10.223). Off, nothing is worked out.
   bool get wantLooks => _wantLooks;
   bool _wantLooks = false;
 
@@ -3660,7 +3696,8 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
           rgb[o + 2] = rgba[i + 2];
         }
         final sample = RgbImage(width, height, rgb);
-        for (final name in lookList.skip(1)) {
+        // Every profile's: a computer shows them all (spec §10.223).
+        for (final name in everyLook.skip(1)) {
           if (ticket != _looksTicket || _disposed) {
             break;
           }
@@ -3737,7 +3774,11 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     original.dispose();
     ui.Image composed;
     try {
-      final layers = _layers();
+      // "Overlays" off on a video: the still frame without them too (owner
+      // on Windows, 2026-12-18; spec §10.221). The run still writes them.
+      final layers = _videoPath != null && !_playOverlays
+          ? const <HudLayerSource>[]
+          : _layers();
       composed = layers.isEmpty
           ? base.clone()
           : await (await engine()).overlaid(

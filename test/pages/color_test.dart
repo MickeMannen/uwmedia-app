@@ -48,7 +48,7 @@ import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart'
-    show grabbedFrames, playedOrGrabbed, subjectSmoothness;
+    show grabbedFrames, playedOrGrabbed, subjectSmoothness, switchingFrames;
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
     show SubjectStagePage;
 import 'package:uwmedia_app/pages/color/video_page.dart';
@@ -308,8 +308,10 @@ void main() {
     bool partsJoined = false,
     Future<int?> Function(String dir)? freeSpace,
     SubjectTracker? tracker,
+    String? firstProfile,
   }) => ColorController(
     subjectTracker: tracker,
+    firstProfile: firstProfile,
     partsJoined: partsJoined,
     compareOffered: compareOffered,
     freeSpace: freeSpace,
@@ -1711,6 +1713,104 @@ void main() {
     expect(asked[1], greaterThanOrEqualTo(1.1));
   });
 
+  group('a change of the speed while playing (spec §10.221)', () {
+    late List<String> did;
+    // A reading from [from] at [speed]: a frame each 0.1 s of video, the
+    // first after [wait] (ffmpeg started anew), each later one at once.
+    Stream<(double, RgbImage)> Function(double, double) reader(
+      Duration Function(int reading) wait,
+    ) {
+      var readings = 0;
+      return (from, speed) async* {
+        final reading = readings++;
+        did.add('open $reading at $from x$speed');
+        try {
+          await Future<void>.delayed(wait(reading));
+          for (var i = 0; i < 40; i++) {
+            yield (from + i / 10, RgbImage(1, 1, Uint8List(3)));
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+        } finally {
+          did.add('end $reading');
+        }
+      };
+    }
+
+    setUp(() => did = []);
+
+    test('with two readings at once: the old one plays on at the new speed '
+        'until the new one\'s first frame is in, nothing shown twice '
+        '(owner on Windows, 2026-12-18)', () async {
+      var speed = 1.0;
+      final got = <(double, double)>[];
+      await for (final (at, _, shownAt) in switchingFrames(
+        reader(
+          (reading) =>
+              reading == 0 ? Duration.zero : const Duration(milliseconds: 25),
+        ),
+        from: 2,
+        speed: () => speed,
+        overlap: true,
+      )) {
+        got.add((at, shownAt));
+        did.add('shown');
+        if (got.length == 3) {
+          speed = 2;
+        }
+        if (got.length == 15) {
+          break;
+        }
+      }
+      expect(did.first, 'open 0 at 2.0 x1.0');
+      expect(did, contains(startsWith('open 1 at 2.2')));
+      // The old reading's frames went on, at the new speed, while the new
+      // one started; it ended once the new one gave its first, before the
+      // stop.
+      final opened = did.indexWhere((d) => d.startsWith('open 1'));
+      final ended = did.indexOf('end 0');
+      expect(
+        did.sublist(opened, ended).where((d) => d == 'shown').length,
+        greaterThanOrEqualTo(2),
+        reason: '$did',
+      );
+      expect(did.skip(ended + 1), contains('shown'), reason: '$did');
+      expect(did.last, 'end 1', reason: 'ended at the stop');
+      final times = [for (final (at, _) in got) at];
+      for (var i = 1; i < times.length; i++) {
+        expect(times[i], greaterThan(times[i - 1]), reason: '$times');
+      }
+      expect(got.take(3).map((g) => g.$2), everyElement(1.0));
+      expect(got.skip(3).map((g) => g.$2), everyElement(2.0));
+    });
+
+    test('one reading at a time (a phone): the old one ended before the new '
+        'one starts, from the frame shown', () async {
+      var speed = 1.0;
+      final got = <double>[];
+      await for (final (at, _, shownAt) in switchingFrames(
+        reader((_) => Duration.zero),
+        from: 0,
+        speed: () => speed,
+      )) {
+        got.add(at);
+        if (got.length == 2) {
+          speed = 0.5;
+        }
+        if (got.length == 5) {
+          expect(shownAt, 0.5);
+          break;
+        }
+      }
+      expect(did.take(3), [
+        'open 0 at 0.0 x1.0',
+        'end 0',
+        'open 1 at 0.1 x0.5',
+      ]);
+      expect(got.first, 0);
+      expect(got[2], closeTo(0.2, 1e-9), reason: 'not the 0.1 again');
+    });
+  });
+
   testWidgets('a change of the speed while the preview plays goes on from '
       'the frame shown (spec §10.189)', (tester) async {
     await tester.runAsync(() async {
@@ -1773,14 +1873,21 @@ void main() {
       await c.pausePlay();
       await going;
 
-      // Switched off: none while it plays; the still frame keeps them.
-      c.playOverlays = false;
+      // Switched off: none while it plays, nor on the still frame (owner
+      // on Windows, 2026-12-18; spec §10.221).
       engine.drawn.clear();
+      c.playOverlays = false;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(engine.drawn, isEmpty, reason: 'the still frame made anew');
       final again = c.play();
       await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(engine.drawn, isEmpty);
       await c.pausePlay();
       await again;
+      expect(engine.drawn, isEmpty);
+      // Switched on again, standing still: the still frame has them.
+      c.playOverlays = true;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(engine.drawn, isNotEmpty);
       c.dispose();
     });
@@ -2503,6 +2610,9 @@ void main() {
     await _settleReal(tester);
     await tester.runAsync(() => made.setSource(clip));
     await _settleReal(tester);
+    // On a computer "Follow" is on the tab "Crop" (spec §10.223).
+    await tester.tap(find.byKey(const ValueKey('tool crop')));
+    await tester.pump();
     const button = ValueKey('follow subject');
     await tester.ensureVisible(find.byKey(button));
     await tester.tap(find.byKey(button));
@@ -2663,6 +2773,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
+    // On a computer "Follow" is on the tab "Crop", with the shapes (spec
+    // §10.223).
+    await tester.tap(find.byKey(const ValueKey('tool crop')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('picture shape')), findsOneWidget);
     const button = ValueKey('follow subject');
     expect(find.byKey(button), findsNothing);
 
@@ -2670,13 +2785,14 @@ void main() {
     await tester.runAsync(() => made.setSource(clip));
     await _settleReal(tester);
     expect(find.byKey(button), findsOneWidget);
-    // Named in one word, beside the shape (owner, 2026-12-17).
+    // Named in one word (owner, 2026-12-17), under the shapes.
     expect(find.text('Follow'), findsOneWidget);
-    final row = tester.widget<Wrap>(
-      find.ancestor(of: find.byKey(button), matching: find.byType(Wrap)).first,
+    expect(
+      tester.getRect(find.byKey(button)).top,
+      greaterThan(
+        tester.getRect(find.byKey(const ValueKey('picture shape'))).bottom,
+      ),
     );
-    expect(row.children[0], isA<DropdownButton<ShareShape>>());
-    expect(row.children[1], isA<Tooltip>());
     // A video shown: Play beside the slider.
     expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
     await tester.ensureVisible(find.byKey(button));
@@ -2803,6 +2919,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
+    // On a computer what was chosen and where the results go are on the
+    // tab "Files", the button that chooses over the picture (spec
+    // §10.223).
+    await tester.tap(find.byKey(const ValueKey('tool files')));
+    await tester.pump();
     // Nothing is typed: the source and the output are buttons, the
     // output's place under its own.
     expect(find.byType(TextField), findsNothing);
@@ -3047,8 +3168,18 @@ void main() {
     expect(find.text('Split'), findsOneWidget);
     expect(enabled('split part'), isFalse);
     expect(enabled('remove part'), isTrue);
-    // "Follow a subject…": its steps take the page's place, in the same
-    // page, and "Cancel" brings the page back as it was.
+    // "Follow a subject…": on its tab (spec §10.224), for the part
+    // chosen; its steps take the page's place, in the same page, and
+    // "Cancel" brings the page back as it was.
+    await press('video tool follow');
+    expect(find.byKey(const ValueKey('split part')), findsNothing);
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('video page follow part')))
+          .data,
+      'Part 1 of 1, ${made.partText}',
+    );
+    expect(find.text('No subject followed.'), findsOneWidget);
     await press('video page follow');
     for (
       var i = 0;
@@ -3062,6 +3193,9 @@ void main() {
     expect(find.byKey(const ValueKey('split part')), findsNothing);
     await press('guided cancel');
     expect(find.byType(SubjectStagePage), findsNothing);
+    // Back on the tab it was opened from; the parts on theirs.
+    expect(find.byKey(const ValueKey('video page follow')), findsOneWidget);
+    await press('video tool parts');
     expect(find.byKey(const ValueKey('split part')), findsOneWidget);
     expect(made.partList, [(start: 1.0, end: 6.0)]);
     await seek(8);
@@ -3076,9 +3210,9 @@ void main() {
     expect(said(), '2 parts, 0:07 of 0:10');
     expect(tester.widget<VideoTimeline>(line).others, [(start: 1.0, end: 6.0)]);
 
-    // The list beside the picture (sketch D1, spec §10.177): a row a
-    // part, the chosen one marked, and a click chooses a part and shows
-    // its start.
+    // The list on the tab Parts beside the picture (spec §10.177,
+    // §10.224): a row a part, the chosen one marked, and a click chooses
+    // a part and shows its start.
     expect(find.byKey(const ValueKey('video page list')), findsOneWidget);
     expect(find.text('0:01.0 to 0:06.0'), findsOneWidget);
     expect(find.text('0:08.0 to 0:10.0'), findsOneWidget);
@@ -3149,11 +3283,125 @@ void main() {
     expect(closing.back, isNull);
     await press('open video page');
     expect(find.byType(VideoPage), findsOneWidget);
-    expect(closing.back!(), isTrue);
+    // On Windows one click asks twice, as a close and as a quit (owner,
+    // 2026-12-18; spec §10.219): both taken, the page closed once, the
+    // Color page still there.
+    final back = closing.back!;
+    expect(back(), isTrue);
+    expect(back(), isTrue);
     await settle();
     expect(find.byType(VideoPage), findsNothing);
+    expect(find.byKey(const ValueKey('open video page')), findsOneWidget);
     expect(closing.back, isNull);
     expect(made.markFree, isFalse);
+  });
+
+  testWidgets('the Video page on a computer: laid out as the Color page, '
+      'the same tabs at every size (owner, 2026-12-18; spec §10.224)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {sourceField: clip},
+    });
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+              ),
+              setup: (_) async {
+                final made = controller(
+                  correct: (job) async => job.$2,
+                  partsJoined: true,
+                );
+                await made.setLogs(logs);
+                return made;
+              },
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    for (var i = 0; i < 4; i++) {
+      await settle();
+    }
+    final open = find.byKey(const ValueKey('open video page'));
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    for (var i = 0; i < 4; i++) {
+      await settle();
+    }
+    expect(find.byType(VideoPage), findsOneWidget);
+    Finder key(String name) => find.byKey(ValueKey(name));
+
+    void inView(Size size) {
+      final page = Offset.zero & size;
+      for (final name in [
+        'video page picture',
+        'video page play',
+        'video page timeline',
+        'video tool parts',
+        'video tool follow',
+        'video page done',
+        'play written',
+        'video page back',
+      ]) {
+        final at = tester.getRect(key(name));
+        expect(page.expandToInclude(at), page, reason: '$name at $at, $size');
+      }
+    }
+
+    // A computer's window: the picture large, the tabs beside it.
+    expect(key('video tool parts'), findsOneWidget);
+    expect(key('video tool follow'), findsOneWidget);
+    expect(key('video page whole'), findsOneWidget);
+    final picture = tester.getRect(key('video page picture'));
+    expect(picture.width, greaterThan(800));
+    expect(
+      picture.right,
+      lessThanOrEqualTo(tester.getRect(key('video page panel')).left),
+    );
+    inView(const Size(1440, 900));
+    // The tab Follow, and back.
+    await tester.tap(key('video tool follow'));
+    await settle();
+    expect(key('video page follow'), findsOneWidget);
+    expect(key('mark part'), findsNothing);
+    await tester.tap(key('video tool parts'));
+    await settle();
+    expect(key('mark part'), findsOneWidget);
+
+    // The smallest window: the same tabs, everything in view.
+    tester.view.physicalSize = const Size(1100, 720);
+    await settle();
+    expect(tester.takeException(), isNull);
+    inView(const Size(1100, 720));
+
+    // Narrow: the tabs under the picture, the page scrolls.
+    tester.view.physicalSize = const Size(700, 900);
+    await settle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(key('video tool parts')).top,
+      greaterThan(tester.getRect(key('video page timeline')).bottom),
+    );
   });
 
   testWidgets('the Video page on a phone: one part, no joining', (
@@ -3371,37 +3619,42 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
-    expect(find.text('Live preview'), findsOneWidget);
-    // No logs folder of the user's own: the way to the Dive Logs page.
+    // The picture, and the tools as tabs beside it (spec §10.223).
+    expect(find.byKey(const ValueKey('tool files')), findsOneWidget);
+    // No logs folder of the user's own: the way to the Dive Logs page,
+    // on the tab Overlays with the dive.
+    await tester.tap(find.byKey(const ValueKey('tool overlays')));
+    await tester.pump();
     expect(find.text('Dive logs'), findsNothing);
     expect(find.text(diveLogsButtonLabel), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tool color')));
+    await tester.pump();
     expect(find.text('1 video found'), findsOneWidget);
-    expect(find.byType(RawImage), findsOneWidget);
+    // The preview's picture (the looks have small ones of their own).
+    final shownImage = find.descendant(
+      of: find.byKey(const ValueKey('preview')),
+      matching: find.byType(RawImage),
+    );
+    expect(shownImage, findsOneWidget);
     expect(made.matchedDive, isNotNull);
 
     // A press held on the picture shows the original; let go, and the
     // corrected one is back.
-    final hold = await tester.startGesture(
-      tester.getCenter(find.byType(RawImage)),
-    );
+    final hold = await tester.startGesture(tester.getCenter(shownImage));
     await tester.pump(originalHold ~/ 2);
     expect(made.showOriginal, isFalse);
     await tester.pump(originalHold);
     expect(made.showOriginal, isTrue);
     expect(find.text('Original'), findsOneWidget);
-    expect(
-      tester.widget<RawImage>(find.byType(RawImage)).image,
-      same(made.originalImage),
-    );
+    expect(tester.widget<RawImage>(shownImage).image, same(made.originalImage));
     await hold.up();
     await tester.pumpAndSettle();
     expect(made.showOriginal, isFalse);
     expect(find.text('Original'), findsNothing);
-    expect(
-      tester.widget<RawImage>(find.byType(RawImage)).image,
-      same(made.previewImage),
-    );
+    expect(tester.widget<RawImage>(shownImage).image, same(made.previewImage));
 
+    await tester.tap(find.byKey(const ValueKey('tool overlays')));
+    await tester.pump();
     await tester.tap(find.text('+ Add Overlay…'));
     await tester.pumpAndSettle();
     expect(find.text('Add Overlay'), findsOneWidget);
@@ -3423,10 +3676,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(made.overlays, isEmpty);
     expect(find.text(label), findsNothing);
-    // The preview's card starts level with the first card beside it.
+    // The tabs at the top of the page, Save at the foot of the panel
+    // beside the picture (spec §10.223).
+    expect(tester.getTopLeft(find.byKey(const ValueKey('tool color'))).dy, 0);
+    final saveButton = tester.getRect(find.text('Save 1 file'));
+    expect(saveButton.bottom, greaterThan(1100 - 60));
     expect(
-      tester.getTopLeft(find.text('Live preview')).dy,
-      tester.getTopLeft(find.text('Color correction')).dy,
+      saveButton.left,
+      greaterThan(tester.getRect(find.byKey(const ValueKey('preview'))).right),
     );
     // On a computer too the clock offset is one row, opened to its
     // controls.
@@ -3443,10 +3700,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(made.offsetSeconds, 60);
 
-    // The size is a list of sizes alone; the shape is with the preview
-    // (spec §10.75), and the picture is moved and zoomed on the preview
-    // itself (spec §10.78).
+    // The size is a list of sizes alone, on its tab; the shape is on
+    // the tab "Crop" (spec §10.75, §10.223), and the picture is moved and
+    // zoomed on the preview itself (spec §10.78).
+    await tester.tap(find.byKey(const ValueKey('tool size')));
+    await tester.pump();
     expect(find.byKey(const ValueKey('output size')), findsOneWidget);
+    expect(find.byKey(const ValueKey('picture shape')), findsNothing);
     // One line for where the video stands and the part of it to keep
     // (spec §10.126), on a computer too: no plain sliders for a video.
     final timeline = find.byKey(const ValueKey('video timeline'));
@@ -3592,10 +3852,10 @@ void main() {
       shown.width / shown.height,
       closeTo(made.viewWidth / made.viewHeight, 0.01),
     );
-    await tester.ensureVisible(find.byKey(const ValueKey('picture shape')));
-    await tester.tap(find.byKey(const ValueKey('picture shape')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Portrait 9:16').last);
+    await tester.tap(find.byKey(const ValueKey('tool crop')));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Portrait 9:16'));
+    await tester.tap(find.text('Portrait 9:16'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
@@ -3604,23 +3864,30 @@ void main() {
     expect(made.cropFrame, isNotNull);
     expect(made.cropAt, 0.5);
     // The picture dragged to the right: the window is at its left end.
+    // A drag moves it by shares of the picture's width, which on a
+    // computer is as wide as the window lets it be (spec §10.223): one
+    // and a half times that width is past the end.
     final preview = find.byKey(const ValueKey('preview'));
     await tester.ensureVisible(preview);
-    await tester.drag(preview, const Offset(900, 0));
+    await tester.drag(preview, Offset(tester.getSize(preview).width * 1.5, 0));
     await tester.pump();
     expect(made.cropAt, 0);
     // Smaller with the slider, and then it goes up and down too.
     expect(made.cropSize, 1);
-    await tester.ensureVisible(find.byKey(const ValueKey('crop zoom')));
-    await tester.drag(
-      find.byKey(const ValueKey('crop zoom')),
-      const Offset(120, 0),
-    );
+    // A fifth of the slider (on the tab "Crop", spec §10.223): in, and
+    // still room to go further in.
+    final zoom = find.byKey(const ValueKey('crop zoom'));
+    await tester.ensureVisible(zoom);
+    await tester.drag(zoom, Offset(tester.getSize(zoom).width / 5, 0));
     await tester.pump();
     expect(made.cropSize, lessThan(0.9));
+    expect(made.cropSize, greaterThan(minCropSize));
     expect(made.cropAtY, 0.5);
     await tester.ensureVisible(preview);
-    await tester.drag(preview, const Offset(0, -900));
+    await tester.drag(
+      preview,
+      Offset(0, -tester.getSize(preview).height * 1.5),
+    );
     await tester.pump();
     expect(made.cropAtY, 1);
     // Two fingers apart: further in.
@@ -3644,10 +3911,8 @@ void main() {
     made.outputSize = instagramSizeLabel;
     expect(made.outputSizeChoice!.share!.cropSize, made.cropSize);
     // The bars keep the whole picture: no window.
-    await tester.ensureVisible(find.byKey(const ValueKey('picture shape')));
-    await tester.tap(find.byKey(const ValueKey('picture shape')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Portrait with bars').last);
+    await tester.ensureVisible(find.text('Portrait with bars'));
+    await tester.tap(find.text('Portrait with bars'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
@@ -3687,6 +3952,143 @@ void main() {
     expect(open, findsNothing);
     expect(find.byKey(const ValueKey('show written')), findsNothing);
   });
+  testWidgets('a computer\'s page: the picture as large as the window '
+      'lets it be, the tools as tabs beside it, the overlays on a tab of '
+      'their own at every height (owner, 2026-12-18; spec §10.223)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {sourceField: clip, outputField: '/out'},
+    });
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+              ),
+              setup: (_) async {
+                made = controller(correct: (job) async => job.$2);
+                await made.setLogs(logs);
+                return made;
+              },
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    Finder key(String name) => find.byKey(ValueKey(name));
+    Set<String> tabs() => {
+      for (final tool in const [
+        'color',
+        'overlays',
+        'crop',
+        'video',
+        'size',
+        'files',
+      ])
+        if (key('tool $tool').evaluate().isNotEmpty) tool,
+    };
+
+    // Tall: the overlays and the dive on their tab all the same ("it
+    // should be a tab"); Save at the panel's foot, where the results go
+    // over it.
+    expect(tabs(), {'color', 'overlays', 'crop', 'video', 'size', 'files'});
+    expect(find.text('+ Add Overlay…'), findsNothing);
+    expect(find.text('Clock offset'), findsNothing);
+    expect(find.text('Saved to /out'), findsOneWidget);
+    expect(find.text('Save 1 file'), findsOneWidget);
+    // Every profile is a look on a computer, the two a phone leaves out
+    // too (spec §10.211).
+    for (final name in made.colorProfileList) {
+      expect(key('look $name'), findsOneWidget, reason: name);
+    }
+    await tester.tap(key('look ${ColorController.lookOff}'));
+    await tester.pump();
+    expect(made.colorChecked, isFalse);
+    await tester.tap(key('look ${ColorController.lookStronger}'));
+    await tester.pump();
+    expect(made.colorChecked, isTrue);
+    expect(made.colorProfile, ColorController.lookStronger);
+    // The picture: wider than the page's old column (760), at its own
+    // shape, left of the panel.
+    final picture = tester.getRect(key('preview'));
+    expect(picture.width, greaterThan(760));
+    expect(
+      picture.width / picture.height,
+      closeTo(made.viewWidth / made.viewHeight, 0.01),
+    );
+    expect(picture.right, lessThan(tester.getRect(key('tool color')).left));
+    // The Files tab: what was chosen, where the results go, how they are
+    // written.
+    await tester.tap(key('tool files'));
+    await tester.pump();
+    for (final text in [
+      'Output filename',
+      'Skip if target exists',
+      'Hardware acceleration',
+      '/out',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text('+ Add Overlay…'), findsNothing);
+    // The dive under the picture goes to where the dive is.
+    await tester.tap(key('dive chip'));
+    await tester.pump();
+    expect(find.text('+ Add Overlay…'), findsOneWidget);
+    expect(find.text('Clock offset'), findsOneWidget);
+    expect(find.text('Output filename'), findsNothing);
+    await tester.tap(key('tool color'));
+    await tester.pump();
+
+    // Lower: the same tabs.
+    tester.view.physicalSize = const Size(1400, 800);
+    await _settleReal(tester);
+    expect(tester.takeException(), isNull);
+    expect(tabs(), {'color', 'overlays', 'crop', 'video', 'size', 'files'});
+    expect(find.text('+ Add Overlay…'), findsNothing);
+    await tester.tap(key('dive chip'));
+    await tester.pump();
+    expect(find.text('+ Add Overlay…'), findsOneWidget);
+    expect(find.text('Clock offset'), findsOneWidget);
+    // The page and everything under the picture in view.
+    final page = Offset.zero & const Size(1400, 800);
+    for (final name in [
+      'preview',
+      'preview play',
+      'video timeline',
+      'open video page',
+      'tool files',
+    ]) {
+      final at = tester.getRect(key(name));
+      expect(page.expandToInclude(at), page, reason: '$name at $at');
+    }
+    expect(
+      page.expandToInclude(tester.getRect(find.text('Save 1 file'))),
+      page,
+    );
+
+    // Narrower than a computer's window: the tools under the picture,
+    // the page scrolls, nothing overflows.
+    tester.view.physicalSize = const Size(700, 900);
+    await _settleReal(tester);
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(key('tool color')).top,
+      greaterThan(tester.getRect(key('preview')).bottom),
+    );
+  });
+
   testWidgets('on a phone: "Open" after a run of one file, no folder to '
       'show (0.2 fixing FIX10)', (tester) async {
     tester.view.physicalSize = const Size(420, 1800);
@@ -3886,6 +4288,29 @@ void main() {
       'punchy',
     ]);
     made.colorProfile = autoProfileName;
+  });
+
+  test('a fresh install: a phone starts on "Auto", a computer on the '
+      'first profile; a profile saved stays (owner, 2026-12-18; spec '
+      '§10.218)', () {
+    final computer = controller();
+    addTearDown(computer.dispose);
+    expect(computer.colorProfile, computer.colorProfileList.first);
+    final phone = controller(firstProfile: autoProfileName);
+    addTearDown(phone.dispose);
+    expect(phone.colorProfile, autoProfileName);
+    // Off, Auto and vivid from the start: nothing to fall out later.
+    expect(phone.lookList, [
+      ColorController.lookOff,
+      autoProfileName,
+      ColorController.lookStronger,
+    ]);
+    config.updateSettings({
+      'fields': {colorProfileField: 'punchy'},
+    });
+    final saved = controller(firstProfile: autoProfileName);
+    addTearDown(saved.dispose);
+    expect(saved.colorProfile, 'punchy');
   });
 
   test('the preview\'s height: more of a phone on its side', () {

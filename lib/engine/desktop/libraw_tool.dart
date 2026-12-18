@@ -52,51 +52,58 @@ List<String> libRawArgs(
 /// engine looks at that, and its gains are set on the RAW data). `null`
 /// for a file the tool cannot develop: the camera's JPEG inside it is
 /// read then. [workDir] makes the working folder (the app's temporary
-/// one when not given).
-RawDeveloper libRawDeveloper(String tool, {Directory Function()? workDir}) =>
-    (path) async {
-      final work = (workDir ?? () => appTempDir('uwmedia_raw_'))();
-      Future<Uint8List?> develop({
-        bool half = false,
-        List<double>? gains,
-      }) async {
-        final output = p.join(work.path, half ? 'small.bmp' : 'picture.bmp');
-        final ToolRun run;
-        try {
-          run = await ToolRun.start(
-            tool,
-            libRawArgs(path, output, half: half, gains: gains),
-          );
-        } on ProcessException {
-          return null;
-        }
-        // What it says is not shown: a file it cannot develop is read
-        // as its camera's JPEG.
-        await run.lines.drain<void>();
-        if (await run.exitCode != 0) {
-          return null;
-        }
-        final file = File(output);
-        return file.existsSync() ? file.readAsBytes() : null;
-      }
+/// one when not given). With [small] the picture is developed at half
+/// the size, for a preview: about a fifth of the time, and still wider
+/// than the preview (owner on Windows, 2026-12-18: "very slow"; spec
+/// §10.221).
+RawDeveloper libRawDeveloper(
+  String tool, {
+  Directory Function()? workDir,
+  bool small = false,
+}) => (path) async {
+  final work = (workDir ?? () => appTempDir('uwmedia_raw_'))();
+  Future<Uint8List?> develop({bool half = false, List<double>? gains}) async {
+    final output = p.join(work.path, half ? 'small.bmp' : 'picture.bmp');
+    final ToolRun run;
+    try {
+      run = await ToolRun.start(
+        tool,
+        libRawArgs(path, output, half: half, gains: gains),
+      );
+    } on ProcessException {
+      return null;
+    }
+    // What it says is not shown: a file it cannot develop is read
+    // as its camera's JPEG.
+    await run.lines.drain<void>();
+    if (await run.exitCode != 0) {
+      return null;
+    }
+    final file = File(output);
+    return file.existsSync() ? file.readAsBytes() : null;
+  }
 
-      try {
-        List<double>? gains;
-        if (rawBalance) {
-          final small = await develop(half: true);
-          if (small == null) {
-            return null;
-          }
-          gains = await balanceGainsOfPicture(small);
-        }
-        return await develop(gains: gains);
-      } on FileSystemException {
+  try {
+    List<double>? gains;
+    if (rawBalance) {
+      final looked = await develop(half: true);
+      if (looked == null) {
         return null;
-      } finally {
-        try {
-          work.deleteSync(recursive: true);
-        } on FileSystemException {
-          // The sweep at the next start takes it.
-        }
       }
-    };
+      gains = await balanceGainsOfPicture(looked);
+      // No gains to set: the half-size picture is the preview's.
+      if (small && gains == null) {
+        return looked;
+      }
+    }
+    return await develop(half: small, gains: gains);
+  } on FileSystemException {
+    return null;
+  } finally {
+    try {
+      work.deleteSync(recursive: true);
+    } on FileSystemException {
+      // The sweep at the next start takes it.
+    }
+  }
+};

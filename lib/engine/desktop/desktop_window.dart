@@ -106,6 +106,15 @@ class DesktopWindowHost with WindowListener implements WindowHost {
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         AppLog.note('App', 'Asked to quit');
+        // On Windows and Linux the close button asks this as well as
+        // closing the window: a page over the others that takes the
+        // close (the Video page) takes this too, or the app would be
+        // going with its window kept (spec §10.219). Cmd+Q on a Mac
+        // quits whatever page is open.
+        if (!Platform.isMacOS && _guard.pageTakesClose()) {
+          AppLog.note('App', 'Not quit: the close button closed a page');
+          return AppExitResponse.cancel;
+        }
         if (await _guard.quit(save: _saveQuietly)) {
           return AppExitResponse.exit;
         }

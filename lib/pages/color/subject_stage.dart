@@ -25,6 +25,10 @@ abstract interface class FramePlayer {
   /// asks for a frame at a time.
   bool get plays;
 
+  /// Whether a second reading of a video may start while one is going
+  /// (ffmpeg's: a process each); a phone's engine reads one at a time.
+  bool get readsTwoAtOnce;
+
   /// The frames of [path] from [seconds] on, [fps] a second, as RGB at
   /// [width] by [height], each with its time in the video. The listener
   /// sets the pace; one that stops listening ends the reading.
@@ -51,6 +55,106 @@ Stream<(double, RgbImage)> playedOrGrabbed(
   }
   if (!any) {
     yield* grabbed();
+  }
+}
+
+/// A playing preview's frames across changes of the speed (spec §10.189,
+/// §10.221), each with the speed it is shown at. [open] gives the frames
+/// from a time at a speed; when [speed] says another, they are opened
+/// anew from the last frame given, and the frames already given are not
+/// given again. With [overlap] the old reading goes on, at the new speed,
+/// until the new one's first frame is in: an ffmpeg started anew takes
+/// half a second or more on Windows, and ending the old one a quarter,
+/// and the picture stood still that long (owner on Windows, 2026-12-18).
+/// Without it (a phone's engine reads one video at a time) the old one is
+/// ended first.
+Stream<(double, RgbImage, double)> switchingFrames(
+  Stream<(double, RgbImage)> Function(double from, double speed) open, {
+  required double from,
+  required double Function() speed,
+  bool overlap = false,
+}) async* {
+  var shown = speed();
+  var current = StreamIterator(open(from, shown));
+  StreamIterator<(double, RgbImage)>? next;
+  Future<bool>? nextFirst;
+  var nextSpeed = shown;
+  var nextIn = false;
+  var last = from;
+  var started = false;
+  // After a change: the frames of the new reading up to the last one
+  // given are passed over; whether one is left.
+  Future<bool> skipShown() async {
+    while (current.current.$1 <= last) {
+      if (!await current.moveNext()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  try {
+    while (true) {
+      final wanted = speed();
+      if (next == null && wanted != shown) {
+        if (overlap) {
+          nextSpeed = wanted;
+          nextIn = false;
+          final reading = StreamIterator(open(last, wanted));
+          next = reading;
+          final first = nextFirst = reading.moveNext();
+          unawaited(
+            first.then(
+              (_) => nextIn = true,
+              onError: (Object _) => nextIn = true,
+            ),
+          );
+        } else {
+          await current.cancel();
+          shown = wanted;
+          current = StreamIterator(open(last, wanted));
+          if (!await current.moveNext() || !await skipShown()) {
+            return;
+          }
+          last = current.current.$1;
+          yield (last, current.current.$2, shown);
+          continue;
+        }
+      }
+      final reading = next;
+      if (reading != null && nextIn) {
+        final has = await nextFirst!;
+        unawaited(current.cancel());
+        current = reading;
+        next = null;
+        shown = nextSpeed;
+        if (!has || !await skipShown()) {
+          return;
+        }
+        last = current.current.$1;
+        yield (last, current.current.$2, shown);
+        continue;
+      }
+      if (!await current.moveNext()) {
+        if (reading == null) {
+          return;
+        }
+        // The old reading ended first: on with the new one.
+        await nextFirst!.then((_) {}, onError: (Object _) {});
+        nextIn = true;
+        continue;
+      }
+      final (at, frame) = current.current;
+      if (started && at <= last) {
+        continue;
+      }
+      started = true;
+      last = at;
+      yield (at, frame, reading != null ? nextSpeed : shown);
+    }
+  } finally {
+    await current.cancel();
+    await next?.cancel();
   }
 }
 
@@ -90,9 +194,16 @@ typedef SubjectLook = (ColorProfile profile, Float32List filter);
 /// playing, before a later frame is analysed.
 const subjectLookSeconds = 1.0;
 
-/// The width a video is played at (a still frame is shown at the
-/// preview's working width).
+/// The width a video is played at on a phone (a still frame is shown at
+/// the preview's working width).
 const subjectPlayWidth = 960;
+
+/// The width a video is played at on a computer, whose window shows it
+/// larger: 960 looked soft there (owner on Windows, 2026-12-18; spec
+/// §10.222). ffmpeg gives as many frames a second at this width as at
+/// 960 on the owner's Windows PC; the decoding of the video is what
+/// takes the time.
+const desktopPlayWidth = 1280;
 
 /// How gently the window moves between keyframes until the user says
 /// otherwise.
@@ -109,6 +220,7 @@ class SubjectStage extends ChangeNotifier {
     required this.width,
     required this.height,
     required this.stillWidth,
+    this.playWidth = subjectPlayWidth,
     required this.frameAt,
     required this.player,
     required this.lookOf,
@@ -149,6 +261,9 @@ class SubjectStage extends ChangeNotifier {
 
   /// The width a still frame is read at.
   final int stillWidth;
+
+  /// The width the video is played at.
+  final int playWidth;
 
   /// A frame of the video at a time, at a size.
   final Future<RgbImage?> Function(double seconds, int width, int height)
@@ -783,7 +898,7 @@ class SubjectStage extends ChangeNotifier {
     final from = outside ? partStart : _position;
     _position = from;
     notifyListeners();
-    final (w, h) = _sized(subjectPlayWidth);
+    final (w, h) = _sized(playWidth);
     final streamed = player;
     final frames = streamed != null && streamed.plays
         ? playedOrGrabbed(

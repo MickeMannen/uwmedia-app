@@ -68,6 +68,9 @@ class FakePlayer implements FramePlayer {
   @override
   bool plays = true;
 
+  @override
+  bool get readsTwoAtOnce => false;
+
   /// Set when the listener stopped before the frames ran out.
   bool cut = false;
 
@@ -106,6 +109,7 @@ void main() {
     double seconds = 10,
     double at = 0,
     bool color = true,
+    int playWidth = subjectPlayWidth,
   }) => SubjectStage(
     path: '/m/Abyss.MP4',
     fps: fps,
@@ -113,6 +117,7 @@ void main() {
     width: 3840,
     height: 2160,
     stillWidth: 1920,
+    playWidth: playWidth,
     frameAt: (seconds, width, height) async {
       grabbed.add((seconds, width, height));
       return RgbImage(width, height, Uint8List(width * height * 3));
@@ -192,6 +197,18 @@ void main() {
       expect(drawnWith, everyElement(look));
       expect(drawnWith, hasLength(5));
       expect(grabbed, isEmpty);
+      s.dispose();
+    });
+  });
+
+  testWidgets('playing on a computer: wider (owner on Windows, 2026-12-18; '
+      'spec §10.222)', (tester) async {
+    await tester.runAsync(() async {
+      final player = FakePlayer();
+      final s = stage(player: player, at: 1, playWidth: desktopPlayWidth);
+      await s.play();
+      expect(player.asked.single, (1.0, 25.0, 1280, 720));
+      expect(looked, [1280]);
       s.dispose();
     });
   });

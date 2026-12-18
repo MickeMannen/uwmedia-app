@@ -67,7 +67,7 @@ void main() {
       'UWMedia problem report',
       'Version: 0.2.3',
       '',
-      'Log (last 5 lines):',
+      'Log of this run (5 lines):',
       '2026-12-02 10:12:00 [Color] Finished',
       cut,
       '  … the same 2 more times',
@@ -168,15 +168,32 @@ void main() {
       'Version: 0.1.0\n'
       'System: ios 18.1\n'
       '\n'
-      'Log (last 2 lines):\n'
+      'Log of this run (2 lines):\n'
       'a\n'
       'b\n',
     );
     expect(reportText(const {}, const []), contains('The log is empty.'));
     final long = [for (var i = 0; i < reportLogLines + 50; i++) 'line $i'];
     final lines = reportText(const {}, long).split('\n');
-    expect(lines, contains('Log (last $reportLogLines lines):'));
+    expect(lines, contains('Log of this run ($reportLogLines lines):'));
     expect(lines, isNot(contains('line 49')));
     expect(lines, contains('line 50'));
+  });
+
+  test('the report carries this run\'s lines only, from its start '
+      '(owner, 2026-12-18)', () {
+    const log = [
+      '2026-12-04 12:23:09 [App] Started on windows 10',
+      '2026-12-04 12:28:45 [App] Asked to quit',
+      '2026-12-18 09:40:57 [App] Started on windows 10',
+      '2026-12-18 09:44:25 [App] Asked to quit',
+    ];
+    final text = reportText(const {}, log);
+    expect(text, contains('Log of this run (2 lines):'));
+    expect(text, isNot(contains('2026-12-04')));
+    expect(text, contains('2026-12-18 09:40:57 [App] Started on windows 10'));
+    // The start further back than the lines given: all of them are this
+    // run's.
+    expect(thisRunLines(const ['a', 'b']), ['a', 'b']);
   });
 }

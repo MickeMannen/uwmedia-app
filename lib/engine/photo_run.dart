@@ -28,6 +28,7 @@ import 'package:uwmedia_app/core/image/jpeg_tables.dart';
 import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/units/units.dart';
+import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/exiftool.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
     show EngineException;
@@ -599,14 +600,27 @@ class PhotoRun {
         'Photos are saved as JPEG or PNG, not ${p.extension(target)}',
       );
     }
+    // A RAW file's steps timed for the log (owner on Windows, 2026-12-18:
+    // "very slow").
+    final rawFile = isRawPath(source);
+    final watch = Stopwatch()..start();
+    final times = <String>[];
+    void step(String what) {
+      if (rawFile) {
+        times.add('$what ${watch.elapsedMilliseconds} ms');
+        watch.reset();
+      }
+    }
+
     // A RAW file to be corrected, where the system develops it at more
     // than 8 bits: the correction starts from those (spec §10.174).
-    final deep = colorCorrect && engine != null && isRawPath(source)
+    final deep = colorCorrect && engine != null && rawFile
         ? await rawDeepDeveloper?.call(source)
         : null;
     final List<String> said;
     final Uint8List bytes;
     if (deep != null) {
+      step('developed');
       said = const [];
       bytes = await processDeep(
         deep,
@@ -620,6 +634,7 @@ class PhotoRun {
     } else {
       // A RAW file developed, or the camera's JPEG in it (spec §10.172).
       final (sourceBytes, raw) = await readPhoto(source);
+      step(raw == RawSource.cameraJpeg ? 'its JPEG read' : 'developed');
       said = [if (raw == RawSource.cameraJpeg) cameraJpegNote];
       bytes = await process(
         sourceBytes,
@@ -632,8 +647,17 @@ class PhotoRun {
         compare: compare,
       );
     }
+    step('corrected, drawn and encoded');
     await File(target).writeAsBytes(bytes, flush: true);
+    step('written');
+    void logTimes() {
+      if (rawFile) {
+        AppLog.note('Color', '${p.basename(source)}: ${times.join(', ')}');
+      }
+    }
+
     if (exiftool == null) {
+      logTimes();
       return said;
     }
     final messages = await exiftool.copyAll(
@@ -648,6 +672,8 @@ class PhotoRun {
     if (!const ['', '1'].contains(turned['Orientation'])) {
       await exiftool.setTags(target, {'Orientation': 1});
     }
+    step('tags copied');
+    logTimes();
     return [...said, ...messages];
   }
 }

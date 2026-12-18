@@ -61,6 +61,7 @@ Future<void> main() async {
     );
     if (tool != null) {
       rawDeveloper = libRawDeveloper(tool);
+      rawPreviewDeveloper = libRawDeveloper(tool, small: true);
     }
   }
   // The colour correction of a RAW file starts from 8 bits (owner,

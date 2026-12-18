@@ -652,7 +652,10 @@ void main() {
       await show(tester, made);
       final c = await colorWithClip(tester);
       c.setPart(4, 6);
-      // "Save to", "An album in Photos…", the album named, OK.
+      // The tab "Files" (spec §10.223), then "Save to", "An album in
+      // Photos…", the album named, OK.
+      await tester.tap(find.byKey(const ValueKey('tool files')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
       await tester.tap(find.text(saveToLabel));
       await tester.pumpAndSettle(const Duration(milliseconds: 200));
       await tester.tap(find.text(saveToAlbumChoice).last);
