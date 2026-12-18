@@ -6,7 +6,10 @@
 /// page (owner, 2026-12-18: "video should have same layout"; spec
 /// §10.224): the picture large, the player and the timeline under it,
 /// the tools as tabs beside it (Parts, Follow) and "Done" at the panel's
-/// foot. A phone has sketch D2 of `docs/design/video-page.md`. The Color
+/// foot. In the Color page itself, as its tab Edit, on a computer (owner,
+/// 2026-12-18: "skip the edit window"; spec §10.226): [frame] gives the
+/// Color page's top, tabs and foot, and Parts and Follow are one panel.
+/// A phone has sketch D2 of `docs/design/video-page.md`. The Color
 /// page keeps the colour, the overlays, the output and the run; this
 /// page works on the same [ColorController].
 library;
@@ -51,8 +54,13 @@ class VideoPage extends StatefulWidget {
     required this.endStage,
     this.desktop = true,
     this.units = UnitSystem.metric,
+    this.frame,
     super.key,
   });
+
+  /// On a computer, the Color page's own parts around this one when it is
+  /// that page's tab Edit (spec §10.226); `null` for a page of its own.
+  final VideoPageFrame? frame;
 
   /// The units the depth beside the timeline's curve is written in.
   final UnitSystem units;
@@ -79,6 +87,131 @@ class VideoPage extends StatefulWidget {
   State<VideoPage> createState() => _VideoPageState();
 }
 
+/// What the Color page puts around the Video page shown as its tab Edit
+/// (spec §10.226): the line over the picture, the tabs and the foot of
+/// the panel.
+class VideoPageFrame {
+  const VideoPageFrame({
+    required this.top,
+    required this.tabs,
+    required this.foot,
+  });
+
+  final Widget top;
+  final Widget tabs;
+  final Widget foot;
+}
+
+/// A video's timeline with its zoom (spec §10.181, §10.227): the wheel
+/// zooms around the mark, two fingers zoom, a double touch shows the
+/// whole video again, and the buttons beside it zoom in and out. The
+/// zoom is the controller's, one for the Color page's tabs and the Video
+/// page. While two fingers are down, [line] moves neither the mark nor a
+/// part's end.
+class TimelineZoom extends StatefulWidget {
+  const TimelineZoom({
+    required this.controller,
+    required this.line,
+    this.name = 'video page',
+    super.key,
+  });
+
+  final ColorController controller;
+
+  /// The timeline, given whether two fingers are down.
+  final Widget Function(bool Function() pinching) line;
+
+  /// The first words of the keys.
+  final String name;
+
+  @override
+  State<TimelineZoom> createState() => _TimelineZoomState();
+}
+
+class _TimelineZoomState extends State<TimelineZoom> {
+  ColorController get c => widget.controller;
+
+  void _zoomBy(double factor) => c.timelineZoom = c.timelineZoom * factor;
+
+  // Where each finger is, and what the zoom and the fingers' distance
+  // were when the second came down.
+  final _fingers = <int, Offset>{};
+  double _pinchFrom = 1;
+  double _pinchSpan = 0;
+  bool get _pinching => _fingers.length >= 2;
+
+  double _span() {
+    final at = _fingers.values.take(2).toList();
+    return (at[0] - at[1]).distance;
+  }
+
+  void _fingerDown(PointerDownEvent event) {
+    _fingers[event.pointer] = event.position;
+    if (_fingers.length == 2) {
+      _pinchFrom = c.timelineZoom;
+      _pinchSpan = _span();
+    }
+  }
+
+  void _fingerMoved(PointerMoveEvent event) {
+    if (!_fingers.containsKey(event.pointer)) {
+      return;
+    }
+    _fingers[event.pointer] = event.position;
+    if (_pinching && _pinchSpan > 8) {
+      c.timelineZoom = _pinchFrom * _span() / _pinchSpan;
+    }
+  }
+
+  void _fingerUp(PointerEvent event) => _fingers.remove(event.pointer);
+
+  @override
+  Widget build(BuildContext context) {
+    final zoom = c.timelineZoom;
+    return Row(
+      children: [
+        Expanded(
+          child: Listener(
+            key: ValueKey('${widget.name} timeline touch'),
+            onPointerDown: _fingerDown,
+            onPointerMove: _fingerMoved,
+            onPointerUp: _fingerUp,
+            onPointerCancel: _fingerUp,
+            onPointerSignal: (signal) {
+              if (signal is PointerScrollEvent && signal.scrollDelta.dy != 0) {
+                _zoomBy(signal.scrollDelta.dy < 0 ? 1.25 : 0.8);
+              }
+            },
+            child: GestureDetector(
+              onDoubleTap: zoom > 1 ? () => c.timelineZoom = 1 : null,
+              child: widget.line(() => _pinching),
+            ),
+          ),
+        ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              key: const ValueKey('timeline zoom in'),
+              icon: const Icon(Icons.zoom_in, size: 20),
+              tooltip: 'Zoom in on the timeline, around the mark',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _zoomBy(2),
+            ),
+            IconButton(
+              key: const ValueKey('timeline zoom out'),
+              icon: const Icon(Icons.zoom_out, size: 20),
+              tooltip: 'Zoom out',
+              visualDensity: VisualDensity.compact,
+              onPressed: zoom > 1 ? () => _zoomBy(0.5) : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// The tools of a computer's Video page, one shown at a time beside the
 /// picture (spec §10.224).
 enum VideoTool {
@@ -98,67 +231,6 @@ class _VideoPageState extends State<VideoPage> {
   VideoTool _tool = VideoTool.parts;
   List<ui.Image> _pictures = const [];
   bool _gone = false;
-
-  // How far the timeline is zoomed in: 1 shows the whole video. The
-  // stretch shown lies around the mark, held inside the video.
-  double _zoom = 1;
-  static const _maxZoom = 64.0;
-
-  // The stretch of the video the timeline shows.
-  ({double from, double until}) get _view {
-    final length = c.videoSeconds;
-    if (_zoom <= 1 || length <= 0) {
-      return (from: 0, until: length);
-    }
-    final span = length / _zoom;
-    final from = (c.scrubSeconds - span / 2).clamp(0.0, length - span);
-    return (from: from, until: from + span);
-  }
-
-  void _zoomBy(double factor) => _zoomTo(_zoom * factor);
-
-  void _zoomTo(double zoom) {
-    // No closer than two seconds across the line.
-    final most = c.videoSeconds <= 2 ? 1.0 : c.videoSeconds / 2;
-    final next = zoom.clamp(1.0, most < _maxZoom ? most : _maxZoom);
-    if (next != _zoom) {
-      setState(() => _zoom = next);
-    }
-  }
-
-  // Two fingers on the timeline zoom it (a phone, a trackpad's touch
-  // screen): where each finger is, and what the zoom and the fingers'
-  // distance were when the second came down. While two are down the
-  // timeline does not move the mark or a part's end.
-  final _fingers = <int, Offset>{};
-  double _pinchFrom = 1;
-  double _pinchSpan = 0;
-  bool get _pinching => _fingers.length >= 2;
-
-  double _span() {
-    final at = _fingers.values.take(2).toList();
-    return (at[0] - at[1]).distance;
-  }
-
-  void _fingerDown(PointerDownEvent event) {
-    _fingers[event.pointer] = event.position;
-    if (_fingers.length == 2) {
-      _pinchFrom = _zoom;
-      _pinchSpan = _span();
-    }
-  }
-
-  void _fingerMoved(PointerMoveEvent event) {
-    if (!_fingers.containsKey(event.pointer)) {
-      return;
-    }
-    _fingers[event.pointer] = event.position;
-    if (_pinching && _pinchSpan > 8) {
-      _zoomTo(_pinchFrom * _span() / _pinchSpan);
-    }
-  }
-
-  void _fingerUp(PointerEvent event) => _fingers.remove(event.pointer);
 
   // The stage of "Follow a subject…" while its steps take the page's
   // place.
@@ -377,82 +449,42 @@ class _VideoPageState extends State<VideoPage> {
 
   Widget _timeline({double height = videoPageTimelineHeight}) {
     final chosen = c.trimmed ? c.part : null;
-    final view = _view;
-    final line = VideoTimeline(
-      key: const ValueKey('video page timeline'),
-      seconds: c.videoSeconds,
-      position: c.scrubSeconds,
-      from: view.from,
-      until: view.until,
-      partStart: chosen?.start,
-      partEnd: chosen?.end,
-      others: [
-        for (final part in c.partList)
-          if (part != chosen) part,
-      ],
-      marked: c.markedAt,
-      pictures: _pictures,
-      depths: c.videoDepths,
-      depthText: (metres) =>
-          '${depth(metres, widget.units).toStringAsFixed(1)} '
-          '${depthLabel(widget.units)}',
-      height: height,
-      enabled: c.scrubEnabled && !c.isRunning,
-      onSeek: (seconds) {
-        if (!_pinching) {
-          unawaited(c.scrubToSeconds(seconds, dragged: true));
-        }
-      },
-      onPart: c.canTrim
-          ? (start, end) {
-              if (!_pinching) {
-                c.setPart(start, end);
+    final view = c.timelineView;
+    return TimelineZoom(
+      controller: c,
+      line: (pinching) => VideoTimeline(
+        key: const ValueKey('video page timeline'),
+        seconds: c.videoSeconds,
+        position: c.scrubSeconds,
+        from: view.from,
+        until: view.until,
+        partStart: chosen?.start,
+        partEnd: chosen?.end,
+        others: [
+          for (final part in c.partList)
+            if (part != chosen) part,
+        ],
+        marked: c.markedAt,
+        pictures: _pictures,
+        depths: c.videoDepths,
+        depthText: (metres) =>
+            '${depth(metres, widget.units).toStringAsFixed(1)} '
+            '${depthLabel(widget.units)}',
+        height: height,
+        enabled: c.scrubEnabled && !c.isRunning,
+        onSeek: (seconds) {
+          if (!pinching()) {
+            unawaited(c.scrubToSeconds(seconds, dragged: true));
+          }
+        },
+        onPart: c.canTrim
+            ? (start, end) {
+                if (!pinching()) {
+                  c.setPart(start, end);
+                }
               }
-            }
-          : null,
-    );
-    return Row(
-      children: [
-        Expanded(
-          // The wheel zooms around the mark; a double touch shows the
-          // whole video again.
-          child: Listener(
-            key: const ValueKey('video page timeline touch'),
-            onPointerDown: _fingerDown,
-            onPointerMove: _fingerMoved,
-            onPointerUp: _fingerUp,
-            onPointerCancel: _fingerUp,
-            onPointerSignal: (signal) {
-              if (signal is PointerScrollEvent && signal.scrollDelta.dy != 0) {
-                _zoomBy(signal.scrollDelta.dy < 0 ? 1.25 : 0.8);
-              }
-            },
-            child: GestureDetector(
-              onDoubleTap: _zoom > 1 ? () => setState(() => _zoom = 1) : null,
-              child: line,
-            ),
-          ),
-        ),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              key: const ValueKey('timeline zoom in'),
-              icon: const Icon(Icons.zoom_in, size: 20),
-              tooltip: 'Zoom in on the timeline, around the mark',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _zoomBy(2),
-            ),
-            IconButton(
-              key: const ValueKey('timeline zoom out'),
-              icon: const Icon(Icons.zoom_out, size: 20),
-              tooltip: 'Zoom out',
-              visualDensity: VisualDensity.compact,
-              onPressed: _zoom > 1 ? () => _zoomBy(0.5) : null,
-            ),
-          ],
-        ),
-      ],
+            : null,
+      ),
     );
   }
 
@@ -881,6 +913,35 @@ class _VideoPageState extends State<VideoPage> {
     }
   }
 
+  // The Color page's tab Edit (spec §10.226): the parts, following a
+  // subject under them, and what is written played; Save is the Color
+  // page's, at the foot.
+  List<Widget> _editPanel() => [
+    // What the parts come to, as the page of its own says over the
+    // picture.
+    MutedText(c.partsText, key: const ValueKey('video page parts')),
+    ..._panel(VideoTool.parts),
+    const Divider(),
+    const Text(
+      'Follow a subject',
+      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+    ),
+    ..._panel(VideoTool.follow),
+    const Divider(),
+    Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Tooltip(
+        message: _playWrittenTip,
+        child: OutlinedButton.icon(
+          key: const ValueKey('play written'),
+          onPressed: c.canPlay && !c.playing ? c.playWritten : null,
+          icon: const Icon(Icons.play_arrow, size: 18),
+          label: const Text('Play the result'),
+        ),
+      ),
+    ),
+  ];
+
   // The tabs, one chosen.
   Widget _tabs() => Material(
     color: cardBackground,
@@ -961,34 +1022,39 @@ class _VideoPageState extends State<VideoPage> {
   // picture, the player and the timeline. [fixed]: the picture takes the
   // height the rest leaves; otherwise it has a height of its own.
   Widget _desktopPicture(BuildContext context, {required bool fixed}) {
-    final top = Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
-      child: Row(
-        spacing: 8,
-        children: [
-          TextButton.icon(
-            key: const ValueKey('video page back'),
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.arrow_back, size: 18),
-            label: const Text('Color'),
+    final top =
+        widget.frame?.top ??
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+          child: Row(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('video page back'),
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.arrow_back, size: 18),
+                label: const Text('Color'),
+              ),
+              Expanded(
+                child: Text(
+                  c.videoName ?? '',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: MutedText(
+                  c.partsText,
+                  key: const ValueKey('video page parts'),
+                  maxLines: 1,
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: Text(
-              c.videoName ?? '',
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-            ),
-          ),
-          Flexible(
-            child: MutedText(
-              c.partsText,
-              key: const ValueKey('video page parts'),
-              maxLines: 1,
-            ),
-          ),
-        ],
-      ),
-    );
+        );
     final under = Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       child: Column(
@@ -1014,26 +1080,24 @@ class _VideoPageState extends State<VideoPage> {
   // layout"): as the Color page's (spec §10.223), the same tabs at every
   // size of the window.
   Widget _desktop(BuildContext context, BoxConstraints page) {
+    final frame = widget.frame;
     final panel = Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
-        children: _panel(_tool),
+        children: frame == null ? _panel(_tool) : _editPanel(),
       ),
     );
+    final tabs = frame?.tabs ?? _tabs();
+    final foot = frame?.foot ?? _foot(context);
     // Narrower than a computer's smallest window: one column that
     // scrolls, the picture over the tools.
     if (page.maxWidth < desktopSideFrom) {
       return SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _desktopPicture(context, fixed: false),
-            _tabs(),
-            panel,
-            _foot(context),
-          ],
+          children: [_desktopPicture(context, fixed: false), tabs, panel, foot],
         ),
       );
     }
@@ -1053,10 +1117,10 @@ class _VideoPageState extends State<VideoPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _tabs(),
+              tabs,
               Expanded(child: SingleChildScrollView(child: panel)),
               const Divider(height: 1),
-              _foot(context),
+              foot,
             ],
           ),
         ),

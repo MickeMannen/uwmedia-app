@@ -57,6 +57,7 @@ import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:uwmedia_app/widgets/run_progress.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 import 'package:uwmedia_app/widgets/video_timeline.dart';
 
@@ -1893,49 +1894,45 @@ void main() {
     });
   });
 
-  test(
-    'a short part of a long video is shown wide, a large one is not',
-    () async {
-      // Two minutes.
-      engine.videoFrames = 3000;
-      final c = controller(correct: (job) async => job.$2);
-      await c.setSource(clip);
-      expect(c.videoSeconds, 120);
-      expect((c.partFrom, c.partUntil), (0.0, 120.0));
-      // Ten seconds of it: while an end is held the line stays; let go, it
-      // shows the part with five seconds around it.
-      c.setPart(60, 70);
-      expect((c.partFrom, c.partUntil), (0.0, 120.0));
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (55.0, 75.0));
-      // An end dragged into the margin makes the part longer, and the line
-      // follows when it is let go again.
-      c.setPart(56, 70);
-      expect(c.partFrom, 55.0);
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (51.0, 75.0));
-      // A part that with its margin is a third of the video or more: the
-      // whole video's line, which does not change under the hand (owner,
-      // 2026-11-29).
-      c.setPart(40, 70);
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (0.0, 120.0));
-      c.setPart(30, 110);
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (0.0, 120.0));
-      // Near the video's ends the margin stops at them.
-      c.setPart(0, 8);
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (0.0, 13.0));
-      c.setPart(115, 120);
-      c.settlePartView();
-      expect((c.partFrom, c.partUntil), (110.0, 120.0));
-      // No part: the whole video again.
-      c.clearPart();
-      expect((c.partFrom, c.partUntil), (0.0, 120.0));
-      c.dispose();
-    },
-  );
+  test('one zoom of the timeline, around the mark, for every tab (owner, '
+      '2026-12-18; spec §10.227)', () async {
+    // Two minutes.
+    engine.videoFrames = 3000;
+    final c = controller(correct: (job) async => job.$2);
+    await c.setSource(clip);
+    expect(c.videoSeconds, 120);
+    expect(c.timelineView, (from: 0.0, until: 120.0));
+    // A part set does not change what the line shows.
+    c.setPart(60, 70);
+    expect(c.timelineView, (from: 0.0, until: 120.0));
+    // Zoomed in: a stretch around the mark.
+    await c.scrubToSeconds(65);
+    c.timelineZoom = 4;
+    expect(c.timelineView.until - c.timelineView.from, closeTo(30, 1e-9));
+    expect(c.timelineView.from, closeTo(50, 0.05));
+    // The same on the tab Edit, where the mark goes through the video.
+    c.markFree = true;
+    expect(c.timelineZoom, 4);
+    // Held inside the video.
+    await c.scrubToSeconds(2);
+    expect(c.timelineView.from, 0);
+    await c.scrubToSeconds(119);
+    expect(c.timelineView.until, 120);
+    // No closer than two seconds across the line, and no further out
+    // than the whole video.
+    c.timelineZoom = 1000;
+    expect(c.timelineZoom, 60);
+    c.timelineZoom = 0.1;
+    expect(c.timelineZoom, 1);
+    // The same video chosen again keeps it, as it keeps its parts;
+    // another choice is shown whole.
+    c.timelineZoom = 8;
+    await c.setSource(clip);
+    expect(c.timelineZoom, 8);
+    await c.setSource(media);
+    expect(c.timelineZoom, 1);
+    c.dispose();
+  });
 
   test('a shape, a window and a part: with one file only', () async {
     final c = controller(correct: (job) async => job.$2);
@@ -2154,13 +2151,10 @@ void main() {
     c.setPart(2.2, 5.8);
     c.setPart(2, 2.2);
     expect(c.part, (start: 2.0, end: 3.0));
-    // The part's line shows the whole video. In a clip this short it
-    // stays so when an end is let go: a part with its margin is not lost
-    // on it (the long clip's line is in a test of its own).
-    expect((c.partFrom, c.partUntil), (0.0, 10.0));
+    // The line shows the whole video until it is zoomed (spec §10.227).
+    expect(c.timelineView, (from: 0.0, until: 10.0));
     c.setPart(6, 7.5);
-    c.settlePartView();
-    expect((c.partFrom, c.partUntil), (0.0, 10.0));
+    expect(c.timelineView, (from: 0.0, until: 10.0));
     c.setPart(0, 10);
     expect(c.trimmed, isFalse);
     c.setPart(2, 6);
@@ -2610,10 +2604,10 @@ void main() {
     await _settleReal(tester);
     await tester.runAsync(() => made.setSource(clip));
     await _settleReal(tester);
-    // On a computer "Follow" is on the tab "Crop" (spec §10.223).
-    await tester.tap(find.byKey(const ValueKey('tool crop')));
-    await tester.pump();
-    const button = ValueKey('follow subject');
+    // On a computer "Follow" is on the tab "Edit" (spec §10.226).
+    await tester.tap(find.byKey(const ValueKey('tool video')));
+    await _settleReal(tester);
+    const button = ValueKey('video page follow');
     await tester.ensureVisible(find.byKey(button));
     await tester.tap(find.byKey(button));
     await real();
@@ -2747,7 +2741,7 @@ void main() {
       await tester.pump();
     }
 
-    // Several files: no button.
+    // Several files: no tab Edit, and no button.
     config.updateSettings({
       'fields': {sourceField: media, outputField: '/out'},
     });
@@ -2773,33 +2767,37 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
-    // On a computer "Follow" is on the tab "Crop", with the shapes (spec
-    // §10.223).
+    // On a computer "Follow" is on the tab "Edit", under the parts (owner,
+    // 2026-12-18; spec §10.226); "Crop" has none.
     await tester.tap(find.byKey(const ValueKey('tool crop')));
     await tester.pump();
     expect(find.byKey(const ValueKey('picture shape')), findsOneWidget);
-    const button = ValueKey('follow subject');
-    expect(find.byKey(button), findsNothing);
+    expect(find.byKey(const ValueKey('follow subject')), findsNothing);
+    expect(find.byKey(const ValueKey('tool video')), findsNothing);
+    const button = ValueKey('video page follow');
 
-    // One video: the button, and the stage it opens.
+    // One video: the tab, the button, and the stage it opens.
     await tester.runAsync(() => made.setSource(clip));
     await _settleReal(tester);
+    await tester.tap(find.byKey(const ValueKey('tool video')));
+    await _settleReal(tester);
+    expect(find.byKey(const ValueKey('follow subject')), findsNothing);
     expect(find.byKey(button), findsOneWidget);
-    // Named in one word (owner, 2026-12-17), under the shapes.
+    // Named in one word (owner, 2026-12-17), under the parts.
     expect(find.text('Follow'), findsOneWidget);
     expect(
       tester.getRect(find.byKey(button)).top,
       greaterThan(
-        tester.getRect(find.byKey(const ValueKey('picture shape'))).bottom,
+        tester.getRect(find.byKey(const ValueKey('video page list'))).bottom,
       ),
     );
-    // A video shown: Play beside the slider.
-    expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
+    // A video shown: Play under the picture.
+    expect(find.byKey(const ValueKey('video page play')), findsOneWidget);
     await tester.ensureVisible(find.byKey(button));
     await tester.tap(find.byKey(button));
     // Touched again while the stage is being made: one stage, not a
     // second one over it.
-    tester.widget<OutlinedButton>(find.byKey(button)).onPressed!();
+    tester.widget<FilledButton>(find.byKey(button)).onPressed!();
     await real();
     await real();
     expect(find.byType(SubjectStagePage), findsOneWidget);
@@ -2863,7 +2861,7 @@ void main() {
     // "Stop following" on the page drops it all (owner, 2026-12-04):
     // the keyframes, and the shape back to as shot, the whole picture.
     expect(made.hasSubject, isTrue);
-    const off = ValueKey('follow subject off');
+    const off = ValueKey('video page follow off');
     await tester.ensureVisible(find.byKey(off));
     await tester.tap(find.byKey(off));
     await real();
@@ -3050,17 +3048,23 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await settle();
     }
-    // The Color page's own line of the parts, and the way to the page.
+    // The Color page's own line of the parts, and the way to the page:
+    // the tab Edit (spec §10.225).
     expect(find.text('The whole video, 0:10'), findsOneWidget);
-    final open = find.byKey(const ValueKey('open video page'));
+    final open = find.byKey(const ValueKey('tool video'));
     await tester.ensureVisible(open);
     await tester.tap(open);
     for (var i = 0; i < 4; i++) {
       await settle();
     }
+    // On a computer the tab is the Video page inside the Color page
+    // (owner, 2026-12-18: "skip the edit window"; spec §10.226): the
+    // Color page's tabs and Save stay, the mark goes through the whole
+    // video.
     expect(find.byType(VideoPage), findsOneWidget);
+    expect(find.byType(StartStopButton), findsOneWidget);
+    expect(find.byKey(const ValueKey('tool color')), findsOneWidget);
     expect(made.markFree, isTrue);
-    expect(find.text('Abyss.MP4'), findsOneWidget);
     expect(find.byKey(const ValueKey('video page whole')), findsOneWidget);
     expect(find.byKey(const ValueKey('part join')), findsNothing);
     // The line holds the pictures of the video.
@@ -3168,11 +3172,10 @@ void main() {
     expect(find.text('Split'), findsOneWidget);
     expect(enabled('split part'), isFalse);
     expect(enabled('remove part'), isTrue);
-    // "Follow a subject…": on its tab (spec §10.224), for the part
+    // "Follow a subject…": under the parts (spec §10.226), for the part
     // chosen; its steps take the page's place, in the same page, and
     // "Cancel" brings the page back as it was.
-    await press('video tool follow');
-    expect(find.byKey(const ValueKey('split part')), findsNothing);
+    expect(find.byKey(const ValueKey('video tool follow')), findsNothing);
     expect(
       tester
           .widget<Text>(find.byKey(const ValueKey('video page follow part')))
@@ -3193,9 +3196,8 @@ void main() {
     expect(find.byKey(const ValueKey('split part')), findsNothing);
     await press('guided cancel');
     expect(find.byType(SubjectStagePage), findsNothing);
-    // Back on the tab it was opened from; the parts on theirs.
+    // Back as it was: the parts, and following under them.
     expect(find.byKey(const ValueKey('video page follow')), findsOneWidget);
-    await press('video tool parts');
     expect(find.byKey(const ValueKey('split part')), findsOneWidget);
     expect(made.partList, [(start: 1.0, end: 6.0)]);
     await seek(8);
@@ -3210,8 +3212,7 @@ void main() {
     expect(said(), '2 parts, 0:07 of 0:10');
     expect(tester.widget<VideoTimeline>(line).others, [(start: 1.0, end: 6.0)]);
 
-    // The list on the tab Parts beside the picture (spec §10.177,
-    // §10.224): a row a part, the chosen one marked, and a click chooses
+    // The list beside the picture (spec §10.177, §10.226): a row a part, the chosen one marked, and a click chooses
     // a part and shows its start.
     expect(find.byKey(const ValueKey('video page list')), findsOneWidget);
     expect(find.text('0:01.0 to 0:06.0'), findsOneWidget);
@@ -3259,10 +3260,11 @@ void main() {
     await press('video page previous');
     expect(made.scrubSeconds, closeTo(1, 0.05));
 
-    // Done: the Color page again, the mark inside the part chosen, the
-    // parts in its line.
+    // The tab Color: the mark inside the part chosen again, the parts in
+    // its line.
     await seek(5);
-    await press('video page done');
+    expect(find.byKey(const ValueKey('video page done')), findsNothing);
+    await press('tool color');
     expect(find.byType(VideoPage), findsNothing);
     expect(made.markFree, isFalse);
     // Three seconds of parts, less the fade: 2.5 s, said as 0:03.
@@ -3277,29 +3279,42 @@ void main() {
     expect((colorLine.partStart, colorLine.partEnd), (1.0, 2.0));
     expect(colorLine.others, [(start: 8.0, end: 10.0)]);
     expect((colorLine.from, colorLine.until), (0.0, 10.0));
+    // Zoomed on the tab Color, the tab Edit shows the same stretch, and
+    // back (owner, 2026-12-18: "isnt it better that all support zoom";
+    // spec §10.227); the line is as high on both.
+    final colorLineBox = tester.getRect(
+      find.byKey(const ValueKey('video timeline')),
+    );
+    expect(colorLineBox.height, videoPageTimelineHeight);
+    await press('timeline zoom in');
+    VideoTimeline onColor() =>
+        tester.widget(find.byKey(const ValueKey('video timeline')));
+    final zoomed = (onColor().from, onColor().until);
+    expect(zoomed.$2! - zoomed.$1, closeTo(5, 1e-9));
+    await press('tool video');
+    final onEdit = tester.widget<VideoTimeline>(
+      find.byKey(const ValueKey('video page timeline')),
+    );
+    expect((onEdit.from, onEdit.until), zoomed);
+    await press('tool color');
+    expect((onColor().from, onColor().until), zoomed);
+    await press('timeline zoom out');
+    expect((onColor().from, onColor().until), (0.0, 10.0));
 
-    // The window's close button closes the Video page, not the app
-    // (spec §10.178): only while the page is open.
+    // No page over the window: its close button closes the app, also on
+    // the tab Edit (spec §10.226; §10.178 is a phone's now).
     expect(closing.back, isNull);
-    await press('open video page');
+    await press('tool video');
     expect(find.byType(VideoPage), findsOneWidget);
-    // On Windows one click asks twice, as a close and as a quit (owner,
-    // 2026-12-18; spec §10.219): both taken, the page closed once, the
-    // Color page still there.
-    final back = closing.back!;
-    expect(back(), isTrue);
-    expect(back(), isTrue);
-    await settle();
-    expect(find.byType(VideoPage), findsNothing);
-    expect(find.byKey(const ValueKey('open video page')), findsOneWidget);
     expect(closing.back, isNull);
+    expect(made.markFree, isTrue);
+    await press('tool overlays');
     expect(made.markFree, isFalse);
   });
 
-  testWidgets('the Video page on a computer: laid out as the Color page, '
-      'the same tabs at every size (owner, 2026-12-18; spec §10.224)', (
-    tester,
-  ) async {
+  testWidgets('the tab Edit on a computer: the Video page inside the Color '
+      'page, its tabs and Save at every size (owner, 2026-12-18; spec '
+      '§10.226)', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -3342,7 +3357,7 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await settle();
     }
-    final open = find.byKey(const ValueKey('open video page'));
+    final open = find.byKey(const ValueKey('tool video'));
     await tester.ensureVisible(open);
     await tester.tap(open);
     for (var i = 0; i < 4; i++) {
@@ -3357,21 +3372,28 @@ void main() {
         'video page picture',
         'video page play',
         'video page timeline',
-        'video tool parts',
-        'video tool follow',
-        'video page done',
-        'play written',
-        'video page back',
+        'tool color',
+        'tool video',
+        'video page whole',
       ]) {
         final at = tester.getRect(key(name));
         expect(page.expandToInclude(at), page, reason: '$name at $at, $size');
       }
     }
 
-    // A computer's window: the picture large, the tabs beside it.
-    expect(key('video tool parts'), findsOneWidget);
-    expect(key('video tool follow'), findsOneWidget);
+    // A computer's window: the picture large, the tabs beside it, Save
+    // at the foot; the parts and following in one panel, no tabs of
+    // their own, no "Done" and no way back.
+    expect(key('video tool parts'), findsNothing);
+    expect(key('video tool follow'), findsNothing);
+    expect(key('video page done'), findsNothing);
+    expect(key('video page back'), findsNothing);
     expect(key('video page whole'), findsOneWidget);
+    expect(key('video page follow'), findsOneWidget);
+    expect(key('play written'), findsOneWidget);
+    expect(find.byType(StartStopButton), findsOneWidget);
+    final save = tester.getRect(find.byType(StartStopButton));
+    expect(save.bottom, lessThanOrEqualTo(900));
     final picture = tester.getRect(key('video page picture'));
     expect(picture.width, greaterThan(800));
     expect(
@@ -3379,13 +3401,6 @@ void main() {
       lessThanOrEqualTo(tester.getRect(key('video page panel')).left),
     );
     inView(const Size(1440, 900));
-    // The tab Follow, and back.
-    await tester.tap(key('video tool follow'));
-    await settle();
-    expect(key('video page follow'), findsOneWidget);
-    expect(key('mark part'), findsNothing);
-    await tester.tap(key('video tool parts'));
-    await settle();
     expect(key('mark part'), findsOneWidget);
 
     // The smallest window: the same tabs, everything in view.
@@ -3399,7 +3414,7 @@ void main() {
     await settle();
     expect(tester.takeException(), isNull);
     expect(
-      tester.getRect(key('video tool parts')).top,
+      tester.getRect(key('tool video')).top,
       greaterThan(tester.getRect(key('video page timeline')).bottom),
     );
   });
@@ -3759,7 +3774,7 @@ void main() {
           .onPressed,
       isNotNull,
     );
-    expect(made.partUntil, closeTo(10, 0.01));
+    expect(made.timelineView.until, closeTo(10, 0.01));
     made.clearPart();
     await tester.pump();
     // The start first, then the end (owner on the Mac, 2026-11-29: the
@@ -3782,8 +3797,8 @@ void main() {
     now = tester.getRect(timeline);
     final endX =
         now.left +
-        (made.part.end - made.partFrom) /
-            (made.partUntil - made.partFrom) *
+        (made.part.end - made.timelineView.from) /
+            (made.timelineView.until - made.timelineView.from) *
             now.width;
     await tester.dragFrom(
       Offset(endX - 4, now.center.dy),
@@ -4067,7 +4082,7 @@ void main() {
       'preview',
       'preview play',
       'video timeline',
-      'open video page',
+      'parts line',
       'tool files',
     ]) {
       final at = tester.getRect(key(name));

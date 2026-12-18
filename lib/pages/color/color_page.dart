@@ -41,7 +41,6 @@ import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
-import 'package:uwmedia_app/pages/color/subject_stage_page.dart';
 import 'package:uwmedia_app/pages/color/video_page.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
 import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
@@ -1387,11 +1386,6 @@ class _ColorPageState extends State<ColorPage> {
     }
   }
 
-  // Whether the stage is being opened or is open: a second touch of the
-  // button while the first one's stage is made opens no second stage
-  // over it.
-  bool _stageOpen = false;
-
   // The stage for the part chosen, as a job of the app while it follows
   // (spec §10.157); `null` when there is none to open.
   Future<({SubjectStage stage, void Function() unwatch})?> _beginStage() async {
@@ -1411,37 +1405,6 @@ class _ColorPageState extends State<ColorPage> {
       stop: () async => stage.stopFollowing(),
     );
     return (stage: stage, unwatch: unwatch);
-  }
-
-  Future<void> _followSubject() async {
-    if (_stageOpen) {
-      return;
-    }
-    _stageOpen = true;
-    try {
-      final c = controller!;
-      final begun = await _beginStage();
-      if (begun == null || !mounted) {
-        begun?.unwatch();
-        return;
-      }
-      final stage = begun.stage;
-      final bool? keep;
-      try {
-        keep = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) =>
-              Dialog.fullscreen(child: SubjectStagePage(stage: stage)),
-        );
-      } finally {
-        begun.unwatch();
-      }
-      // "Cancel" leaves the page as it was.
-      c.closeSubjectStage(stage, keep: keep ?? true);
-    } finally {
-      _stageOpen = false;
-    }
   }
 
   // How to zoom, behind a mark (spec §10.205).
@@ -1761,22 +1724,10 @@ class _ColorPageState extends State<ColorPage> {
           ],
         ),
       ),
-      // The video on a page of its own (owner, 2026-12-11: this
-      // page is "too tiny with all functionality" on it; spec
-      // §10.168): a larger picture, and the parts.
-      Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        children: [
-          OutlinedButton.icon(
-            key: const ValueKey('open video page'),
-            onPressed: c.isRunning ? null : _openVideoPage,
-            icon: const Icon(Icons.open_in_full, size: 18),
-            label: const Text('Video…'),
-          ),
-          MutedText(c.partsText, key: const ValueKey('parts line'), size: 12),
-        ],
-      ),
+      // The parts; the Video page is the tab Edit's (owner, 2026-12-18:
+      // the "Video…" button here "is not needed since we now have edit
+      // tab"; spec §10.225).
+      MutedText(c.partsText, key: const ValueKey('parts line'), size: 12),
     ];
   }
 
@@ -1819,32 +1770,51 @@ class _ColorPageState extends State<ColorPage> {
         // is set, then the part with a margin around it,
         // so that ten seconds of a long video can be set
         // finely.
-        ? VideoTimeline(
-            key: const ValueKey('video timeline'),
-            seconds: c.videoSeconds,
-            position: c.scrubSeconds,
-            from: c.partFrom,
-            until: c.partUntil,
-            partStart: c.trimmed ? c.part.start : null,
-            partEnd: c.trimmed ? c.part.end : null,
-            // The other parts set on the Video page
-            // (spec §10.168), fainter.
-            others: [
-              for (final part in c.partList)
-                if (c.trimmed && part != c.part) part,
-            ],
-            // The video's pictures and the dive's depth along it, as on
-            // the Video page (spec §10.223).
-            pictures: _linePicturesNow(),
-            depths: c.videoDepths,
-            depthText: _depthText,
-            height: videoPageTimelineHeightSide,
-            enabled: c.scrubEnabled && !c.isRunning,
-            onSeek: c.scrubToSeconds,
-            onPart: c.canTrim ? c.setPart : null,
-            // The line's stretch moves only when the finger
-            // is off it.
-            onPartEnd: c.settlePartView,
+        // The same zoom as the tab Edit's, kept from tab to tab (owner,
+        // 2026-12-18: "isnt it better that all support zoom"; spec
+        // §10.227).
+        ? TimelineZoom(
+            controller: c,
+            name: 'color',
+            line: (pinching) {
+              final view = c.timelineView;
+              return VideoTimeline(
+                key: const ValueKey('video timeline'),
+                seconds: c.videoSeconds,
+                position: c.scrubSeconds,
+                from: view.from,
+                until: view.until,
+                partStart: c.trimmed ? c.part.start : null,
+                partEnd: c.trimmed ? c.part.end : null,
+                // The other parts set on the tab Edit (spec §10.168),
+                // fainter.
+                others: [
+                  for (final part in c.partList)
+                    if (c.trimmed && part != c.part) part,
+                ],
+                // The video's pictures and the dive's depth along it, as
+                // on the tab Edit (spec §10.223).
+                pictures: _linePicturesNow(),
+                depths: c.videoDepths,
+                depthText: _depthText,
+                // As high as the tab Edit's: the line does not change
+                // from tab to tab.
+                height: videoPageTimelineHeight,
+                enabled: c.scrubEnabled && !c.isRunning,
+                onSeek: (seconds) {
+                  if (!pinching()) {
+                    unawaited(c.scrubToSeconds(seconds));
+                  }
+                },
+                onPart: c.canTrim
+                    ? (start, end) {
+                        if (!pinching()) {
+                          c.setPart(start, end);
+                        }
+                      }
+                    : null,
+              );
+            },
           )
         // Several photos: the slider goes through them.
         : Slider(
@@ -2305,9 +2275,11 @@ class _ColorPageState extends State<ColorPage> {
           Expanded(
             child: InkWell(
               key: ValueKey('tool ${t.name}'),
-              onTap: t == _ColorTool.video
+              // A phone's tab Edit opens the Video page; a computer's is
+              // that page, inside this one (spec §10.226).
+              onTap: t == _ColorTool.video && widget.phone
                   ? (controller!.isRunning ? null : _openVideoPage)
-                  : () => setState(() => _tool = t),
+                  : () => _chooseTool(t),
               child: Container(
                 height: 64,
                 decoration: BoxDecoration(
@@ -2576,7 +2548,33 @@ class _ColorPageState extends State<ColorPage> {
       _ColorTool.files,
     ];
     final tool = tools.contains(_tool) ? _tool : _ColorTool.color;
+    if (tool != _tool) {
+      // The tab is gone (another choice than one video): back to Color,
+      // the mark held to the part again.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && controller != null && !tools.contains(_tool)) {
+          _chooseTool(_ColorTool.color);
+        }
+      });
+    }
     final tabs = _toolTabs(tools, tool);
+    final foot = _desktopFoot();
+    // The tab Edit: the Video page inside this one, with this page's top,
+    // tabs and Save (owner, 2026-12-18: "skip the edit window"; spec
+    // §10.226).
+    if (tool == _ColorTool.video) {
+      return VideoPage(
+        key: ValueKey('tab edit ${c.videoName} ${c.videoSeconds}'),
+        controller: c,
+        units: normalizeUnits(widget.services.config.settings()['units']),
+        beginStage: _beginStage,
+        endStage: (stage, unwatch, {required keep}) {
+          unwatch();
+          c.closeSubjectStage(stage, keep: keep);
+        },
+        frame: VideoPageFrame(top: _desktopTop(), tabs: tabs, foot: foot),
+      );
+    }
     final panel = Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -2585,7 +2583,6 @@ class _ColorPageState extends State<ColorPage> {
         children: _desktopPanel(tool),
       ),
     );
-    final foot = _desktopFoot();
     // A window narrower than a computer's smallest: one column that
     // scrolls, the picture over the tools.
     if (page.maxWidth < desktopSideFrom) {
@@ -2626,24 +2623,7 @@ class _ColorPageState extends State<ColorPage> {
   Widget _desktopPicture({required bool fixed}) {
     final c = controller!;
     final video = c.canPlay || c.playing;
-    final top = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-      child: Row(
-        spacing: 8,
-        children: [
-          Expanded(
-            child: MutedText(
-              c.sourceCountText.isEmpty
-                  ? 'No photos or videos chosen yet'
-                  : c.sourceCountText,
-              size: 13,
-              maxLines: 1,
-            ),
-          ),
-          _chooser(),
-        ],
-      ),
-    );
+    final top = _desktopTop();
     final picture = ColoredBox(
       color: Colors.black,
       child: LayoutBuilder(
@@ -2665,8 +2645,7 @@ class _ColorPageState extends State<ColorPage> {
                   // The dive and its clock offset are with the overlays.
                   child: TextButton.icon(
                     key: const ValueKey('dive chip'),
-                    onPressed: () =>
-                        setState(() => _tool = _ColorTool.overlays),
+                    onPressed: () => _chooseTool(_ColorTool.overlays),
                     icon: Icon(
                       c.matchedDive != null ? Icons.check : Icons.schedule,
                       size: 18,
@@ -2753,6 +2732,45 @@ class _ColorPageState extends State<ColorPage> {
     );
   }
 
+  // Over a computer's picture: what was chosen and the button to choose.
+  Widget _desktopTop() {
+    final c = controller!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+      child: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: MutedText(
+              c.sourceCountText.isEmpty
+                  ? 'No photos or videos chosen yet'
+                  : c.sourceCountText,
+              size: 13,
+              maxLines: 1,
+            ),
+          ),
+          _chooser(),
+        ],
+      ),
+    );
+  }
+
+  // A tab chosen. On a computer the tab Edit is the Video page inside
+  // this one (owner, 2026-12-18: "skip the edit window"; spec §10.226):
+  // there the mark goes through the whole video, as on that page, and
+  // playing stops when one comes or goes.
+  void _chooseTool(_ColorTool tool) {
+    final c = controller!;
+    if (tool == _tool) {
+      return;
+    }
+    if (tool == _ColorTool.video || _tool == _ColorTool.video) {
+      unawaited(c.pausePlay());
+    }
+    setState(() => _tool = tool);
+    c.markFree = !widget.phone && tool == _ColorTool.video;
+  }
+
   // The controls of a computer's tab.
   List<Widget> _desktopPanel(_ColorTool tool) {
     final c = controller!;
@@ -2811,36 +2829,8 @@ class _ColorPageState extends State<ColorPage> {
             size: 12,
           ),
           if (c.canCrop) ..._zoomRow(),
-          // One video: the stage over the page, to play it and choose
-          // the subject on (owner, 2026-11-29).
-          if (c.canFollowSubject)
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                Tooltip(
-                  message: 'Follow a subject: the picture keeps it in view',
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('follow subject'),
-                    onPressed: _followSubject,
-                    icon: Icon(
-                      c.hasSubject ? Icons.check : Icons.center_focus_weak,
-                      size: 18,
-                    ),
-                    label: const Text('Follow'),
-                  ),
-                ),
-                // The way to drop it again (owner on the iPhone,
-                // 2026-12-04).
-                if (c.hasSubject)
-                  TextButton.icon(
-                    key: const ValueKey('follow subject off'),
-                    onPressed: c.stopFollowingSubject,
-                    icon: const Icon(Icons.close, size: 18),
-                    label: const Text('Stop following'),
-                  ),
-              ],
-            ),
+          // Following a subject is in the tab Edit (owner, 2026-12-18;
+          // spec §10.226).
         ];
       case _ColorTool.video:
       case _ColorTool.size:

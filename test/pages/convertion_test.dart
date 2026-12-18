@@ -608,69 +608,68 @@ void main() {
       );
     });
 
-    testWidgets('the frame on a computer: the menu as icons while the '
-        'Color page is shown, with the names elsewhere (spec §10.223)', (
-      tester,
-    ) async {
+    testWidgets('the frame on a computer: the same narrow menu on every '
+        'page, each name under its icon (owner on Windows with 0.3.2, '
+        '2026-12-18; spec §10.225)', (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      expect(
-        [
-          for (final page in pagesFor(const Capabilities(desktop: true)))
-            if (page.menuAsIcons) page.title,
-        ],
-        ['Color'],
-      );
-      final pages = [
-        for (final page in _lightPages(services()))
-          AppPage(
-            title: page.title,
-            icon: page.icon,
-            menuAsIcons: page.title == 'Color',
-            build: page.build,
-          ),
-      ];
       await tester.pumpWidget(
         MaterialApp(
           theme: appTheme(),
-          home: AppShell(services: services(), pages: pages),
+          home: AppShell(services: services(), pages: _lightPages(services())),
         ),
       );
-      // The Color page first: icons, each name on its tip.
-      expect(find.text('Dive Profile Builder'), findsNothing);
-      expect(find.byTooltip('Dive Profile Builder'), findsOneWidget);
       final rail = find.ancestor(
         of: find.byKey(const ValueKey('menu Color')),
         matching: find.byType(SizedBox),
       );
-      expect(tester.getSize(rail.last).width, railIconsWidth);
-      await tester.tap(find.byKey(const ValueKey('menu Overlay Generator')));
+      double width() => tester.getSize(rail.last).width;
+      expect(width(), railNarrowWidth);
+      // Every name is shown, the longest on two lines at most, inside
+      // its entry.
+      for (final page in _lightPages(services())) {
+        final entry = tester.getRect(
+          find.byKey(ValueKey('menu ${page.title}')),
+        );
+        final name = find.descendant(
+          of: find.byKey(ValueKey('menu ${page.title}')),
+          matching: find.text(page.title),
+        );
+        expect(name, findsOneWidget, reason: page.title);
+        final shown = tester.getRect(name);
+        expect(entry.expandToInclude(shown), entry, reason: page.title);
+      }
+      // Every entry in view in the smallest window a computer has (the
+      // names' lines are seen in a render with the real fonts: the test
+      // font is wider).
+      tester.view.physicalSize = const Size(1100, 720);
       await tester.pump();
-      // Another page: the names again.
+      for (final page in _lightPages(services())) {
+        final entry = tester.getRect(
+          find.byKey(ValueKey('menu ${page.title}')),
+        );
+        expect(entry.bottom, lessThanOrEqualTo(720), reason: page.title);
+      }
+      tester.view.physicalSize = const Size(1280, 800);
+      await tester.pump();
+      // Another page: the same menu, the same width.
+      await tester.tap(find.byKey(const ValueKey('menu Resize')));
+      await tester.pump();
+      expect(width(), railNarrowWidth);
       expect(find.text('Dive Profile Builder'), findsOneWidget);
-      expect(find.byKey(const ValueKey('menu Color')), findsNothing);
-      await tester.tap(find.text('Color'));
-      await tester.pump();
-      expect(find.text('Dive Profile Builder'), findsNothing);
-      // A phone's frame (an iPad) keeps the names.
+      // A phone's frame (an iPad) keeps the list with the names beside
+      // the icons.
       await tester.pumpWidget(
         MaterialApp(
           theme: appTheme(),
           home: AppShell(
             services: services(desktop: false),
-            pages: [
-              for (final page in _lightPages(services(desktop: false)))
-                AppPage(
-                  title: page.title,
-                  icon: page.icon,
-                  menuAsIcons: page.title == 'Color',
-                  build: page.build,
-                ),
-            ],
+            pages: _lightPages(services(desktop: false)),
           ),
         ),
       );
+      expect(find.byKey(const ValueKey('menu Color')), findsNothing);
       expect(find.text('Tag Editor'), findsOneWidget);
     });
 

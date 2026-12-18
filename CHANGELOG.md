@@ -4,6 +4,16 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.3] - 2026-12-18
+
+### Changed
+
+- Menu on a computer: every page now has the same narrow menu, each page's icon with its name under it. Before, the Color page showed the icons alone and the other pages a wide list, so the page moved sideways when going to or from Color.
+- Color on a computer: the Edit tab is now the Video page's work in the Color page itself, with no page opening over it. Parts, following a subject and "Play the result" are in the panel, one under the other; the timeline zooms there and the player can step from part to part. Save, the other tabs and the menu stay in view. The "Video…" button under the timeline is gone.
+- Color on a computer: the timeline zooms on every tab (the mouse wheel, the zoom buttons, a double-click for the whole video), and the zoom stays when you change tab, so a part keeps its size on the line. It no longer zooms in on a short part by itself.
+- Color on a computer: "Follow" is no longer on the Crop tab; following a subject is in the Edit tab only, as on the phone.
+- Video page on a phone: the timeline's zoom (two fingers) is kept when you leave the page and come back to it.
+
 ## [0.3.2] - 2026-12-18
 
 ### Changed

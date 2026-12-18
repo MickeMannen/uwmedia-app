@@ -78,10 +78,6 @@ const colorPage = 'Color';
 /// The width the preview frame is worked on at.
 const previewWorkingWidth = 1920;
 
-/// The seconds of a video shown before and after the part on the
-/// part's slider.
-const partMargin = 5.0;
-
 /// The comparisons as the page names them (spec §10.94): none, the
 /// original beside the corrected picture, and a photo's wipe video.
 const compareOffLabel = 'Off';
@@ -1160,7 +1156,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       _others.clear();
       _markedAt = null;
       _partEndMoved = null;
-      _partView = null;
+      _timelineZoom = 1;
       _videoPath = null;
       _setScrub(false, 0, 0, '--');
       notifyListeners();
@@ -1263,7 +1259,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       _others.clear();
       _markedAt = null;
       _partEndMoved = null;
-      _partView = null;
+      _timelineZoom = 1;
     }
     if (video == null && _shape == ShareShape.portraitBars) {
       // No bars around a photo.
@@ -2045,11 +2041,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       return;
     }
     _markFree = free;
-    if (!free) {
-      // Back on the Color page: its line around the part chosen now, not
-      // the one that was chosen when the Video page opened.
-      settlePartView();
-    }
     notifyListeners();
     if (!free && _videoPath != null && _scrubEnabled) {
       // Back on the Color page: inside the part.
@@ -2095,7 +2086,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _cropAt = work.cropAt;
     _cropAtY = work.cropAtY;
     _partEndMoved = null;
-    _partView = null;
     _partMoves++;
   }
 
@@ -2247,7 +2237,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     }
     _part = added;
     _partEndMoved = true;
-    _partView = null;
     _partMoves++;
     notifyListeners();
     unawaited(_reshape());
@@ -2275,7 +2264,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _others.add(_workOf((start: whole.start, end: at)));
     _part = (start: at, end: whole.end);
     _partEndMoved = null;
-    _partView = null;
     _partMoves++;
     notifyListeners();
   }
@@ -2403,9 +2391,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _part = next;
     _partEndMoved = !startMoved;
     _partMoves++;
-    if (next == null) {
-      _partView = null;
-    }
     notifyListeners();
     // The frame shown stays when it is inside the part and the part was
     // set from it; else the end that moved is shown.
@@ -2436,49 +2421,36 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   void partStartHere() => setPart(_elapsed, part.end, show: false);
   void partEndHere() => setPart(part.start, _elapsed, show: false);
 
-  // The stretch of the video the part's slider shows, `null` for all of
-  // it.
-  ClipPart? _partView;
-
-  /// The seconds the part's slider goes between: the whole video until
-  /// a part is set, then the part with [partMargin] before and after it
-  /// (owner, 2026-11-19), so that ten seconds of a long video can be set
-  /// finely. An end dragged into the margin makes the part longer, and
-  /// [settlePartView] then gives it a margin again.
-  double get partFrom {
-    final view = _partView;
-    return view == null ? 0 : math.min(view.start, part.start);
-  }
-
-  double get partUntil {
-    final view = _partView;
-    return view == null ? videoSeconds : math.max(view.end, part.end);
-  }
-
-  /// The slider's stretch set anew around the part: when a drag of one
-  /// of its ends is over, not during it (the slider must not move under
-  /// the finger).
-  void settlePartView() {
-    final kept = _part;
-    // Shown wide only when it would be lost on the whole video's line: a
-    // part that is, with its margin, under a third of the video. A larger
-    // part stays on the line of the whole video, which then does not
-    // change under the hand (owner, 2026-11-29).
-    // Several parts: the whole video, so that every part is seen.
-    final wide =
-        kept != null &&
-        _others.isEmpty &&
-        (kept.end - kept.start) + 2 * partMargin < videoSeconds / 3;
-    final next = !wide
-        ? null
-        : (
-            start: math.max(0.0, kept.start - partMargin),
-            end: math.min(videoSeconds, kept.end + partMargin),
-          );
-    if (next != _partView) {
-      _partView = next;
+  /// How far the timeline is zoomed in, 1 showing the whole video: one
+  /// zoom for every tab of the Color page and the Video page, kept from
+  /// one to the other (owner, 2026-12-18: "isnt it better that all
+  /// support zoom"; spec §10.227). A new video is shown whole.
+  double get timelineZoom => _timelineZoom;
+  double _timelineZoom = 1;
+  set timelineZoom(double zoom) {
+    // No closer than two seconds across the line.
+    final most = videoSeconds <= 2
+        ? 1.0
+        : math.min(videoSeconds / 2, maxTimelineZoom);
+    final next = zoom.clamp(1.0, most);
+    if (next != _timelineZoom) {
+      _timelineZoom = next;
       notifyListeners();
     }
+  }
+
+  static const maxTimelineZoom = 64.0;
+
+  /// The stretch of the video the timeline shows: all of it, or, zoomed
+  /// in, a stretch around the mark held inside the video.
+  ({double from, double until}) get timelineView {
+    final length = videoSeconds;
+    if (_timelineZoom <= 1 || length <= 0) {
+      return (from: 0, until: length);
+    }
+    final span = length / _timelineZoom;
+    final from = (scrubSeconds - span / 2).clamp(0.0, length - span);
+    return (from: from, until: from + span);
   }
 
   /// The part made [seconds] longer at its start or at its end; the
@@ -2551,7 +2523,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
       _part = null;
       _others.clear();
       _partEndMoved = null;
-      _partView = null;
       notifyListeners();
     }
   }

@@ -33,18 +33,12 @@ class AppPage {
     required this.build,
     this.desktop = true,
     this.mobile = true,
-    this.menuAsIcons = false,
   });
 
   final String title;
   final IconData icon;
   final bool desktop;
   final bool mobile;
-
-  /// Whether the menu beside the page is narrowed to its icons while
-  /// this page is shown on a computer, for a page that wants the width
-  /// (the Color page, spec §10.223); the names are on the icons' tips.
-  final bool menuAsIcons;
   final Widget Function(AppServices services) build;
 }
 
@@ -60,7 +54,6 @@ final List<AppPage> allPages = [
   AppPage(
     title: 'Color',
     icon: Icons.palette_outlined,
-    menuAsIcons: true,
     // A phone's page takes the media from the library and saves into an
     // album (spec §9.2); it needs the phone's media engine.
     build: (services) => services.capabilities.desktop
@@ -218,10 +211,13 @@ const railMinWidth = 720.0;
 /// §10.217).
 const railMinHeightPhone = 520.0;
 
-/// The width of the menu beside the page: with the pages' names, and
-/// their icons alone ([AppPage.menuAsIcons]).
+/// The width of the menu beside the page: a list with the pages' names
+/// beside their icons (a phone on its side, an iPad), and on a computer
+/// the narrow rail with each name under its icon, the same on every page
+/// (owner on Windows with 0.3.2, 2026-12-18: the icons alone on the
+/// Color page and the names elsewhere; spec §10.225).
 const railWidth = 220.0;
-const railIconsWidth = 72.0;
+const railNarrowWidth = 88.0;
 
 /// Whether the menu stands beside the page.
 bool menuBeside(BoxConstraints window, {required bool desktop}) =>
@@ -349,46 +345,61 @@ class _AppShellState extends State<AppShell> {
     ],
   );
 
-  // The menu as its icons alone, each page's name on its tip.
-  Widget _icons() => ListView(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    children: [
-      for (var i = 0; i < pages.length; i++)
-        Tooltip(
-          message: pages[i].title,
-          waitDuration: const Duration(milliseconds: 300),
-          child: Semantics(
-            label: pages[i].title,
+  // A computer's menu: each page's icon with its name under it, on two
+  // lines at most; every page in view in the smallest window (720 high).
+  Widget _rail() => SingleChildScrollView(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Column(
+      children: [
+        for (var i = 0; i < pages.length; i++)
+          Semantics(
             selected: i == current,
             button: true,
             child: InkWell(
               key: ValueKey('menu ${pages[i].title}'),
               onTap: () => setState(() => current = i),
-              child: SizedBox(
-                height: 52,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                child: Column(
+                  spacing: 2,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: i == current
+                            ? accent.withValues(alpha: 0.18)
+                            : null,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Icon(
+                        pages[i].icon,
+                        color: i == current ? accent : mutedText,
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: i == current
-                          ? accent.withValues(alpha: 0.18)
-                          : null,
-                      borderRadius: BorderRadius.circular(16),
+                    Text(
+                      pages[i].title,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.15,
+                        color: i == current ? accent : null,
+                        fontWeight: i == current
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
                     ),
-                    child: Icon(
-                      pages[i].icon,
-                      color: i == current ? accent : mutedText,
-                    ),
-                  ),
+                  ],
                 ),
               ),
             ),
           ),
-        ),
-    ],
+      ],
+    ),
   );
 
   @override
@@ -396,18 +407,19 @@ class _AppShellState extends State<AppShell> {
     builder: (context, constraints) {
       final desktop = widget.services.capabilities.desktop;
       if (menuBeside(constraints, desktop: desktop)) {
-        final icons = desktop && pages[current].menuAsIcons;
         // Clear of the system's bars and a phone's cut-out (on a
         // computer there are none).
         return Scaffold(
           body: SafeArea(
             child: Row(
+              // The menu's colour the window's whole height.
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: icons ? railIconsWidth : railWidth,
+                  width: desktop ? railNarrowWidth : railWidth,
                   child: Material(
                     color: navBackground,
-                    child: icons ? _icons() : _list(),
+                    child: desktop ? _rail() : _list(),
                   ),
                 ),
                 Expanded(child: _stack()),
