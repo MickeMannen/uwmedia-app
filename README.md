@@ -9,12 +9,22 @@ shot. One app for Windows, macOS, Linux, iPhone and Android.
 |---|---|---|
 | ![The frame as shot: blue-green](docs/images/v0.1.x/frame-original.jpg) | ![The same frame, colour corrected](docs/images/v0.1.x/frame-corrected.jpg) | ![Corrected, with depth, temperature and a watermark](docs/images/v0.1.x/frame-overlay.jpg) |
 
-![The Color page on macOS](docs/images/v0.1.x/desktop-color.jpg)
+![Color on a Mac: a turtle, three dive computers' screens from the dive log and a watermark](docs/images/v0.3.x/mac-color-overlay.jpg)
+
+| iPhone: before and after | Android: the dive on the picture |
+|---|---|
+| <img src="docs/images/v0.3.x/iphone-compare.jpg" alt="Color on an iPhone: the original and the corrected photo side by side" width="300"> | <img src="docs/images/v0.3.x/android-color-overlay.jpg" alt="Color on an Android phone: three dive computers' screens on a photo" width="300"> |
+
+![Follow a subject on an iPad: a box around a clownfish, which the cut of the video then follows](docs/images/v0.3.x/ipad-follow.jpg)
 
 ## What it does
 
 - **Color**: colour correction worked out from the picture itself, every
   two seconds of a video, with a live preview. Originals are never changed.
+  "Before and after" shows the original and the corrected picture side by
+  side, and cameras' RAW photos are read too.
+- **Follow a subject**: a portrait, square or landscape cut of a wide
+  video that keeps a diver or a fish in it as it moves.
 - **Dive logs**: matched to photos and videos by time; reads FIT, UDDF and
   the exports of common dive computers and logbooks.
 - **Overlays**: dive-computer faces and plain layouts, changed or built in
@@ -56,8 +66,9 @@ On a computer the app does all of it, with FFmpeg and ExifTool included
 in the download, except in the downloads for an Intel Mac and for Linux on
 ARM: there, install them yourself (`brew install ffmpeg exiftool`, or
 `sudo apt install ffmpeg libimage-exiftool-perl`); FFmpeg must be 9 or
-later. On a phone it does Color, Resize, Color Tuning, the dive
-logs and a simple tag editor, with the phone's own video engine.
+later. On a phone or a tablet it does Color (Follow a subject
+included), Resize, Color Tuning, the dive logs and a simple tag editor,
+with the system's own video engine; the iPad uses its whole screen.
 
 - Windows, macOS, Linux: the [releases page](https://github.com/MickeMannen/uwmedia-app/releases/latest).
 - iPhone and iPad:
