@@ -17,8 +17,16 @@ const saveToFolderChoice = 'A folder in Files…';
 const saveToAlbumChoice = 'An album in Photos…';
 
 /// What a phone's button says while neither an album nor a folder is
-/// chosen: a run then makes an album named for when it started.
-const noPlaceChosenText = 'No album chosen yet: a new one for each run';
+/// chosen: nothing is saved then (owner, 2026-12-19, "grey out until album
+/// selected"; spec §10.233; before, a run made an album of its own).
+const noPlaceChosenText = 'Choose an album or a folder to save into';
+
+/// Why a phone's Save is grey while no place is chosen.
+const choosePlaceFirstText = 'Choose where to save first ("Save to…")';
+
+/// Whether a phone has a place for its results: an album or a folder.
+bool resultPlaceChosen(ConfigStore config) =>
+    keptResultFolder(config) != null || keptResultAlbum(config) != null;
 
 /// What stands under the button for [folder], else for [album].
 String saveToText(ResultFolder? folder, [String? album]) => folder != null
@@ -26,6 +34,12 @@ String saveToText(ResultFolder? folder, [String? album]) => folder != null
     : album != null
     ? 'The album "$album" in Photos'
     : noPlaceChosenText;
+
+/// [place] ([saveToText], or a folder's path) after "Saved to": "the
+/// album …", not "The album …" (owner on the Mac, 2026-12-19).
+String savedToLine(String place) => place.startsWith('The ')
+    ? 'Saved to t${place.substring(1)}'
+    : 'Saved to $place';
 
 /// The desktop's "An album in Photos…": the album chosen or typed in
 /// [AlbumDialog], kept for every page as a phone's is (owner, 2026-11-19:
@@ -94,6 +108,7 @@ class SaveToButton extends StatefulWidget {
     this.albums = photoAlbums,
     this.enabled = true,
     this.line = false,
+    this.onChanged,
   });
 
   final ConfigStore config;
@@ -104,6 +119,10 @@ class SaveToButton extends StatefulWidget {
 
   /// Off during a run.
   final bool enabled;
+
+  /// Called when another place is chosen: the page's Save may be pressed
+  /// from then on ([resultPlaceChosen]).
+  final VoidCallback? onChanged;
 
   /// One row: the button "Save to" with where the results go beside
   /// it, in place of the button with its line under it.
@@ -120,6 +139,7 @@ class _SaveToButtonState extends State<SaveToButton> {
   void _keep(ResultFolder? folder) {
     keepResultFolder(widget.config, folder);
     setState(() => _folder = folder);
+    widget.onChanged?.call();
   }
 
   // An album of the user's choosing ("a new album each run" is no
@@ -130,6 +150,7 @@ class _SaveToButtonState extends State<SaveToButton> {
       _folder = null;
       _album = keptResultAlbum(widget.config);
     });
+    widget.onChanged?.call();
   }
 
   Future<void> _pickAlbum() async {

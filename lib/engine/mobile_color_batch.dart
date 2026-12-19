@@ -167,6 +167,8 @@ class MobileColorBatch {
         );
         if (isVideoPath(target)) {
           await _noteWritten(file, target);
+        } else if (listener is RunPictureListener) {
+          (listener as RunPictureListener).wrote(target);
         }
         final keep = keepSingle && files.length == 1;
         var saved = false;

@@ -336,6 +336,7 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
           config: widget.services.config,
           home: widget.services.home,
           bundledColorYaml: text,
+          onProfilesChanged: () => widget.services.profilesRevision.value++,
         )..addListener(_syncName),
       );
     });
@@ -458,6 +459,33 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
     }
   }
 
+  // Delete, on both pages: asked first, as it cannot be undone (spec
+  // §10.228).
+  Future<void> _askDelete() async {
+    final c = controller!;
+    final name = c.currentProfile;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete profile'),
+        content: Text('Delete the profile "$name"? This cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted && c.currentProfile == name) {
+      c.deleteProfile();
+    }
+  }
+
   // The phones' page: the file and profile row scrolls away, the picture
   // stays at the top and the sliders go under it.
   Widget _litePage() {
@@ -507,6 +535,12 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
                           onPressed: _askSave,
                           child: const Text('Save…'),
                         ),
+                        // Only the user's own profiles (spec §10.228).
+                        if (!c.currentIsBundled)
+                          OutlinedButton(
+                            onPressed: _askDelete,
+                            child: const Text('Delete…'),
+                          ),
                       ],
                     ),
                     MutedText(phoneStatusText(c.statusText), maxLines: 1),
@@ -699,6 +733,17 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
                       child: OutlinedButton(
                         onPressed: c.currentIsBundled ? null : c.saveProfile,
                         child: const Text('Save Profile'),
+                      ),
+                    ),
+                    // Nor is a bundled one deleted (spec §10.228).
+                    Tooltip(
+                      message: c.currentIsBundled
+                          ? '"${c.currentProfile}" comes with the app and '
+                                'cannot be deleted'
+                          : 'Delete the profile "${c.currentProfile}"',
+                      child: OutlinedButton(
+                        onPressed: c.currentIsBundled ? null : _askDelete,
+                        child: const Text('Delete Profile'),
                       ),
                     ),
                     SizedBox(

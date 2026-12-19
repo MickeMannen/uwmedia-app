@@ -600,6 +600,47 @@ void main() {
     expect((watermarkLayout(saved)!['hud_skin'] as Map)['anchor'], 'TOP_LEFT');
   });
 
+  testWidgets('the editor on a phone: the picture and the size and opacity '
+      'sliders in view together, for landscape and portrait (owner, '
+      '2026-12-19; spec §10.231)', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await edit(
+      tester,
+      const Watermark(name: 'Logo', picture: 'logo.png', size: 0.2),
+      picture: _png,
+      then: () async {
+        for (final shape in ['Landscape', 'Portrait']) {
+          await tester.tap(find.text(shape));
+          await tester.pumpAndSettle();
+          expect(onStage.hitTestable(), findsOneWidget, reason: shape);
+          // Size and opacity, with no scroll.
+          expect(
+            find.byType(Slider).hitTestable(),
+            findsNWidgets(2),
+            reason: shape,
+          );
+        }
+        // The keyboard up (the name typed): the picture steps aside and
+        // the name can be reached above the keyboard (owner, 2026-12-19:
+        // it was hidden between the two). Down again, the picture is back.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+        await tester.pumpAndSettle();
+        expect(onStage, findsNothing);
+        final name = find.widgetWithText(TextField, 'Name');
+        await tester.ensureVisible(name);
+        await tester.pumpAndSettle();
+        final field = tester.getRect(name);
+        expect(field.bottom, lessThanOrEqualTo(844 - 336));
+        expect(name.hitTestable(), findsOneWidget);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(onStage.hitTestable(), findsOneWidget);
+      },
+    );
+  });
+
   testWidgets('the editor: a mark for landscape frames only, or portrait '
       'ones only; never for neither', (tester) async {
     tester.view.physicalSize = const Size(900, 1400);

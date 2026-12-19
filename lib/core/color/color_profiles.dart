@@ -338,3 +338,8 @@ String withUserProfile(
   String name,
   Map<String, Object?> values,
 ) => writeYaml({...readYamlMap(userText), name: values});
+
+/// The text of the user's `color.yaml` ([userText]) without the profile
+/// [name]; every other profile in the file stays as it is (spec §10.228).
+String withoutUserProfile(String? userText, String name) =>
+    writeYaml({...readYamlMap(userText)}..remove(name));

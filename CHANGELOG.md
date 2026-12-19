@@ -4,6 +4,33 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.4] - 2026-12-19
+
+### Added
+
+- iPad: the app is an iPad app, always on the whole screen with the wide layout, never in a window (it was shown in a phone-sized window).
+- Color: "Compare" beside the picture splits it in two, the original on the left and the corrected picture on the right, with a line you drag across to see the difference.
+- Color Tuning: a profile of your own can now be deleted ("Delete Profile" on a computer, "Delete…" on a phone), after a question to confirm. The profiles that come with the app cannot be deleted. The Color page's list follows at once, and a profile saved or made in Color Tuning shows there without a restart.
+- Color: with several files chosen, photos or videos, the preview now steps from one to the next with the arrows beside "GX010123.MP4 · 2 of 5", each with its own picture, date and dive (and a video its timeline). Before, only the first video could be seen and played, and photos had a slider.
+
+### Changed
+
+- Phones: Color, Resize and the Tag Editor save only into an album or a folder you have chosen under "Save to…"; Save stays grey until then. Before, with none chosen, each run made a new album.
+- Color on a phone: while a run goes, the picture is the photo saved last, with its name under it, so you can watch the results come in (it stayed the first file's preview). The progress shows the total alone, so it no longer jumps from file to file.
+- Color on a tablet or an iPad: during a run the picture stands beside the progress and fits the screen (it covered the whole screen, with the progress out of view).
+- Watermarks: the editor keeps the sample picture at the top while the controls under it scroll, so the size, the opacity, the text and its colour can be changed while the mark stays in view (on a phone you had to scroll up and down to see each change). On a phone the picture steps aside while the keyboard is up, so the name or text being typed stays in view.
+- Color: a RAW + JPEG pair now says "DSC09702.jpeg: not used, DSC09702.arw used" in the run's messages, in place of the unclear "not taken, … of the same picture is".
+
+### Fixed
+
+- Color on a computer: a photo no longer has an empty slider marked "Photo" under it; the line under the picture is there for a video only.
+- Color on a computer: the line above Save reads "Saved to the album … in Photos" (it had a capital "The" in the middle of the sentence).
+- Resize on a computer, saving into Photos: "Output files" lists the files by name, not inside the app's working folder, whose long path showed there.
+- Color Tuning: the line under the buttons shows the photo's name alone, not its whole path (for a photo from Photos, a long path inside the app's working folder).
+- Phones: a page's name shows once, in the bar at the top; Resize, Settings, Dive Logs, the Tag Editor and About showed it a second time under the bar.
+- iPad: the Resize page's Start is as wide as the cards above it, under them, no longer across the whole screen.
+- Dive Logs: tank sensor names saved under "Tank Sensor Names…" show at once on the Color page's overlays and in the Overlay Generator; before, the overlay kept the sensor's number until the app was started again.
+
 ## [0.3.3] - 2026-12-18
 
 ### Changed

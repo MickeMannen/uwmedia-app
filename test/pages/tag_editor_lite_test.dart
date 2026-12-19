@@ -328,7 +328,8 @@ void main() {
   });
 
   testWidgets('on a phone with "Save to…": the copies go to the place chosen, '
-      'a folder or an album; with none, to a new album', (tester) async {
+      'a folder or an album; with none, nothing is saved (owner, 2026-12-19; '
+      'spec §10.233)', (tester) async {
     tester.view.physicalSize = const Size(400, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -377,13 +378,21 @@ void main() {
     await tester.tap(find.text('Photo library'));
     await tester.pumpAndSettle();
 
-    // No place chosen yet: a new album named for now.
-    await shiftAndSave('1');
-    expect(library.albums.keys.single, startsWith('UWMedia '));
+    // No place chosen yet: Save is grey, nothing is saved (it made a new
+    // album before).
+    await tester.ensureVisible(find.text('Shift all'));
+    await tester.enterText(find.byKey(const ValueKey('lite-hours')), '1');
+    await tester.tap(find.text('Shift all'));
+    await tester.pumpAndSettle();
     expect(
-      find.textContaining('Saved 1 corrected copy into the album "UWMedia '),
-      findsOneWidget,
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, saveCopiesLabel),
+          )
+          .onPressed,
+      isNull,
     );
+    expect(library.albums, isEmpty);
 
     // A folder in Files.
     await tester.ensureVisible(find.text(saveToLabel));
@@ -398,6 +407,6 @@ void main() {
       find.text('Saved 1 corrected copy into the folder "Dive trip".'),
       findsOneWidget,
     );
-    expect(library.albums, hasLength(1));
+    expect(library.albums, isEmpty);
   });
 }

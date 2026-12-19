@@ -64,6 +64,16 @@ cp -R build/ios/iphoneos/Runner.app "$out/Payload/"
 app="$out/Payload/Runner.app"
 # No ffmpeg, ffprobe or exiftool in a build for Apple (AGENTS.md, Builds).
 tool/apple_no_tools.sh "$app"
+# The iPhone and the iPad, the iPad on the whole screen and never in a
+# window of iPadOS (owner, 2026-12-19; spec §10.234): stop before signing
+# otherwise.
+families=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$app/Info.plist" | tr -d ' {}\n' | sed 's/Array//')
+full=$(/usr/libexec/PlistBuddy -c "Print :UIRequiresFullScreen" "$app/Info.plist" 2>/dev/null || echo false)
+if [ "$families" != 12 ] || [ "$full" != true ]; then
+    echo "The app is to be for the iPhone and the iPad on the whole screen (UIDeviceFamily: $families, UIRequiresFullScreen: $full; spec §10.234)." >&2
+    exit 1
+fi
+echo "Device family: iPhone and iPad, the iPad on the whole screen"
 
 # The profile inside the app, and the entitlements it gives: what the
 # signature must say (the app asks for none of its own).

@@ -454,6 +454,10 @@ class AppServices {
   /// them list them again.
   final ValueNotifier<int> watermarksRevision = ValueNotifier(0);
 
+  /// Counts the saves and deletes of colour profiles (Color Tuning): the
+  /// Color page lists them again (owner, 2026-12-18; spec §10.228).
+  final ValueNotifier<int> profilesRevision = ValueNotifier(0);
+
   /// The page a page asks the shell to show, by its title (the Dive Logs
   /// page from a page that needs logs); the shell shows it and clears
   /// this.
@@ -477,9 +481,12 @@ class AppServices {
   }
 
   /// The Tank Sensor Names were saved: the overlays drawn from now on
-  /// follow them. (A dive read before keeps the names it was read with
-  /// until its page reads the logs again.)
+  /// follow them, and the pages that match dives read their logs again,
+  /// as a dive takes its tanks' names when its log is read (owner,
+  /// 2026-12-19: a name saved did not reach the Color page's overlay
+  /// until the app was started again).
   void tankNamesSaved() {
+    keptLogsRevision.value++;
     final loading = HudKit.loading;
     if (loading != null) {
       unawaited(

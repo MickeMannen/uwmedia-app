@@ -266,10 +266,14 @@ class _WatermarkDialogState extends State<WatermarkDialog> {
     );
   }
 
-  Widget _stage(double room) {
-    // A portrait stage is as high as the landscape one is wide at most.
-    final stageW = _portrait ? math.min(room, 360.0) * 9 / 16 : room;
-    final stageH = _portrait ? stageW * 16 / 9 : stageW * 9 / 16;
+  Widget _stage(double room, double most) {
+    // A portrait stage is as high as the landscape one is wide at most;
+    // neither is higher than [most], so that the controls under it are
+    // in view with it (owner, 2026-12-19; spec §10.231).
+    final stageH = _portrait
+        ? math.min(math.min(room, 360.0), most)
+        : math.min(room, most * 16 / 9) * 9 / 16;
+    final stageW = _portrait ? stageH * 9 / 16 : stageH * 16 / 9;
     final (markW, markH) = _markSize(stageW);
     final shown = watermarkOffset(_place, stageW, stageH, markW, markH);
     final sample = _sample;
@@ -421,142 +425,177 @@ class _WatermarkDialogState extends State<WatermarkDialog> {
     final shape = _portrait ? 'portrait' : 'landscape';
     // A picture's width, or a text's letter height, of the frame's width.
     final (low, high) = picture ? (0.05, 0.5) : (0.015, 0.1);
+    // The picture stays at the top, the controls scroll under it: an
+    // adjustment is seen as it is made (owner, 2026-12-19: "when i want to
+    // see my adjustment i have to scroll up and down"; spec §10.231).
+    // Of the room above the keyboard, when it is up for the text or name.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final room = MediaQuery.sizeOf(context).height - keyboard;
+    // The keyboard up on a phone leaves too little room for the picture and
+    // the field typed in: the picture steps aside until the keyboard goes
+    // (owner, 2026-12-19: the name field was hidden between the picture and
+    // the keyboard; spec §10.231). An iPad has room for both.
+    final wanted = keyboard == 0 || room >= 700;
     return AlertDialog(
       title: Text(picture ? 'Picture watermark' : 'Text watermark'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       content: SizedBox(
         width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              TextField(
-                controller: _name,
-                decoration: const InputDecoration(labelText: 'Name'),
-              ),
-              if (!picture) ...[
-                TextField(
-                  controller: _text,
-                  decoration: const InputDecoration(labelText: 'Text'),
-                  onChanged: _textChanged,
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('Colour'),
-                    for (final MapEntry(:key, :value)
-                        in watermarkTextColors.entries)
-                      _swatch(value, tooltip: key),
-                    // One made under "More…".
-                    if (!watermarkTextColors.containsValue(
-                      mark.color.toUpperCase(),
-                    ))
-                      _swatch(mark.color),
-                    OutlinedButton(
-                      onPressed: _moreColors,
-                      child: const Text('More…'),
-                    ),
-                  ],
-                ),
-              ],
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SegmentedButton<bool>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Landscape')),
-                      ButtonSegment(value: true, label: Text('Portrait')),
-                    ],
-                    selected: {_portrait},
-                    onSelectionChanged: (v) =>
-                        setState(() => _portrait = v.single),
-                  ),
-                  if (widget.pickSample != null &&
-                      widget.pickSampleFromPhotos != null) ...[
-                    PlaceMenuButton(
-                      label: 'Sample picture…',
-                      icon: Icons.image_outlined,
-                      places: [
-                        (
-                          icon: Icons.description_outlined,
-                          label: filesPlaceLabel,
-                          onPressed: () => _pickSample(widget.pickSample!),
+        // The picture no higher than the dialog's room leaves it, with
+        // the buttons over it and a few controls under it: while the
+        // dialog's own padding follows the keyboard, a frame or two has
+        // less room than the screen says.
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final most = math.min(room * 0.34, box.maxHeight - 260);
+            final staged = wanted && most >= 80;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                if (staged) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Landscape')),
+                          ButtonSegment(value: true, label: Text('Portrait')),
+                        ],
+                        selected: {_portrait},
+                        onSelectionChanged: (v) =>
+                            setState(() => _portrait = v.single),
+                      ),
+                      if (widget.pickSample != null &&
+                          widget.pickSampleFromPhotos != null) ...[
+                        PlaceMenuButton(
+                          label: 'Sample picture…',
+                          icon: Icons.image_outlined,
+                          places: [
+                            (
+                              icon: Icons.description_outlined,
+                              label: filesPlaceLabel,
+                              onPressed: () => _pickSample(widget.pickSample!),
+                            ),
+                            (
+                              icon: Icons.photo_library_outlined,
+                              label: photoLibraryPlaceLabel,
+                              onPressed: () =>
+                                  _pickSample(widget.pickSampleFromPhotos!),
+                            ),
+                          ],
                         ),
-                        (
-                          icon: Icons.photo_library_outlined,
-                          label: photoLibraryPlaceLabel,
-                          onPressed: () =>
-                              _pickSample(widget.pickSampleFromPhotos!),
+                        const PhotosFetching(),
+                      ] else if (widget.pickSample != null)
+                        OutlinedButton(
+                          onPressed: () => _pickSample(widget.pickSample!),
+                          child: const Text('Sample picture…'),
+                        ),
+                    ],
+                  ),
+                  LayoutBuilder(
+                    builder: (context, inner) => _stage(inner.maxWidth, most),
+                  ),
+                ],
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 8,
+                      children: [
+                        Text(
+                          picture
+                              ? 'Size on $shape photos: '
+                                    '${(_size * 100).round()} % of the width'
+                              : 'Letters on $shape photos: '
+                                    '${(_size * 100).toStringAsFixed(1)} % of the width',
+                        ),
+                        Slider(
+                          min: low,
+                          max: high,
+                          value: _size.clamp(low, high),
+                          onChanged: (v) => setState(
+                            () => mark = _portrait
+                                ? mark.copyWith(sizePortrait: v)
+                                : mark.copyWith(size: v),
+                          ),
+                        ),
+                        if (picture) ...[
+                          Text('Opacity: ${(mark.opacity * 100).round()} %'),
+                          Slider(
+                            min: watermarkMinOpacity,
+                            value: mark.opacity.clamp(watermarkMinOpacity, 1.0),
+                            onChanged: (v) => setState(
+                              () => mark = mark.copyWith(opacity: v),
+                            ),
+                          ),
+                        ],
+                        MutedText(
+                          _used
+                              ? 'Drag on the picture to move the mark to where it goes '
+                                    'on a ${_portrait ? 'portrait' : 'landscape'} photo '
+                                    'or video. Near an edge or the middle it is taken '
+                                    'onto it.'
+                              : 'Not put on ${_portrait ? 'portrait' : 'landscape'} '
+                                    'photos and videos.',
+                          size: 11,
+                        ),
+                        if (!picture) ...[
+                          TextField(
+                            controller: _text,
+                            decoration: const InputDecoration(
+                              labelText: 'Text',
+                            ),
+                            onChanged: _textChanged,
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Text('Colour'),
+                              for (final MapEntry(:key, :value)
+                                  in watermarkTextColors.entries)
+                                _swatch(value, tooltip: key),
+                              // One made under "More…".
+                              if (!watermarkTextColors.containsValue(
+                                mark.color.toUpperCase(),
+                              ))
+                                _swatch(mark.color),
+                              OutlinedButton(
+                                onPressed: _moreColors,
+                                child: const Text('More…'),
+                              ),
+                            ],
+                          ),
+                        ],
+                        SwitchListTile(
+                          key: const ValueKey('watermark used'),
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(
+                            'Put it on ${_portrait ? 'portrait' : 'landscape'} photos '
+                            'and videos',
+                          ),
+                          value: _used,
+                          onChanged: _setUsed,
+                        ),
+                        TextField(
+                          controller: _name,
+                          decoration: const InputDecoration(labelText: 'Name'),
                         ),
                       ],
                     ),
-                    const PhotosFetching(),
-                  ] else if (widget.pickSample != null)
-                    OutlinedButton(
-                      onPressed: () => _pickSample(widget.pickSample!),
-                      child: const Text('Sample picture…'),
-                    ),
-                ],
-              ),
-              LayoutBuilder(
-                builder: (context, inner) => _stage(inner.maxWidth),
-              ),
-              MutedText(
-                _used
-                    ? 'Drag on the picture to move the mark to where it goes '
-                          'on a ${_portrait ? 'portrait' : 'landscape'} photo '
-                          'or video. Near an edge or the middle it is taken '
-                          'onto it.'
-                    : 'Not put on ${_portrait ? 'portrait' : 'landscape'} '
-                          'photos and videos.',
-                size: 11,
-              ),
-              SwitchListTile(
-                key: const ValueKey('watermark used'),
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(
-                  'Put it on ${_portrait ? 'portrait' : 'landscape'} photos '
-                  'and videos',
-                ),
-                value: _used,
-                onChanged: _setUsed,
-              ),
-              Text(
-                picture
-                    ? 'Size on $shape photos: '
-                          '${(_size * 100).round()} % of the width'
-                    : 'Letters on $shape photos: '
-                          '${(_size * 100).toStringAsFixed(1)} % of the width',
-              ),
-              Slider(
-                min: low,
-                max: high,
-                value: _size.clamp(low, high),
-                onChanged: (v) => setState(
-                  () => mark = _portrait
-                      ? mark.copyWith(sizePortrait: v)
-                      : mark.copyWith(size: v),
-                ),
-              ),
-              if (picture) ...[
-                Text('Opacity: ${(mark.opacity * 100).round()} %'),
-                Slider(
-                  min: watermarkMinOpacity,
-                  value: mark.opacity.clamp(watermarkMinOpacity, 1.0),
-                  onChanged: (v) =>
-                      setState(() => mark = mark.copyWith(opacity: v)),
+                  ),
                 ),
               ],
-            ],
-          ),
+            );
+          },
         ),
       ),
       actions: [

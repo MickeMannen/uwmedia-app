@@ -120,7 +120,13 @@ class RunStartBar extends StatelessWidget {
     this.startLabel = 'Start',
     this.startIcon = Icons.play_arrow,
     this.above,
+    this.maxWidth,
   });
+
+  /// With a width, the bar's content is no wider and stands on the left,
+  /// under a page's cards (an iPad's Resize page: the button ran the
+  /// whole width beside them; owner, 2026-12-19); else the whole width.
+  final double? maxWidth;
 
   final bool running;
   final VoidCallback onStartStop;
@@ -141,30 +147,36 @@ class RunStartBar extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 6,
-          children: [
-            if (!running)
-              for (final line in lines)
-                if (line.isNotEmpty)
-                  Text(
-                    line,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: mutedText, fontSize: 12),
-                  ),
-            ?above,
-            StartStopButton(
-              running: running,
-              onStartStop: onStartStop,
-              busyElsewhere: busyElsewhere,
-              height: 44,
-              startLabel: startLabel,
-              startIcon: startIcon,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth ?? double.infinity),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 6,
+              children: [
+                if (!running)
+                  for (final line in lines)
+                    if (line.isNotEmpty)
+                      Text(
+                        line,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: mutedText, fontSize: 12),
+                      ),
+                ?above,
+                StartStopButton(
+                  running: running,
+                  onStartStop: onStartStop,
+                  busyElsewhere: busyElsewhere,
+                  height: 44,
+                  startLabel: startLabel,
+                  startIcon: startIcon,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     ),

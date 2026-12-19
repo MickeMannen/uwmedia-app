@@ -155,10 +155,10 @@ Future<Uint8List?> systemRawDeveloper(String path) async {
   List<String> files,
 ) => rawPairsSettled(files, developed: rawDeveloper != null);
 
-/// What a run says of a file left out for its pair.
+/// What a run says of a file left out for its pair (owner, 2026-12-18:
+/// "not used and xx used"; spec §10.182).
 String pairLeftMessage((String, String) left) =>
-    '${p.basename(left.$1)}: not taken, ${p.basename(left.$2)} of the same '
-    'picture is';
+    '${p.basename(left.$1)}: not used, ${p.basename(left.$2)} used';
 
 /// What a page says under its source when RAW + JPEG pairs are among the
 /// files (owner, 2026-12-16: "i cant see that it is the raw that is

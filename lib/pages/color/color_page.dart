@@ -331,7 +331,7 @@ class MobileColorPageEngine
 
 /// Passes a run's news on to the page, and how many files are done to
 /// the runner (Android's notification of the run).
-class _RunProgressTap implements ColorBatchListener {
+class _RunProgressTap implements ColorBatchListener, RunPictureListener {
   _RunProgressTap(this.to);
 
   final ColorBatchListener to;
@@ -360,6 +360,14 @@ class _RunProgressTap implements ColorBatchListener {
 
   @override
   void message(String line) => to.message(line);
+
+  @override
+  void wrote(String path) {
+    final to = this.to;
+    if (to is RunPictureListener) {
+      (to as RunPictureListener).wrote(path);
+    }
+  }
 }
 
 /// The page on a phone: the phone's engine, a working folder for the
@@ -524,6 +532,10 @@ bool phoneOnItsSide(BoxConstraints page) =>
 // What stands over and under the picture of a phone on its side: the
 // line with "Select media", the dive's line, the play button's line.
 const _phoneSideLines = 164.0;
+
+/// From this width a phone's page (an iPad, a tablet) has the tools, and in
+/// a run the progress, beside the picture (spec §10.206 (b), §10.232).
+const phoneToolsBesideWidth = 700.0;
 
 double previewRoom(Size screen, {required bool phone}) =>
     screen.height *
@@ -725,6 +737,7 @@ class _ColorPageState extends State<ColorPage> {
     widget.services.templatesRevision.addListener(_templatesChanged);
     widget.services.watermarksRevision.addListener(_watermarksChanged);
     widget.services.keptLogsRevision.addListener(_keptLogsChanged);
+    widget.services.profilesRevision.addListener(_profilesChanged);
     AppLog.timed(
       'Color',
       'Setting up the Color page',
@@ -825,11 +838,26 @@ class _ColorPageState extends State<ColorPage> {
   // A watermark added or changed on the Settings page is offered at once.
   void _watermarksChanged() => controller?.watermarksChanged();
 
+  // Color Tuning saved or deleted a profile: the list read again.
+  Future<void> _profilesChanged() async {
+    String? bundled;
+    try {
+      bundled = await rootBundle.loadString('assets/color.yaml');
+    } on Object {
+      bundled = null;
+    }
+    if (!mounted) {
+      return;
+    }
+    controller?.profilesChanged(widget.services.config.colorProfiles(bundled));
+  }
+
   @override
   void dispose() {
     widget.services.templatesRevision.removeListener(_templatesChanged);
     widget.services.watermarksRevision.removeListener(_watermarksChanged);
     widget.services.keptLogsRevision.removeListener(_keptLogsChanged);
+    widget.services.profilesRevision.removeListener(_profilesChanged);
     _hold?.cancel();
     _gone = true;
     for (final picture in _linePictures) {
@@ -1066,8 +1094,16 @@ class _ColorPageState extends State<ColorPage> {
     // One finger on an overlay moves it; one finger on the picture moves
     // the picture under the window, two fingers zoom it (owner,
     // 2026-11-19: on the preview itself, no "Select picture…").
+    final comparing = _comparing;
+    void moveLine(Offset at) =>
+        setState(() => _compareAt = (at.dx / width).clamp(0.0, 1.0));
     final listener = Listener(
       onPointerDown: (e) {
+        if (comparing) {
+          // A finger moves the line between the two pictures, nothing else.
+          moveLine(e.localPosition);
+          return;
+        }
         _touches[e.pointer] = e.localPosition;
         _moved = 0;
         if (_touches.length > 1) {
@@ -1088,6 +1124,10 @@ class _ColorPageState extends State<ColorPage> {
       onPointerMove: c.isRunning
           ? null
           : (e) {
+              if (comparing) {
+                moveLine(e.localPosition);
+                return;
+              }
               final before = _touches[e.pointer];
               if (before == null) {
                 return;
@@ -1159,27 +1199,39 @@ class _ColorPageState extends State<ColorPage> {
           fit: StackFit.expand,
           children: [
             if (image != null) RawImage(image: image, fit: BoxFit.fill),
+            if (comparing) ...[
+              ClipRect(
+                key: const ValueKey('compare original'),
+                clipper: _LeftShare(_compareAt),
+                child: RawImage(image: c.originalImage, fit: BoxFit.fill),
+              ),
+              Positioned(
+                left: width * _compareAt - 1,
+                top: 0,
+                bottom: 0,
+                child: const SizedBox(
+                  width: 2,
+                  child: ColoredBox(color: Colors.white),
+                ),
+              ),
+              const Align(
+                alignment: Alignment.topLeft,
+                child: _PictureLabel('Original'),
+              ),
+              const Align(
+                alignment: Alignment.topRight,
+                child: _PictureLabel('Corrected'),
+              ),
+            ],
             if (c.previewLoading) const Center(child: LoadingIcon()),
             if (image == null && !c.previewLoading)
               const Center(child: AppIconMark(key: ValueKey('preview empty'))),
-            if (original)
+            if (original && !comparing)
               const Align(
                 alignment: Alignment.topLeft,
-                child: Padding(
-                  padding: EdgeInsets.all(8),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Color(0xAA000000),
-                      borderRadius: BorderRadius.all(Radius.circular(4)),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      child: Text('Original'),
-                    ),
-                  ),
-                ),
+                child: _PictureLabel('Original'),
               )
-            else
+            else if (!comparing)
               CustomPaint(
                 painter: _SelectionPainter(
                   box:
@@ -1222,6 +1274,36 @@ class _ColorPageState extends State<ColorPage> {
   // The fingers on the preview and where each is; how far a single one
   // has gone since it came down; a trackpad pinch's last scale.
   final _touches = <int, Offset>{};
+
+  // The picture split to compare (owner, 2026-12-19, for the store's "before
+  // and after"; spec §10.235): the original left of [_compareAt] (a share
+  // of the width), the corrected picture right of it.
+  bool _compare = false;
+  double _compareAt = 0.5;
+
+  // Whether the split is shown: on, with both pictures, the colour on and
+  // the video standing still (a playing video's frames have no original).
+  bool get _comparing {
+    final c = controller!;
+    return _compare &&
+        c.colorChecked &&
+        !c.playing &&
+        c.originalImage != null &&
+        c.previewImage != null;
+  }
+
+  Widget _compareButton() => IconButton(
+    key: const ValueKey('compare'),
+    icon: Icon(_compare ? Icons.compare : Icons.compare_outlined),
+    isSelected: _compare,
+    tooltip: _compare
+        ? 'Compare off'
+        : 'Compare: the original on the left, corrected on the right',
+    onPressed: () => setState(() {
+      _compare = !_compare;
+      _compareAt = 0.5;
+    }),
+  );
   double _moved = 0;
   double _trackpadScale = 1;
 
@@ -1830,6 +1912,38 @@ class _ColorPageState extends State<ColorPage> {
           );
   }
 
+  // Several files with a video first: the file shown and a step to the one
+  // before and after (owner, 2026-12-18: "I can only view the first one in
+  // the player"; spec §10.229).
+  Widget _fileSteps() {
+    final c = controller!;
+    return Row(
+      children: [
+        IconButton(
+          key: const ValueKey('preview file back'),
+          tooltip: 'The file before',
+          icon: const Icon(Icons.chevron_left),
+          onPressed: c.canStepFileBack ? () => c.stepFile(-1) : null,
+        ),
+        Expanded(
+          child: Text(
+            c.fileStepText,
+            key: const ValueKey('preview file'),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('preview file on'),
+          tooltip: 'The file after',
+          icon: const Icon(Icons.chevron_right),
+          onPressed: c.canStepFileOn ? () => c.stepFile(1) : null,
+        ),
+      ],
+    );
+  }
+
   // -- a phone: the picture, one tool at a time, Save (spec §10.206) -------
 
   // The small pictures of the phone's timeline, and the video they are
@@ -1966,6 +2080,7 @@ class _ColorPageState extends State<ColorPage> {
                       child: SaveToButton(
                         config: widget.services.config,
                         enabled: !c.isRunning,
+                        onChanged: () => setState(() {}),
                       ),
                     )
                   else
@@ -2348,7 +2463,7 @@ class _ColorPageState extends State<ColorPage> {
     // A phone on its side has no room for a panel of its own: the whole
     // page scrolls there.
     final fixed = page.maxHeight >= 520;
-    final wide = page.maxWidth >= 700 || save != null;
+    final wide = page.maxWidth >= phoneToolsBesideWidth || save != null;
     final top = [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
@@ -2411,11 +2526,14 @@ class _ColorPageState extends State<ColorPage> {
                 ),
               ),
             ),
-            if (c.previewImage != null)
+            if (c.previewImage != null) ...[
+              if (c.colorChecked) _compareButton(),
               const InfoTip('Press and hold the picture to see the original.'),
+            ],
           ],
         ),
       ),
+      if (c.stepsFiles) _fileSteps(),
       if (video)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -2658,12 +2776,15 @@ class _ColorPageState extends State<ColorPage> {
                   ),
                 ),
               ),
-              if (c.previewImage != null)
+              if (c.previewImage != null) ...[
+                if (c.colorChecked) _compareButton(),
                 const InfoTip(
                   'Press and hold the picture to see the original.',
                 ),
+              ],
             ],
           ),
+          if (c.stepsFiles) _fileSteps(),
           // The bar the video is played from (spec §10.189).
           if (video)
             PlayerBar(
@@ -2695,12 +2816,10 @@ class _ColorPageState extends State<ColorPage> {
                   ),
               ],
             ),
-          Row(
-            children: [
-              Expanded(child: _scrubLine()),
-              if (!video) Text(c.scrubTimeText),
-            ],
-          ),
+          // The line a video is moved on; a photo has none (owner on the
+          // Mac, 2026-12-19: an empty slider marked "Photo"; several
+          // photos are stepped through with the arrows, spec §10.229).
+          if (video) _scrubLine(),
           // The part of the video to write (spec §10.71, §10.75), on
           // one line where the side is wide enough.
           if (c.canTrim)
@@ -2866,7 +2985,7 @@ class _ColorPageState extends State<ColorPage> {
             ),
           if (!c.isRunning && place != null)
             MutedText(
-              'Saved to $place',
+              savedToLine(place),
               key: const ValueKey('saved to line'),
               size: 12,
               maxLines: 1,
@@ -2930,6 +3049,7 @@ class _ColorPageState extends State<ColorPage> {
             config: widget.services.config,
             enabled: !c.isRunning,
             line: true,
+            onChanged: () => setState(() {}),
           )
         else
           const MutedText('The results are saved into a new album.', size: 12),
@@ -2999,7 +3119,11 @@ class _ColorPageState extends State<ColorPage> {
           ],
         );
 
-  List<Widget> _progressLines({bool status = true}) {
+  // [now]: the file worked on and its own bar, under the total. A phone
+  // has the total alone: the file's lines came and went from file to file
+  // and the card jumped (owner, 2026-12-19: "total is enough"; spec
+  // §10.232 (c)).
+  List<Widget> _progressLines({bool status = true, bool now = true}) {
     final c = controller!;
     final current = c.currentFile;
     final others = c.activeFiles.length - 1;
@@ -3014,7 +3138,7 @@ class _ColorPageState extends State<ColorPage> {
           ].join(' · '),
           size: 11,
         ),
-        if (current != null) ...[
+        if (now && current != null) ...[
           // One file is the whole run: its bar is the one above.
           if (c.filesTotal > 1 && fileFraction != null)
             _bar('Now', fileFraction),
@@ -3052,28 +3176,75 @@ class _ColorPageState extends State<ColorPage> {
     ];
   }
 
-  // Why Start cannot be pressed now, if so.
+  // Why Start cannot be pressed now, if so: on a phone also while no
+  // album or folder is chosen (spec §10.233).
   String? get _busyElsewhere {
     final owner = widget.services.batches.owner;
     return _savingPhotos
         ? 'Saving into Photos…'
         : owner != null && owner != colorPage
         ? 'Another operation ($owner) is already running'
+        : widget.phone &&
+              widget.services.capabilities.resultFolders &&
+              !resultPlaceChosen(widget.services.config)
+        ? choosePlaceFirstText
         : null;
   }
 
   // The phone's page while a run goes: the picture and the progress, the
-  // settings (which cannot be changed then) out of the way.
-  Widget _phoneRunning() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 12,
-    children: [
-      SectionCard(
-        children: [LayoutBuilder(builder: (context, inner) => _preview(inner))],
-      ),
-      SectionCard(title: 'Progress', children: _progressLines()),
-    ],
-  );
+  // settings (which cannot be changed then) out of the way. The picture
+  // is the last photo written once there is one (owner, 2026-12-19: "update
+  // the screen with the latest converted"); on a wide page (a tablet) it
+  // stands beside the progress, never higher than the room (it covered the
+  // screen; spec §10.232).
+  Widget _phoneRunning(BoxConstraints constraints) {
+    final c = controller!;
+    final wide = constraints.maxWidth >= phoneToolsBesideWidth;
+    final most = wide
+        ? constraints.maxHeight - 64
+        : previewRoom(MediaQuery.sizeOf(context), phone: true);
+    final shown = c.runShown;
+    final picture = SectionCard(
+      children: [
+        if (shown == null)
+          LayoutBuilder(
+            builder: (context, inner) => _preview(inner, most: most),
+          )
+        else ...[
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: math.max(120, most - 24)),
+            child: AspectRatio(
+              aspectRatio: shown.width / shown.height,
+              child: RawImage(
+                key: const ValueKey('run picture'),
+                image: shown,
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+          MutedText('Saved: ${c.runShownName}', size: 11, maxLines: 1),
+        ],
+      ],
+    );
+    final progress = SectionCard(
+      title: 'Progress',
+      children: _progressLines(now: false),
+    );
+    return wide
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              Expanded(flex: 3, child: picture),
+              Expanded(flex: 2, child: progress),
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [picture, progress],
+          );
+  }
 
   Widget _bar(String label, double fraction) => Row(
     spacing: 6,
@@ -3138,7 +3309,7 @@ class _ColorPageState extends State<ColorPage> {
                 child: c.isRunning
                     ? SingleChildScrollView(
                         padding: const EdgeInsets.all(16),
-                        child: _phoneRunning(),
+                        child: _phoneRunning(constraints),
                       )
                     : !chosen && widget.startPage
                     ? _phoneStart()
@@ -3339,3 +3510,39 @@ class _PreviewTouch extends ScaleGestureRecognizer {
 
 /// A file or a folder opened in the system's own program for it.
 Future<bool> openInSystem(Uri what) => launchUrl(what);
+
+/// The left [share] of a box: the original's part of the compared picture.
+class _LeftShare extends CustomClipper<Rect> {
+  const _LeftShare(this.share);
+
+  final double share;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * share, size.height);
+
+  @override
+  bool shouldReclip(_LeftShare old) => old.share != share;
+}
+
+/// A small label on the picture: "Original", "Corrected".
+class _PictureLabel extends StatelessWidget {
+  const _PictureLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(8),
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Color(0xAA000000),
+        borderRadius: BorderRadius.all(Radius.circular(4)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Text(text),
+      ),
+    ),
+  );
+}

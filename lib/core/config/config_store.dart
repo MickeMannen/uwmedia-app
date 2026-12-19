@@ -135,4 +135,16 @@ class ConfigStore {
     final path = colorYamlPath;
     _write(path, withUserProfile(_read(path), name, values));
   }
+
+  /// Takes the profile [name] out of the user's `color.yaml`, leaving every
+  /// other profile in it as it is. A bundled profile is not in that file
+  /// and cannot be deleted (spec §10.228).
+  void deleteUserProfile(String name) {
+    final path = colorYamlPath;
+    final text = _read(path);
+    if (text == null) {
+      return;
+    }
+    _write(path, withoutUserProfile(text, name));
+  }
 }

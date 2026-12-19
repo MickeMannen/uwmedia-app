@@ -256,7 +256,13 @@ class _TagEditorLitePageState extends State<TagEditorLitePage> {
                 child: const Text('Discard changes'),
               ),
               FilledButton(
-                onPressed: !c.busy && c.hasChanges ? _save : null,
+                // Only into an album or folder chosen (spec §10.233).
+                onPressed:
+                    !c.busy &&
+                        c.hasChanges &&
+                        (!_saveTo || resultPlaceChosen(widget.services.config))
+                    ? _save
+                    : null,
                 child: Text(
                   _saveTo ? saveCopiesLabel : 'Save copies to new album…',
                 ),
@@ -269,6 +275,7 @@ class _TagEditorLitePageState extends State<TagEditorLitePage> {
               folders: widget.folders,
               albums: widget.albums,
               enabled: !c.busy,
+              onChanged: () => setState(() {}),
             ),
           if (c.items.isEmpty)
             MutedText(

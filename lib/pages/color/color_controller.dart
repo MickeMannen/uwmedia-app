@@ -300,7 +300,8 @@ String clockText(int seconds) {
   return '$h:${'$m'.padLeft(2, '0')}:${'$s'.padLeft(2, '0')}';
 }
 
-class ColorController extends ChangeNotifier implements ColorBatchListener {
+class ColorController extends ChangeNotifier
+    implements ColorBatchListener, RunPictureListener {
   ColorController({
     required this.config,
     required this.gate,
@@ -356,8 +357,9 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   final Future<RgbImage> Function((ColorProfile, RgbImage) job) _correct;
   final Future<ColorShader?> Function() _shader;
 
-  /// The colour profiles by name (bundled and the user's).
-  final Map<String, Map<String, Object?>> profiles;
+  /// The colour profiles by name (bundled and the user's), read again
+  /// when Color Tuning changes them ([profilesChanged]).
+  Map<String, Map<String, Object?>> profiles;
 
   /// The diver's watermarks; `null` where the page offers none.
   final WatermarkStore? watermarkStore;
@@ -873,14 +875,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   bool _scrubQuick = false;
   bool _scrubbing = false;
 
-  // The photos the slider goes through, when the source is several files
-  // and the first is a photo (owner, 2026-11-22: each picked photo can be
-  // looked at before the run); empty otherwise. [_walkAt] is the one
-  // shown.
-  List<String> _walk = const [];
-  int _walkAt = 0;
-  int? _walkWanted;
-  bool _walking = false;
   bool _stopRequested = false;
   bool _disposed = false;
 
@@ -1076,15 +1070,14 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     final files = _sourceList();
     _sourceCount = files?.length ?? 0;
     final first = files?.firstOrNull;
-    final shown = _walk.isEmpty ? null : _walk[_walkAt];
-    final photos = [
-      for (final file in files ?? const <String>[])
-        if (!_videoSuffixes.contains(p.extension(file).toLowerCase())) file,
-    ];
-    _walk = photos.length > 1 && first == photos.first ? photos : const [];
-    // The photo shown stays the one shown while it is among them.
-    _walkAt = math.max(0, shown == null ? 0 : _walk.indexOf(shown));
-    final file = _walk.isEmpty ? first : _walk[_walkAt];
+    // Several files, photos or videos: the preview steps from file to file
+    // with the arrows (owner, 2026-12-18 for videos; 2026-12-19 for photos
+    // too, in place of their slider: "arrows on the side looks better";
+    // spec §10.229). The file shown stays while it is among them.
+    final stepped = _files.isEmpty ? null : _files[_fileAt];
+    _files = files != null && files.length > 1 ? files : const [];
+    _fileAt = math.max(0, stepped == null ? 0 : _files.indexOf(stepped));
+    final file = _files.isNotEmpty ? _files[_fileAt] : first;
     if (file != null && !_previewLoading) {
       _previewLoading = true;
       notifyListeners();
@@ -1109,33 +1102,47 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   // How many files the run takes, as of the last [refreshPreview].
   int _sourceCount = 0;
 
-  String get _walkText =>
-      '${p.basename(_walk[_walkAt])} · ${_walkAt + 1} of ${_walk.length}';
+  // The files the preview steps through when the source is several with a
+  // video first (spec §10.229), and the one shown.
+  List<String> _files = const [];
+  int _fileAt = 0;
 
-  // The slider moved to photo [index] of [_walk]: the slider follows at
-  // once; the photos are read one at a time, the latest asked for next.
-  Future<void> _walkTo(int index) async {
-    _walkAt = index.clamp(0, _walk.length - 1);
-    _scrubValue = _walkAt;
-    _scrubTimeText = _walkText;
-    notifyListeners();
-    _walkWanted = _walkAt;
-    if (_walking) {
+  /// Whether the preview steps from file to file: several files with a
+  /// video first (several photos have the slider instead).
+  bool get stepsFiles => _files.length > 1;
+
+  /// The file shown among them: "GX010123.MP4 · 2 of 5".
+  String get fileStepText => stepsFiles
+      ? '${p.basename(_files[_fileAt])} · ${_fileAt + 1} of ${_files.length}'
+      : '';
+  bool get canStepFileBack => stepsFiles && _fileAt > 0 && !isRunning;
+  bool get canStepFileOn =>
+      stepsFiles && _fileAt < _files.length - 1 && !isRunning;
+
+  /// The file [by] places on shown in the preview, its first frame, with
+  /// its own date and dive (the dives are not read again).
+  Future<void> stepFile(int by) async {
+    if (!stepsFiles || isRunning) {
       return;
     }
-    _walking = true;
+    final at = (_fileAt + by).clamp(0, _files.length - 1);
+    if (at == _fileAt) {
+      return;
+    }
+    _stopPlaying();
+    _fileAt = at;
+    final ticket = ++_previewTicket;
+    _previewLoading = true;
+    notifyListeners();
     try {
-      while (_walkWanted != null && !_disposed) {
-        final want = _walkWanted!;
-        _walkWanted = null;
-        if (want >= _walk.length) {
-          break;
-        }
-        // The dives are the ones read already: only matched again.
-        await _readPreview(++_previewTicket, _walk[want], dives: false);
-      }
+      await _readPreview(ticket, _files[at], dives: false);
     } finally {
-      _walking = false;
+      if (ticket == _previewTicket && _previewLoading) {
+        _previewLoading = false;
+        if (!_disposed) {
+          notifyListeners();
+        }
+      }
     }
   }
 
@@ -1241,10 +1248,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
         viewW = frame.width.toDouble();
         viewH = frame.height.toDouble();
         scrub = (false, 0, 0, 'Photo');
-      }
-      if (_walk.isNotEmpty) {
-        // Also for a photo that cannot be shown: the slider goes on.
-        scrub = (true, _walk.length - 1, _walkAt, _walkText);
       }
     }
     if (ticket != _previewTicket || _disposed) {
@@ -1352,8 +1355,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
 
   /// The scrub slider moved to frame [index] of the previewed video: the
   /// slider follows at once; frames are read one at a time, the latest
-  /// asked for next. With several photos as the source the slider goes
-  /// through them instead, and [index] is the photo's.
+  /// asked for next.
   ///
   /// [dragged]: the mark is being dragged. Where the engine has a quick
   /// frame (the key frame nearest by, [ColorEngine.frameAt]) it is shown
@@ -1364,9 +1366,6 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     // The slider moved: a preview that plays stops.
     _stopPlaying();
     if (_videoPath == null) {
-      if (_walk.isNotEmpty) {
-        await _walkTo(index);
-      }
       return;
     }
     _scrubValue = index;
@@ -3339,6 +3338,23 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   }
 
   /// The watermarks were changed (on the Settings page): drawn again.
+  /// The profiles as Color Tuning left them (owner, 2026-12-18: a profile
+  /// deleted there was "still visible in the color page"; spec §10.228).
+  /// A choice that is gone gives way to the first profile, as at a start.
+  void profilesChanged(Map<String, Map<String, Object?>> next) {
+    profiles = next;
+    final names = colorProfileList;
+    if (!names.contains(_profile)) {
+      _profile = names.contains(firstProfile) ? firstProfile! : names.first;
+      _remember(colorProfileField, _profile);
+    }
+    // The looks' pictures made again, a profile saved over included.
+    _looksOf = null;
+    notifyListeners();
+    unawaited(_compose());
+    unawaited(_makeLooks());
+  }
+
   void watermarksChanged() {
     _watermarkLayerOf = null;
     _pictureSizes.clear();
@@ -4199,6 +4215,10 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _stopPlaying();
     _running = true;
     _written = null;
+    _runShownTicket++;
+    _runShown?.dispose();
+    _runShown = null;
+    _runShownName = null;
     _stopRequested = false;
     _total = 0;
     _done = 0;
@@ -4327,6 +4347,56 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
   }
 
   @override
+  @override
+  void wrote(String path) {
+    if (_videoSuffixes.contains(p.extension(path).toLowerCase())) {
+      return;
+    }
+    // Read now: a phone's working copy is removed once it is saved.
+    Uint8List bytes;
+    try {
+      bytes = File(path).readAsBytesSync();
+    } on FileSystemException {
+      return;
+    }
+    unawaited(_showWritten(bytes, p.basename(path)));
+  }
+
+  /// The last photo the run wrote, small, shown while the run goes on
+  /// (spec §10.232); `null` before one is written.
+  ui.Image? get runShown => _runShown;
+  ui.Image? _runShown;
+
+  /// Its file's name.
+  String? get runShownName => _runShownName;
+  String? _runShownName;
+  int _runShownTicket = 0;
+
+  Future<void> _showWritten(Uint8List bytes, String name) async {
+    final ticket = ++_runShownTicket;
+    ui.Image image;
+    try {
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: previewWorkingWidth,
+        allowUpscaling: false,
+      );
+      image = (await codec.getNextFrame()).image;
+      codec.dispose();
+    } on Object {
+      return;
+    }
+    if (ticket != _runShownTicket || _disposed) {
+      image.dispose();
+      return;
+    }
+    _runShown?.dispose();
+    _runShown = image;
+    _runShownName = name;
+    notifyListeners();
+  }
+
+  @override
   void finished(int done, int total, FileResult result) {
     _done = done;
     _total = total;
@@ -4403,6 +4473,7 @@ class ColorController extends ChangeNotifier implements ColorBatchListener {
     _frame?.dispose();
     _preview?.dispose();
     _corrected?.dispose();
+    _runShown?.dispose();
     for (final image in _looks.values) {
       image.dispose();
     }

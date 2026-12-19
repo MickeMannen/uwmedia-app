@@ -445,7 +445,8 @@ class _AppShellState extends State<AppShell> {
         // Clear of the system's bar at the bottom: Android draws the
         // app under its three buttons, which covered the last buttons
         // of a page (owner, 2026-11-26, spec §10.112).
-        body: SafeArea(top: false, child: _stack()),
+        // The bar holds the page's title: the pages leave out their own.
+        body: SafeArea(top: false, child: TitleInBar(child: _stack())),
       );
     },
   );

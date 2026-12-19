@@ -490,12 +490,24 @@ class _ConvertionPageState extends State<ConvertionPage> {
           ? 'Saving into Photos…'
           : owner != null && owner != convertionPage
           ? 'Another operation ($owner) is already running'
+          // A phone saves only into an album or folder chosen (spec
+          // §10.233).
+          : widget.phone &&
+                widget.services.capabilities.resultFolders &&
+                !resultPlaceChosen(widget.services.config)
+          ? choosePlaceFirstText
           : null;
       final outputFiles = SectionCard(
         title: 'Output files',
         children: [
           SelectableText(
-            widget.phone ? c.outputNamesText : c.outputPreviewText,
+            // The names alone where the folder means nothing to the user:
+            // a phone, and a computer saving into Photos, whose copies go
+            // through the app's working folder (owner on the Mac,
+            // 2026-12-19: the card showed that folder's long path).
+            widget.phone || _photosOut != null
+                ? c.outputNamesText
+                : c.outputPreviewText,
             style: const TextStyle(color: mutedText, fontSize: 12),
           ),
         ],
@@ -533,7 +545,11 @@ class _ConvertionPageState extends State<ConvertionPage> {
                 ],
               ),
             ),
-            RunStartBar(running: true, onStartStop: c.startOrStop),
+            RunStartBar(
+              running: true,
+              onStartStop: c.startOrStop,
+              maxWidth: pageFrameMaxWidth,
+            ),
           ],
         );
       }
@@ -615,7 +631,11 @@ class _ConvertionPageState extends State<ConvertionPage> {
                 MutedText(c.sourceResolutionText, size: 14),
               if (widget.phone &&
                   widget.services.capabilities.resultFolders) ...[
-                SaveToButton(config: widget.services.config, enabled: !running),
+                SaveToButton(
+                  config: widget.services.config,
+                  enabled: !running,
+                  onChanged: () => setState(() {}),
+                ),
               ] else if (widget.phone)
                 const MutedText(
                   'Each size is saved into a new album.',
@@ -735,6 +755,8 @@ class _ConvertionPageState extends State<ConvertionPage> {
               c.timingText,
             ],
             busyElsewhere: busyElsewhere,
+            // Under the cards, as wide as they are (an iPad's page).
+            maxWidth: pageFrameMaxWidth,
           ),
         ],
       );

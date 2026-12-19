@@ -227,6 +227,14 @@ abstract interface class ColorBatchListener {
   void message(String line);
 }
 
+/// A listener that also hears of each photo a run has written, before it
+/// goes to its place (a phone's album, where the working copy is then
+/// removed): the page shows the latest one while the run goes on (owner,
+/// 2026-12-19; spec §10.232). Read [path] at once: it may be gone after.
+abstract interface class RunPictureListener {
+  void wrote(String path);
+}
+
 /// The dives of a folder of logs, and a line for each log that could not
 /// be read.
 typedef LoadedDives = ({List<Dive> dives, List<String> messages});

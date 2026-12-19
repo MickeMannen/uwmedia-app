@@ -48,14 +48,31 @@ class MutedText extends StatelessWidget {
   );
 }
 
+/// How wide a [PageFrame]'s cards are at most.
+const pageFrameMaxWidth = 700.0;
+
+/// Says that the page's title stands in the bar above it (the phone's
+/// frame, with the menu behind its button), so a [PageFrame] under it
+/// leaves its own title out: the name was shown twice (owner on the
+/// iPhone, 2026-12-19; spec §10.237).
+class TitleInBar extends InheritedWidget {
+  const TitleInBar({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TitleInBar>() != null;
+
+  @override
+  bool updateShouldNotify(TitleInBar oldWidget) => false;
+}
+
 /// The frame of a page: its title over its cards, scrolling, no wider
-/// than [maxWidth].
+/// than [maxWidth]. The title is left out under a [TitleInBar].
 class PageFrame extends StatelessWidget {
   const PageFrame({
     super.key,
     required this.title,
     required this.children,
-    this.maxWidth = 700,
+    this.maxWidth = pageFrameMaxWidth,
   });
 
   final String title;
@@ -73,10 +90,14 @@ class PageFrame extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
+            if (!TitleInBar.of(context))
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ...children,
           ],
         ),

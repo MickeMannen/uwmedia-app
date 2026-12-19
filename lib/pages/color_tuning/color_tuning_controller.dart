@@ -56,6 +56,7 @@ class ColorTuningController extends ChangeNotifier {
     required this.bundledColorYaml,
     Future<RgbImage> Function((ColorProfile, RgbImage) job)? correct,
     Future<ColorShader?> Function()? shader,
+    this.onProfilesChanged,
   }) : _correct = correct ?? ((job) => compute(correctedSample, job)),
        _shader = shader ?? previewShader(correct) {
     _profiles = _loadProfiles();
@@ -85,6 +86,10 @@ class ColorTuningController extends ChangeNotifier {
 
   final ConfigStore config;
   final String home;
+
+  /// Called after a profile is saved, made or deleted: the other pages
+  /// that list the profiles read them again.
+  final void Function()? onProfilesChanged;
 
   /// The bundled `color.yaml`'s text.
   final String? bundledColorYaml;
@@ -292,7 +297,10 @@ class ColorTuningController extends ChangeNotifier {
     // The old result does not go with the new picture.
     _resultImage?.dispose();
     _resultImage = null;
-    _setStatus(path);
+    // The file's name alone: a photo picked from the library is a copy
+    // in the app's working folder, whose path means nothing to the user
+    // (owner on the Mac, 2026-12-19; spec §10.239).
+    _setStatus(p.basename(path));
     await _update();
   }
 
@@ -379,6 +387,7 @@ class ColorTuningController extends ChangeNotifier {
     }
     try {
       config.saveUserProfile(_current, _sliderValues);
+      onProfilesChanged?.call();
       _keepShown();
       _setStatus("Saved profile '$_current'");
     } on FileSystemException catch (e) {
@@ -402,11 +411,35 @@ class ColorTuningController extends ChangeNotifier {
       _setStatus('Could not save the profile: ${e.message}');
       return;
     }
+    onProfilesChanged?.call();
     _newName = '';
     _profiles = _loadProfiles();
     _current = name;
     _keepShown();
     _setStatus("Saved new profile '$name'");
+  }
+
+  /// The current profile, one of the user's own, deleted; the first
+  /// profile is shown in its place (spec §10.228). A bundled profile is
+  /// not deleted.
+  void deleteProfile() {
+    final name = _current;
+    if (currentIsBundled) {
+      _setStatus(bundledProfileText(name));
+      return;
+    }
+    try {
+      config.deleteUserProfile(name);
+    } on FileSystemException catch (e) {
+      _setStatus('Could not delete the profile: ${e.message}');
+      return;
+    }
+    onProfilesChanged?.call();
+    _profiles = _loadProfiles();
+    _current = _profiles.keys.first;
+    _show(_profiles[_current] ?? const {});
+    _setStatus("Deleted profile '$name'");
+    unawaited(_update());
   }
 
   @override

@@ -280,6 +280,15 @@ void main() {
 
     await tester.tap(find.text('720p'));
     await tester.pump();
+    // The output files by name, not in the working folder they pass
+    // through (owner on the Mac, 2026-12-19).
+    final listed = tester
+        .widgetList<SelectableText>(find.byType(SelectableText))
+        .map((t) => t.data ?? '')
+        .firstWhere((t) => t.contains(' 720p.'));
+    expect(listed, 'Reef 720p.mov\nWreck 720p.mov');
+    expect(listed, isNot(contains('uwmedia_photos_out_')));
+    expect(listed, isNot(contains('/')));
     await tester.ensureVisible(find.text('Start'));
     await tester.runAsync(() async {
       await tester.tap(find.text('Start'));

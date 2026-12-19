@@ -227,9 +227,16 @@ class FakeLibrary implements MediaLibrary {
   }
 }
 
-class Listener implements ColorBatchListener {
+class Listener implements ColorBatchListener, RunPictureListener {
   final lines = <String>[];
   final percents = <double>[];
+
+  /// The photos written, by name, and whether each was there to read.
+  final photos = <(String, bool)>[];
+
+  @override
+  void wrote(String path) =>
+      photos.add((p.basename(path), File(path).existsSync()));
 
   @override
   void started(int total) {}
@@ -1203,6 +1210,9 @@ void main() {
         reason: listener.lines.join('\n'),
       );
       expect([for (final s in library.saved) s.$1], ['C0001.mp4', 'DSC01.jpg']);
+      // The page hears of the photo while its copy is there to read, to
+      // show it (spec §10.232); not of the video.
+      expect(listener.photos, [('DSC01.jpg', true)]);
       expect(
         library.saved.every((s) => s.$2 == 'UWMedia 2026-11-14 09.30'),
         isTrue,

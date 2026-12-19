@@ -541,6 +541,11 @@ void main() {
 
   test('what a page says of the pairs among its files (spec §10.200)', () {
     expect(pairsTakenText(const []), '');
+    // A run's line for the file left out (owner, 2026-12-18).
+    expect(
+      pairLeftMessage(('/m/DSC09702.jpeg', '/m/DSC09702.arw')),
+      'DSC09702.jpeg: not used, DSC09702.arw used',
+    );
     expect(
       pairsTakenText(const [('/m/a.JPG', '/m/a.ARW')]),
       '. RAW + JPEG pair detected, RAW is used',

@@ -102,3 +102,6 @@ app.*.map.json
 /tool/local.env
 /docs/local-ci.private.md
 /docs/google-play-submission.private.md
+
+# The owner's photos and video for the store screenshots (2026-12-19): never in git.
+docs/images/store_content/

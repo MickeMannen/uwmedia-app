@@ -43,6 +43,7 @@ import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
     show EngineException;
 import 'package:uwmedia_app/engine/mobile_engine.dart' show SubjectTracker;
 import 'package:uwmedia_app/engine/raw_photo.dart' show rawDeveloper;
+import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
@@ -537,7 +538,8 @@ void main() {
     c.dispose();
   });
 
-  test('several photos: the slider goes through them', () async {
+  test('several photos: the arrows step through them, as for videos (owner, '
+      '2026-12-19: in place of the slider; spec §10.229)', () async {
     final c = controller(correct: (job) async => job.$2);
     await c.setLogs(logs);
     final inDive = dive.startTime.add(const Duration(minutes: 2));
@@ -554,26 +556,107 @@ void main() {
     }
     await c.setSourceFiles(photos);
     await pumpEventQueue();
-    expect((c.scrubEnabled, c.scrubMaximum, c.scrubValue), (true, 1, 0));
-    expect((c.scrubFrom, c.scrubUntil), (0, 1));
-    expect(c.scrubTimeText, 'One.jpg · 1 of 2');
+    // No slider: a photo has none.
+    expect(c.scrubEnabled, isFalse);
+    expect(c.stepsFiles, isTrue);
+    expect(c.fileStepText, 'One.jpg · 1 of 2');
     expect(c.matchedDive, isNull);
 
     // The second photo: its own date, and so its dive.
-    await c.scrubTo(1);
-    expect(c.scrubValue, 1);
-    expect(c.scrubTimeText, 'Two.jpg · 2 of 2');
+    await c.stepFile(1);
+    expect(c.fileStepText, 'Two.jpg · 2 of 2');
     expect(c.matchedDive, isNotNull);
     expect(c.matchTime, inDive);
 
     // It stays the one shown when the preview is read again.
     await c.refreshPreview();
-    expect(c.scrubTimeText, 'Two.jpg · 2 of 2');
+    expect(c.fileStepText, 'Two.jpg · 2 of 2');
 
-    // A video first: the slider is the video's.
+    // A video among them: it is stepped to as well, with its slider.
     await c.setSourceFiles([clip, ...photos]);
     await pumpEventQueue();
-    expect(c.scrubTimeText, isNot(contains(' of ')));
+    expect(c.fileStepText, 'Two.jpg · 3 of 3');
+    await c.stepFile(-2);
+    expect(c.fileStepText, 'Abyss.MP4 · 1 of 3');
+    expect(c.showsVideo, isTrue);
+    expect(c.scrubEnabled, isTrue);
+    c.dispose();
+  });
+
+  test('the profiles read again after Color Tuning: one deleted leaves the '
+      'list, the choice going to the first (owner, 2026-12-18; spec '
+      '§10.228)', () {
+    final c = controller();
+    final mine = {
+      ...profiles,
+      'reef': <String, Object?>{'cifval': 0.5},
+    };
+    c.profilesChanged(mine);
+    expect(c.colorProfileList, contains('reef'));
+    c.colorProfile = 'reef';
+    expect(config.fields()[colorProfileField], 'reef');
+    c.profilesChanged(profiles);
+    expect(c.colorProfileList, isNot(contains('reef')));
+    expect(c.colorProfile, c.colorProfileList.first);
+    expect(config.fields()[colorProfileField], c.colorProfile);
+    // A choice still there stays.
+    c
+      ..colorProfile = 'vivid'
+      ..profilesChanged(mine);
+    expect(c.colorProfile, 'vivid');
+    c.dispose();
+  });
+
+  test('several videos: the preview steps from file to file, each with '
+      'its own slider and dive (owner, 2026-12-18; spec §10.229)', () async {
+    final c = controller(correct: (job) async => job.$2);
+    await c.setLogs(logs);
+    final reef = p.join(media, 'Reef.MP4');
+    File(reef).writeAsStringSync('x');
+    engine.tagsOf['Reef.MP4'] = {
+      'QuickTime:CreateDate': pyStrftime(
+        dive.startTime.subtract(const Duration(days: 1)),
+        '%Y:%m:%d %H:%M:%S',
+      ),
+    };
+    // One file: no steps.
+    await c.setSourceFiles([clip]);
+    await pumpEventQueue();
+    expect(c.stepsFiles, isFalse);
+    expect(c.fileStepText, '');
+
+    await c.setSourceFiles([clip, reef]);
+    await pumpEventQueue();
+    expect(c.stepsFiles, isTrue);
+    expect(c.fileStepText, 'Abyss.MP4 · 1 of 2');
+    expect((c.canStepFileBack, c.canStepFileOn), (false, true));
+    expect(c.videoName, 'Abyss.MP4');
+    expect(c.matchedDive, isNotNull);
+
+    await c.stepFile(1);
+    expect(c.fileStepText, 'Reef.MP4 · 2 of 2');
+    expect((c.canStepFileBack, c.canStepFileOn), (true, false));
+    // The player and the line are the second video's.
+    expect(c.showsVideo, isTrue);
+    expect(c.videoName, 'Reef.MP4');
+    expect(c.scrubEnabled, isTrue);
+    expect(c.matchedDive, isNull);
+    // Past the end: nothing.
+    await c.stepFile(1);
+    expect(c.videoName, 'Reef.MP4');
+    // It stays the one shown when the preview is read again.
+    await c.refreshPreview();
+    expect(c.videoName, 'Reef.MP4');
+
+    await c.stepFile(-1);
+    expect(c.videoName, 'Abyss.MP4');
+    expect(c.matchedDive, isNotNull);
+
+    // Several photos are stepped through the same way.
+    final photos = [p.join(media, 'Fish.jpg'), p.join(media, 'Crab.JPG')];
+    await c.setSourceFiles(photos);
+    await pumpEventQueue();
+    expect(c.stepsFiles, isTrue);
     c.dispose();
   });
 
@@ -4233,6 +4316,23 @@ void main() {
     expect(opened, ['/work/clip_color.mp4']);
     expect(inSystem, isEmpty);
     expect(find.byKey(const ValueKey('show written')), findsNothing);
+
+    // Several videos: the file shown and a step to the next (owner,
+    // 2026-12-18: "I can only view the first one in the player"; spec
+    // §10.229). One video had none.
+    expect(find.byKey(const ValueKey('preview file')), findsNothing);
+    final reef = p.join(media, 'Reef.MP4');
+    File(reef).writeAsStringSync('x');
+    await tester.runAsync(() => made.setSourceFiles([clip, reef]));
+    await _settleReal(tester);
+    expect(find.text('Abyss.MP4 · 1 of 2'), findsOneWidget);
+    final on = find.byKey(const ValueKey('preview file on'));
+    await tester.ensureVisible(on);
+    await tester.tap(on);
+    await _settleReal(tester);
+    expect(find.text('Reef.MP4 · 2 of 2'), findsOneWidget);
+    expect(made.videoName, 'Reef.MP4');
+    expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
   });
 
   test('no log kept, a Garmin key: the files\' times are read for the '
@@ -4566,7 +4666,10 @@ void main() {
     expect(find.text('Stop'), findsOneWidget);
     expect(find.text('Progress'), findsOneWidget);
     expect(find.text('Total'), findsOneWidget);
-    expect(find.textContaining('Now: Wreck.mp4'), findsOneWidget);
+    // The total alone: no line for the file worked on, which came and
+    // went from file to file (owner, 2026-12-19; spec §10.232 (c)).
+    expect(find.textContaining('Now: Wreck.mp4'), findsNothing);
+    expect(find.text('Now'), findsNothing);
     expect(find.text('Select media'), findsNothing);
     expect(find.byKey(const ValueKey('tool color')), findsNothing);
 
@@ -4586,6 +4689,232 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Last run'), findsOneWidget);
     expect(find.text('1 messages'), findsOneWidget);
+  });
+
+  testWidgets('on a phone: compare, the original left of a line and the '
+      'corrected picture right of it, the line moved by a finger (owner, '
+      '2026-12-19; spec §10.235)', (tester) async {
+    tester.view.physicalSize = const Size(420, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = Directory(p.join(tmp.path, 'photos'))..createSync();
+    File('test/fixtures/media/photo/jpeg_3x2_2mp.jpg')
+        .copySync(p.join(photos.path, 'A.jpg'));
+    config.updateSettings({
+      'fields': {sourceField: photos.path},
+    });
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: false),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async =>
+                  controller()..setOutput(p.join(tmp.path, 'out')),
+              phone: true,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await _settleReal(tester);
+    final original = find.byKey(const ValueKey('compare original'));
+    expect(original, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('compare')));
+    await tester.pump();
+    expect(original, findsOneWidget);
+    expect(find.text('Original'), findsOneWidget);
+    expect(find.text('Corrected'), findsOneWidget);
+    // In the middle, then where the finger puts it.
+    final picture = tester.getRect(find.byKey(const ValueKey('preview')));
+    double share() =>
+        (tester.widget<ClipRect>(original).clipper! as dynamic).share as double;
+    expect(share(), 0.5);
+    final gesture = await tester.startGesture(
+      picture.centerLeft + Offset(picture.width * 0.25, 0),
+    );
+    await tester.pump();
+    await gesture.moveTo(picture.centerLeft + Offset(picture.width * 0.75, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(share(), closeTo(0.75, 0.01));
+    // Off: the corrected picture alone again.
+    await tester.tap(find.byKey(const ValueKey('compare')));
+    await tester.pump();
+    expect(original, findsNothing);
+    expect(find.text('Corrected'), findsNothing);
+  });
+
+  testWidgets('on a phone: Save is grey until an album or a folder is chosen '
+      '(owner, 2026-12-19: "grey out until album selected"; spec §10.233)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = Directory(p.join(tmp.path, 'photos'))..createSync();
+    File('test/fixtures/media/photo/jpeg_3x2_2mp.jpg')
+        .copySync(p.join(photos.path, 'A.jpg'));
+    config.updateSettings({
+      'fields': {sourceField: photos.path},
+    });
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(
+                  desktop: false,
+                  resultFolders: true,
+                ),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async =>
+                  made = controller()..setOutput(p.join(tmp.path, 'out')),
+              phone: true,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    FilledButton save() => tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Save 1 file'),
+    );
+    expect(find.text(noPlaceChosenText), findsOneWidget);
+    expect(save().onPressed, isNull);
+    // An album chosen (as "Save to…" keeps it): Save can be pressed.
+    keepResultAlbum(config, 'Bali');
+    made.colorProfile = 'vivid';
+    await tester.pump();
+    expect(save().onPressed, isNotNull);
+  });
+
+  testWidgets('a computer\'s page with a photo: no slider under it (owner on '
+      'the Mac, 2026-12-19: an empty slider marked "Photo")', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = Directory(p.join(tmp.path, 'photos'))..createSync();
+    File('test/fixtures/media/photo/jpeg_3x2_2mp.jpg')
+        .copySync(p.join(photos.path, 'A.jpg'));
+    config.updateSettings({
+      'fields': {sourceField: photos.path, outputField: '/out'},
+    });
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+              ),
+              setup: (_) async => controller(),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    expect(find.text('1 photo found'), findsOneWidget);
+    expect(find.byKey(const ValueKey('preview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('scrub')), findsNothing);
+    expect(find.byType(Slider), findsNothing);
+    expect(find.text('Photo'), findsNothing);
+  });
+
+  testWidgets('a run on a tablet: the photo last saved beside the progress, '
+      'never over the screen (owner, 2026-12-19; spec §10.232)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = Directory(p.join(tmp.path, 'photos'))..createSync();
+    for (final name in ['A.jpg', 'B.jpg']) {
+      File('test/fixtures/media/photo/jpeg_3x2_2mp.jpg')
+          .copySync(p.join(photos.path, name));
+    }
+    config.updateSettings({
+      'fields': {sourceField: photos.path},
+    });
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: false),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async =>
+                  made = controller()..setOutput(p.join(tmp.path, 'out')),
+              phone: true,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    final end = Completer<void>();
+    engine
+      ..hold = end.future
+      ..script = (listener) {
+        listener
+          ..started(2)
+          ..active('A.jpg');
+        // The second photo written: the one shown.
+        (listener as RunPictureListener).wrote(p.join(photos.path, 'B.jpg'));
+      }
+      ..results = const [];
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save 2 files'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pump();
+    expect(made.runShownName, 'B.jpg');
+    final picture = find.byKey(const ValueKey('run picture'));
+    expect(picture, findsOneWidget);
+    expect(find.text('Saved: B.jpg'), findsOneWidget);
+    // Beside the progress, and all of it on the screen.
+    final shown = tester.getRect(picture);
+    expect(
+      tester.getTopLeft(find.text('Progress')).dx,
+      greaterThan(shown.right),
+    );
+    expect(shown.bottom, lessThanOrEqualTo(800));
+    expect(find.text('Stop').hitTestable(), findsOneWidget);
+    await tester.runAsync(() async {
+      end.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
   });
 }
 

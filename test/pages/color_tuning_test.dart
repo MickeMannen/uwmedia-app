@@ -32,10 +32,14 @@ void main() {
   late ConfigStore config;
   final asked = <ColorProfile>[];
 
+  // How many times a page told the others that the profiles changed.
+  var changed = 0;
+
   ColorTuningController controller() => ColorTuningController(
     config: config,
     home: '/Users/diver',
     bundledColorYaml: bundled,
+    onProfilesChanged: () => changed++,
     correct: (job) async {
       asked.add(job.$1);
       return correctedSample(job);
@@ -43,6 +47,7 @@ void main() {
   );
 
   setUp(() {
+    changed = 0;
     tmp = Directory.systemTemp.createTempSync('uwmedia_tuning_');
     config = ConfigStore(() => Directory(p.join(tmp.path, 'config')));
     asked.clear();
@@ -64,7 +69,7 @@ void main() {
       expect(c.valueOf('darkness'), -0.26);
 
       await c.loadImage(_sample);
-      expect(c.statusText, _sample);
+      expect(c.statusText, p.basename(_sample));
       // 692 x 922 to 600 on its longest side.
       expect(c.originalImage!.height, 600);
       expect(c.originalImage!.width, 450);
@@ -141,6 +146,32 @@ void main() {
       expect(yamlValue((saved['my reef of']! as Map)['gw_blur_radius']), 14);
       expect(saved.keys, ['my reef of']);
 
+      // Every save and delete tells the other pages (spec §10.228).
+      expect(changed, 2);
+
+      // One of the user's own is deleted, the others stay; the first
+      // profile is shown then. A bundled one is not deleted (spec
+      // §10.228).
+      c
+        ..newProfileName = 'second'
+        ..saveNewProfile()
+        ..currentProfile = 'my reef of'
+        ..deleteProfile();
+      expect(changed, 4);
+      expect(c.statusText, "Deleted profile 'my reef of'");
+      expect(c.profileList, isNot(contains('my reef of')));
+      expect(c.currentProfile, c.profileList.first);
+      expect(c.currentProfile, 'default');
+      expect(readYamlMap(File(config.colorYamlPath).readAsStringSync()).keys, [
+        'second',
+      ]);
+      final before = File(config.colorYamlPath).readAsStringSync();
+      c.deleteProfile();
+      expect(c.statusText, bundledProfileText('default'));
+      expect(c.profileList, contains('default'));
+      expect(File(config.colorYamlPath).readAsStringSync(), before);
+      c.currentProfile = 'second';
+
       await c.loadImage(p.join(tmp.path, 'none.png'));
       expect(c.statusText, startsWith('Could not load:'));
 
@@ -154,7 +185,7 @@ void main() {
       };
       addTearDown(() => rawDeveloper = null);
       await c.loadImage(raw.path);
-      expect(c.statusText, raw.path);
+      expect(c.statusText, 'DSC00001.ARW');
       expect((c.originalImage!.width, c.originalImage!.height), (450, 600));
       // Without a developer and with no JPEG inside, it says so.
       rawDeveloper = null;
@@ -268,7 +299,12 @@ void main() {
           .onPressed,
       isNull,
     );
-    expect(find.text(_sample), findsOneWidget);
+    // Nor deleted (spec §10.228).
+    Finder delete() => find.widgetWithText(OutlinedButton, 'Delete Profile');
+    expect(tester.widget<OutlinedButton>(delete()).onPressed, isNull);
+    // The file's name, not its path (spec §10.239).
+    expect(find.text(p.basename(_sample)), findsOneWidget);
+    expect(find.text(_sample), findsNothing);
     expect(find.byType(RawImage), findsNWidgets(2));
     expect(find.byType(Slider), findsWidgets);
   });
@@ -476,6 +512,7 @@ void main() {
 
     // Save asks: over the profile, or a new one.
     expect(find.text('Save Profile'), findsNothing);
+    expect(find.text('Delete…'), findsNothing);
     await tester.tap(find.text('Save…'));
     await tester.pumpAndSettle();
     // A bundled profile is not written over (spec §10.103).
@@ -519,6 +556,23 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(find.text("Saved profile 'reef'"), findsOneWidget);
+    // Delete, asked first; there for the user's own only (spec §10.228).
+    await tester.tap(find.text('Delete…'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Delete the profile "reef"? This cannot be undone.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(config.colorProfiles(bundled).keys, contains('reef'));
+    await tester.tap(find.text('Delete…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(config.colorProfiles(bundled).keys, isNot(contains('reef')));
+    expect(find.text("Deleted profile 'reef'"), findsOneWidget);
+    expect(find.text('Delete…'), findsNothing);
     expect(
       phoneStatusText('Could not load: /private/var/tmp/a b/IMG 1.HEIC'),
       'Could not load: IMG 1.HEIC',

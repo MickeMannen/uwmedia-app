@@ -395,4 +395,13 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Fetching'), findsNothing);
   });
+
+  test('after "Saved to" the place reads on in small letters (owner on '
+      'the Mac, 2026-12-19)', () {
+    expect(
+      savedToLine(saveToText(null, 'Dives')),
+      'Saved to the album "Dives" in Photos',
+    );
+    expect(savedToLine('/Users/diver/out'), 'Saved to /Users/diver/out');
+  });
 }
