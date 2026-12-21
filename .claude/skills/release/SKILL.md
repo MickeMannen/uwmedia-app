@@ -120,7 +120,11 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    two runs attach the same files twice. Follow the run to its end
    (`gh run watch <id> --exit-status`), then check the release's files
    (`gh release view v<version> --json assets`): one download each for
-   macOS, Windows and Linux. A failed job is reported with its log, not
+   macOS, Windows and Linux. The run's last step removes the downloads
+   of old releases (owner, 2026-12-21; `tool/prune_downloads.sh`: the 5
+   newest releases of the active series keep theirs, and the newest of
+   each older series; pages, notes and tags stay): say in the report
+   which went. A failed job is reported with its log, not
    started again without the owner's word. This is for a new release
    tag on GitHub only: not for a push of `main` alone, not for Gitea,
    and nothing is started for the phones.

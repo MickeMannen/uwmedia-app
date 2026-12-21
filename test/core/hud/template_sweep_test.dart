@@ -115,7 +115,16 @@ bool _pageIsCcr(TemplateTree tree, _Page page) =>
   TemplateTree tree,
   _Page page,
 ) {
-  final path = tree.resolveState(page.$1, page.$2, page.$3, variant: page.$4)!;
+  // A page of the Python tree, in this app's tree at its new place
+  // (§10.241).
+  final [brand, computer, name, ...] = templateAfterMoves([
+    page.$1,
+    page.$2,
+    page.$3,
+  ]);
+  final path =
+      tree.resolveState(page.$1, page.$2, page.$3, variant: page.$4) ??
+      tree.resolveState(brand, computer, name, variant: page.$4)!;
   final layout = stripVariantMarkers(
     loadLayoutFile(path, (file) => tree.readText(file)!),
   );

@@ -171,7 +171,7 @@ void main() {
   }) async {
     await tester.runAsync(() async {
       c = await make();
-      await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+      await pick('shearwater', 'perdix_2', 'main');
     });
     final services = AppServices(
       capabilities: const Capabilities(desktop: true),
@@ -206,7 +206,7 @@ void main() {
   test('the cascade loads a bundled page, read-only', () async {
     c = await make();
     expect(c.brandChoices.values, containsAll(['garmin', 'shearwater']));
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     expect(c.hasDocument, isTrue);
     expect(c.pageOrigin, originBundled);
     expect(c.canSave, isFalse);
@@ -219,7 +219,7 @@ void main() {
 
   test('selection, the inspector and undo', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     final doc = c.document!;
     final depth = c.elementRows.indexWhere((r) => r.field == 'depth');
     expect(depth, isNot(-1));
@@ -255,7 +255,7 @@ void main() {
 
   test('add, duplicate, copy, paste, remove and reorder', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     final count = c.elementRows.length;
     c.addElement('depth_small_decimals', 'text');
     expect(c.elementRows, hasLength(count + 1));
@@ -288,7 +288,7 @@ void main() {
 
   test('align and distribute move the boxes', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     for (final _ in [0, 1, 2]) {
       c.addCustomLabel('X');
     }
@@ -315,7 +315,7 @@ void main() {
 
   test('a press selects, a drag moves, a marquee picks', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     c.setViewportSize(800, 400);
     final box = c.elementBoxes.first;
     final x = box.$1 + box.$3 / 2;
@@ -340,7 +340,7 @@ void main() {
 
   test('zoom steps and Fit', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     expect(c.zoomIsFit, isTrue);
     c.setZoomPercent(100);
     expect(c.zoom, 1.0);
@@ -358,7 +358,7 @@ void main() {
 
   test('the dummy telemetry, a forced state and the page units', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     expect(c.timeEnabled, isTrue);
     expect(c.timeValue, dummyDefaultSeconds);
     expect(c.timeText, '0:12:00');
@@ -378,7 +378,7 @@ void main() {
 
   test('Save as, Save and Revert in the user folder', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     final targets = c.saveAsTargets;
     expect(targets.last.computer, '');
     expect(
@@ -426,7 +426,7 @@ void main() {
       f.copySync(to);
     }
     c = await make(checkout: checkout);
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     // The status says why a page did not load (seen on Windows only).
     expect(c.pageOrigin, originBundled, reason: c.status);
     expect(c.canSave, isTrue);
@@ -520,7 +520,7 @@ void main() {
     late DesignerController made;
     await tester.runAsync(() async {
       made = c = await make();
-      await pick('shearwater', 'perdix_2', made.pageChoices.values.first);
+      await pick('shearwater', 'perdix_2', 'main');
     });
     final services = AppServices(
       capabilities: const Capabilities(desktop: true),
@@ -613,7 +613,7 @@ void main() {
   testWidgets('the canvas is drawn in both views', (tester) async {
     await tester.runAsync(() async {
       c = await make();
-      await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+      await pick('shearwater', 'perdix_2', 'main');
       await c.rendered;
       expect(c.status, isNot(contains('render error')));
       final design = c.canvasImage;
@@ -926,7 +926,7 @@ void main() {
 
   test('numbers that are not finite are not kept', () async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     c.selectElement(0);
     final before = c.selectedElement['x_px'];
     c
@@ -944,7 +944,7 @@ void main() {
 
   Future<void> perdixAt100() async {
     c = await make();
-    await pick('shearwater', 'perdix_2', c.pageChoices.values.first);
+    await pick('shearwater', 'perdix_2', 'main');
     c.setZoomPercent(100);
   }
 
@@ -991,7 +991,8 @@ void main() {
   });
 
   test('test_small_suffix_inspector_attribute_round_trip', () async {
-    c = await make(); // mk3i main, single tank
+    c = await make();
+    await pick('garmin', 'mk3i', 'main'); // single tank
     final diveTime = c.elementRows.firstWhere((r) => r.field == 'dive_time');
     c.selectElement(diveTime.index);
     final elem = c.document!.elements[diveTime.index];
@@ -1032,7 +1033,7 @@ void main() {
 
   test('test_designer_adds_and_edits_gauges', () async {
     c = await make();
-    await pick('garmin', 'x50i', c.pageChoices.values.first);
+    await pick('garmin', 'x50i', 'main');
     c.addElement('primary_tank_pressure', 'arc');
     var sel = c.selectedElement;
     expect(sel['kind'], 'arc');
@@ -1162,6 +1163,7 @@ void main() {
 
   test('test_state_selector_forces_resolved_state', () async {
     c = await make();
+    await pick('garmin', 'mk3i', 'main');
     expect(c.stateOverride, 'auto');
     c.selectState('deco');
     expect(c.dataText, contains('State: deco (far)'));

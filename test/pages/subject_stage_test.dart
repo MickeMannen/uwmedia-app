@@ -101,6 +101,8 @@ void main() {
   late List<(double, int, int)> grabbed;
   late List<int> looked;
   late List<SubjectLook?> drawnWith;
+  // The pictures drawn to the end ([drawnWith] counts those begun).
+  late int drawnDone;
   final look = (const ColorProfile(), Float32List(11));
 
   SubjectStage stage({
@@ -129,7 +131,9 @@ void main() {
     },
     imageOf: (frame, look) async {
       drawnWith.add(look);
-      return createTestImage(width: 4, height: 2);
+      final image = await createTestImage(width: 4, height: 2);
+      drawnDone++;
+      return image;
     },
     at: at,
   );
@@ -138,7 +142,20 @@ void main() {
     grabbed = [];
     looked = [];
     drawnWith = [];
+    drawnDone = 0;
   });
+
+  // Until the still frame asked for is grabbed and drawn to the end: a
+  // check made while `createTestImage` still runs is refused by the test
+  // framework (GitHub's macOS runner, 0.3.4: a fixed 50 ms was too short).
+  Future<void> stillDrawn() async {
+    for (var i = 0; i < 300; i++) {
+      if (grabbed.isNotEmpty && drawnDone == drawnWith.length) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
 
   testWidgets('a still frame: at the preview size, the latest asked for', (
     tester,
@@ -304,7 +321,7 @@ void main() {
       expect(stopped, greaterThan(0));
       expect(stopped, lessThan(1));
       // The still frame of where it stopped.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await stillDrawn();
       expect(grabbed.single, (stopped, 1920, 1080));
       expect(s.position, stopped);
 

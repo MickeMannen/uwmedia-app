@@ -41,9 +41,12 @@ import 'package:uwmedia_app/engine/app_window.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart'
     show EngineException;
+import 'package:uwmedia_app/engine/garmin_client.dart';
+import 'package:uwmedia_app/engine/garmin_fetch.dart' show garminKeySecret;
 import 'package:uwmedia_app/engine/mobile_engine.dart' show SubjectTracker;
 import 'package:uwmedia_app/engine/raw_photo.dart' show rawDeveloper;
 import 'package:uwmedia_app/engine/result_folder.dart';
+import 'package:uwmedia_app/engine/secret_store.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
@@ -53,6 +56,7 @@ import 'package:uwmedia_app/pages/color/subject_stage.dart'
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
     show SubjectStagePage;
 import 'package:uwmedia_app/pages/color/video_page.dart';
+import 'package:uwmedia_app/pages/shared/garmin_offer.dart' show garminNoneText;
 import 'package:uwmedia_app/pages/shared/loading_icon.dart' show AppIconMark;
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
@@ -103,9 +107,15 @@ class FakeEngine implements ColorPageEngine, QuickFrames {
   /// The files whose tags were asked for.
   final read = <String>[];
 
+  /// A file's tags are given only when this ends.
+  Future<void>? holdTags;
+
   @override
   Future<MediaTags?> metadata(String path) async {
     read.add(p.basename(path));
+    if (holdTags != null) {
+      await holdTags;
+    }
     return tagsOf.containsKey(p.basename(path))
         ? tagsOf[p.basename(path)]
         : tags;
@@ -388,6 +398,30 @@ void main() {
     );
   });
 
+  test('a RAW photo is developed while its date is read', () async {
+    final folder = Directory.systemTemp.createTempSync('uwmedia_raw_');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = '${folder.path}/DSC1.ARW';
+    File(file).writeAsBytesSync([0]);
+    final before = rawDeveloper;
+    addTearDown(() => rawDeveloper = before);
+    final asked = Completer<void>();
+    rawDeveloper = (path) async {
+      if (!asked.isCompleted) {
+        asked.complete();
+      }
+      return null;
+    };
+    // The date is not there before the photo is being developed: read one
+    // after the other, this would never end.
+    engine.holdTags = asked.future;
+    final c = controller();
+    await c.setSourceFiles([file]).timeout(const Duration(seconds: 20));
+    await c.refreshPreview().timeout(const Duration(seconds: 20));
+    expect(asked.isCompleted, isTrue);
+    expect(engine.read, contains('DSC1.ARW'));
+  });
+
   test('the fields: kept under the Python names, restored, legacy', () {
     config.updateSettings({
       'fields': {
@@ -476,6 +510,22 @@ void main() {
       expect(await firstPixel(c.previewImage!), original);
       c.dispose();
     });
+  });
+
+  test('a pick from Photos is not kept, and forgets the source of before '
+      '(owner on the Mac, 2026-12-19; spec §10.240)', () async {
+    final c = controller(correct: (job) async => job.$2);
+    await c.setSource(media);
+    expect(config.fields()[sourceField], media);
+    // The working folder of a Photos pick: for this session only, and the
+    // next start opens with nothing chosen, not with the earlier source.
+    final picked = Directory(p.join(tmp.path, 'uwmedia_picked_x'))
+      ..createSync();
+    await c.setSource(picked.path, remember: false);
+    expect(c.sourceText, picked.path);
+    expect(config.fields()[sourceField], '');
+    expect(config.fields()[sourceFilesField], isEmpty);
+    c.dispose();
   });
 
   test('the dives of all the files, and those with none', () async {
@@ -3026,8 +3076,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('The album "Dives" in Photos'), findsOneWidget);
     expect(p.basename(made.outputText), startsWith('uwmedia_photos_out_'));
-    // The settings keep the folders of before, not the working ones.
-    expect(config.fields()[sourceField], media);
+    // The settings keep neither working folder. The output of before is
+    // kept; the source of before is forgotten, so the next start opens
+    // with nothing chosen (owner on the Mac, 2026-12-19; spec §10.240).
+    expect(config.fields()[sourceField], '');
     expect(config.fields()[outputField], '/out');
 
     // A run into Photos: its result goes into an album, and the run's
@@ -4185,6 +4237,73 @@ void main() {
       tester.getRect(key('tool color')).top,
       greaterThan(tester.getRect(key('preview')).bottom),
     );
+  });
+
+  testWidgets('a computer\'s page, every log removed: a press on "No dive '
+      'matched" asks Garmin, on the overlays\' tab already too (owner on '
+      'Windows, 2026-12-21; spec §10.245)', (tester) async {
+    tester.view.physicalSize = const Size(1400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {sourceField: clip, outputField: '/out'},
+    });
+    final asked = <String>[];
+    final secrets = MemorySecretStore()..held[garminKeySecret] = 'key';
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: true),
+                config: config,
+                home: '/Users/diver',
+                dataDir: () => Directory(p.join(media, 'data')),
+                secrets: secrets,
+                garmin: GarminClient(
+                  send: (request) async {
+                    final last = request.uri.path.split('/').last;
+                    asked.add(last);
+                    return (
+                      status: 200,
+                      body: utf8.encode(last == 'token' ? 'a.b.c' : '[]'),
+                    );
+                  },
+                ),
+              ),
+              setup: (_) async => controller(correct: (job) async => job.$2),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    final chip = find.byKey(const ValueKey('dive chip'));
+    expect(
+      find.descendant(
+        of: chip,
+        matching: find.text('No dive matched to this file'),
+      ),
+      findsOneWidget,
+    );
+    expect(asked, isEmpty);
+    await tester.tap(chip);
+    await _settleReal(tester);
+    await _settleReal(tester);
+    expect(asked, ['token', 'activities']);
+    // What came of it is in view.
+    final said = tester.getRect(find.text(garminNoneText));
+    expect(said.bottom, lessThan(800));
+    expect(said.top, greaterThan(0));
+    expect(find.text(garminNoneText).hitTestable(), findsOneWidget);
+    // On that tab already: asked again.
+    await tester.tap(chip);
+    await _settleReal(tester);
+    await _settleReal(tester);
+    expect(asked, ['token', 'activities', 'activities']);
   });
 
   testWidgets('on a phone: "Open" after a run of one file, no folder to '

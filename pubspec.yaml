@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.3.4+23
+version: 0.3.5+24
 
 environment:
   sdk: ^3.13.5
@@ -157,9 +157,9 @@ flutter:
     - assets/overlays/templates/generic/depth_temp/compact/
     - assets/overlays/templates/generic/depth_temp/standard/
     - assets/overlays/templates/generic/dive_profile/
+    - assets/overlays/templates/generic/dive_profile/deco/
+    - assets/overlays/templates/generic/dive_profile/deco_live/
     - assets/overlays/templates/generic/dive_profile/main/
-    - assets/overlays/templates/generic/dive_profile_deco/
-    - assets/overlays/templates/generic/dive_profile_deco/main/
     - assets/overlays/templates/generic/simple/
     - assets/overlays/templates/generic/simple/block_dark/sidemount/
     - assets/overlays/templates/generic/simple/block_dark/single_tank/
@@ -175,6 +175,9 @@ flutter:
     - assets/overlays/templates/generic/simple/row_dark/single_tank/
     - assets/overlays/templates/generic/simple/row_light/sidemount/
     - assets/overlays/templates/generic/simple/row_light/single_tank/
+    - assets/overlays/templates/ap_diving/vision2020/
+    - assets/overlays/templates/ap_diving/vision2020/dive/
+    - assets/overlays/templates/ap_diving/vision2020/oxygen_exposure/
     - assets/overlays/templates/halcyon/symbios/
     - assets/overlays/templates/halcyon/symbios/ccr_detail/
     - assets/overlays/templates/halcyon/symbios/ccr_main/

@@ -1,0 +1,36 @@
+{
+  "manufacturer": "AP Diving",
+  "model": "2020VISION Colour Display",
+  "pages": [
+    {
+      "id": "dive",
+      "name": "Dive Screen"
+    },
+    {
+      "id": "oxygen_exposure",
+      "name": "Oxygen Exposure"
+    }
+  ],
+  "notes": {
+    "verified": [
+      "Dive screen (2020VISION Colour Display User Instructions, issue 6, p.18; Inspiration manual 2026, p.104-105): C1 and the setpoint on the top row; the three oxygen cells across the middle; the dive time, the diluent in a yellow box and the greatest depth in grey; the no stop time in green with NST, and the depth",
+      "Dive screen in deco (p.18): the time to the surface in yellow with TTS, the ceiling in yellow to a tenth of a metre, the depth",
+      "Open circuit (Inspiration manual p.130-131): OC in place of the setpoint, GAS in place of DIL",
+      "Oxygen exposure (Inspiration manual p.130, p.134): OXYGEN EXPOSURE% over CNS and its percent",
+      "The SMART colour theme (p.17, p.23): white and grey are good, green the no stop time, yellow the deco and the labels",
+      "The handset is about 102 x 64 x 28 mm (p.56)"
+    ],
+    "assumed": [
+      "The skin is cut from a picture of the handset (tool/overlay_skins/ap_skins.dart); the places and the sizes of the values are measured on it",
+      "The cells are the first three o2sensors of the log, the master controller's",
+      "The diluent is named by its mix (Air, 10/50), not by its number (DIL1): a log does not number it"
+    ],
+    "not_shown": [
+      "The setpoint switch icon (manual, auto, gradual) and the scrubber bar and the battery icons of the top row: a log holds neither the switch method nor the batteries' and scrubber's state in the app's model",
+      "The EST (estimated time to surface) and the red ceiling after more than 2 minutes above it; the warnings in white on red (p.28-29); the compass; the second controller's screen with the gradient factors; the raw cells in mV; the cell check and the menus",
+      "Oxygen exposure: the OTU, not in a log",
+      "The other colour themes (Colour Blind, Candy, Mono White, custom)"
+    ],
+    "_about": "What this template reproduces of the real screen and what it does not; the pages are those printed on the manuals' pages"
+  }
+}

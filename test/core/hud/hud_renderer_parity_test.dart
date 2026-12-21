@@ -36,6 +36,10 @@ void main() {
       rules,
     ),
   };
+  // Python's graph cursor: the line and the dot at marker_size (§10.242).
+  for (final renderer in renderers.values) {
+    renderer.pythonGraphCursor = true;
+  }
 
   final byTemplate = <String, List<Map<String, dynamic>>>{};
   for (final c in reference.cases) {
@@ -60,14 +64,19 @@ void main() {
         // its fixture either (simple_overlays_test.dart and
         // tusa_overlays_test.dart have them, and
         // halcyon_overlays_test.dart).
-        .where((page) => !isOwnTemplate(page))
+        .where((page) => !isOwnTemplate('$page/'))
         .toSet();
     // A page with variants has a shared base that is no page of its own.
     final bases = {
       for (final page in pages)
         if (pages.any((other) => other.startsWith('$page/'))) page,
     };
-    expect(byTemplate.keys.toSet(), pages.difference(bases));
+    // Python's Dive Profile Deco is the Deco page of Dive Profile here
+    // (§10.241).
+    expect(
+      {for (final page in byTemplate.keys) ownTemplatePath('$page/')},
+      {for (final page in pages.difference(bases)) '$page/'},
+    );
   });
 
   for (final MapEntry(key: measuring, value: renderer) in renderers.entries) {

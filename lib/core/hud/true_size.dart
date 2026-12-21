@@ -27,6 +27,8 @@ const trueSizeReferenceMm = 81.0;
 /// to the Python reference's copy by `template_tree_test.dart`. A
 /// computer of the user's own may give `width_mm` in its manifest.
 const bundledPictureWidthsMm = <String, double>{
+  // About 102 x 64 x 28 mm (the handset's manual, p.56).
+  'ap_diving/vision2020': 102,
   'garmin/x50i': 98.3,
   'garmin/mk3i': 62,
   // The handset is 94.4 x 63 x 19.8 mm (owner, 2026-12-16).

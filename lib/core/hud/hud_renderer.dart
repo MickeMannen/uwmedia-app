@@ -482,6 +482,12 @@ class HudRenderer {
   /// `config.yaml`, at its start and when the names are saved.
   SidemountTanks? sidemount;
 
+  /// A depth graph's cursor as the Python app drew it: a vertical line
+  /// through the graph and the dot at `marker_size`. This app draws no
+  /// line and a dot a third larger (spec §10.242); the parity tests set
+  /// this to compare with Python's pictures.
+  bool pythonGraphCursor = false;
+
   /// The font size (px) a text element draws at: [size], or smaller when
   /// the element has a `max_width` (skin px) and the value with its small
   /// suffix, and the unit drawn after it, is wider than that.
@@ -869,6 +875,7 @@ class _Pass {
   final List<HudOp> ops;
 
   HudFonts get fonts => renderer.fonts;
+  bool get pythonGraphCursor => renderer.pythonGraphCursor;
   HudRules get rules => ctx.rules;
   String? get manufacturer => ctx.manufacturer;
   String? get model => ctx.model;
@@ -3350,8 +3357,12 @@ class _Pass {
         shown = waypoints.sublist(0, 1);
       }
     }
-    // The deco shading follows the same switch.
-    final shadeT = reveal ? revealT : waypoints.last.timeSinceStart;
+    // The deco shading follows the same switch, or reveal_deco alone: the
+    // stops and the ceiling built up to the playback position (and kept),
+    // under the whole dive's line.
+    final shadeT = reveal || truthy(elem['reveal_deco'])
+        ? revealT
+        : waypoints.last.timeSinceStart;
 
     final fillOpacity = graphOpacity(elem, 'fill_opacity', graphFillOpacity);
     if (fillOpacity > 0) {
@@ -3423,13 +3434,20 @@ class _Pass {
         }
       }
       final (cx, cy) = point(current);
-      ops.add(CvLineOp(cx, y0, cx, y0 + graphH, colorRgb, 1));
+      if (pythonGraphCursor) {
+        ops.add(CvLineOp(cx, y0, cx, y0 + graphH, colorRgb, 1));
+      }
       final size = (_number(elem, 'marker_size', 6) * resScale).truncate();
       switch (_get(elem, 'marker_style', 'dot')) {
         case 'dot':
+          // The diver's dot: a third larger than marker_size (6 px is
+          // drawn at 8), as there is no line to find it by.
+          final radius = pythonGraphCursor || size <= 0
+              ? size
+              : size + _max(1, size ~/ 3);
           ops
-            ..add(CvCircleOp(cx, cy, size, colorRgb, -1))
-            ..add(CvCircleOp(cx, cy, size, _white, 1));
+            ..add(CvCircleOp(cx, cy, radius, colorRgb, -1))
+            ..add(CvCircleOp(cx, cy, radius, _white, 1));
         case 'cross':
           ops
             ..add(CvLineOp(cx - size, cy, cx + size, cy, colorRgb, 1))

@@ -1,0 +1,167 @@
+{
+  "manufacturer": "AP Diving",
+  "model": "2020VISION Colour Display",
+  "design_width": 1920,
+  "design_height": 1080,
+  "rules": {
+    "ndl": [
+      {
+        "min": 0,
+        "color": "#00E000"
+      }
+    ],
+    "ndl_zero": "#00E000",
+    "safety_stop": {},
+    "display": {
+      "depth_decimals": {
+        "metric": 1,
+        "imperial": 0
+      },
+      "air_text": "Air"
+    },
+    "_source": "2020VISION Colour Display User Instructions, issue 6 (April 2018), p.17-19, p.25, p.28-29; AP Inspiration Rebreather User Manual (2026), p.104-107, p.130-134. The SMART colour theme (p.23): white values, grey for the setpoint and the greatest depth, the no stop time (NST) in green, the time to the surface (TTS) and the ceiling in yellow (p.18). The handset counts no safety stop and shows the ceiling itself, to a tenth of a metre, not a stop (Inspiration manual p.29: \"there are no artificial 3m stops\"); air reads Air (p.104)."
+  },
+  "hud_skin": {
+    "type": "image",
+    "anchor": "BOTTOM_LEFT",
+    "ref_offset_x": 16.0,
+    "ref_offset_y": -16.0,
+    "opacity": 1.0,
+    "path": "normal.png",
+    "scale": 0.5,
+    "screen": {
+      "x0": 0.211,
+      "y0": 0.1556,
+      "x1": 0.796,
+      "y1": 0.7439,
+      "shape": "rect"
+    },
+    "linked_elements": [
+      {
+        "id": "setpoint",
+        "field": "setpoint",
+        "rel_x": 0.287,
+        "rel_y": 0.18476,
+        "color": "#A8A8A8",
+        "font_size": 48,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "hide_in_circuits": [
+          "BO",
+          "OC"
+        ],
+        "label": "The setpoint after the C1 badge (manual p.25); OC on open circuit (p.131)"
+      },
+      {
+        "id": "label_oc",
+        "field": "custom:OC",
+        "rel_x": 0.287,
+        "rel_y": 0.18476,
+        "color": "#A8A8A8",
+        "font_size": 48,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0,
+        "hide_in_circuits": [
+          "CC",
+          "SC"
+        ]
+      },
+      {
+        "id": "po2_1",
+        "field": "po2_1",
+        "rel_x": 0.298,
+        "rel_y": 0.43436,
+        "color": "#FFFFFF",
+        "font_size": 96,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 190,
+        "label": "The first oxygen cell, as the master controller reads it (manual p.17, p.104)"
+      },
+      {
+        "id": "po2_2",
+        "field": "po2_2",
+        "rel_x": 0.5,
+        "rel_y": 0.43436,
+        "color": "#FFFFFF",
+        "font_size": 96,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 190
+      },
+      {
+        "id": "po2_3",
+        "field": "po2_3",
+        "rel_x": 0.702,
+        "rel_y": 0.43436,
+        "color": "#FFFFFF",
+        "font_size": 96,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 190
+      },
+      {
+        "id": "label_exposure",
+        "field": "custom:OXYGEN EXPOSURE%",
+        "rel_x": 0.5,
+        "rel_y": 0.54781,
+        "color": "#FFFFFF",
+        "font_size": 56,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "label": "The underwater menu's oxygen exposure screen (Inspiration manual p.130, p.134)"
+      },
+      {
+        "id": "label_cns",
+        "field": "custom:CNS",
+        "rel_x": 0.218,
+        "rel_y": 0.70502,
+        "color": "#FFFFFF",
+        "font_size": 74,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "left",
+        "valign": "bottom",
+        "scale": 1.0
+      },
+      {
+        "id": "cns",
+        "field": "cns",
+        "rel_x": 0.56,
+        "rel_y": 0.70502,
+        "color": "#FFFFFF",
+        "font_size": 74,
+        "font_family": "Roboto Condensed",
+        "font_weight": "bold",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "max_width": 150,
+        "label": "The CNS loading in percent; the OTU beside it is not in a log"
+      }
+    ]
+  }
+}

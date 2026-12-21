@@ -24,6 +24,14 @@ import 'package:xml/xml.dart';
 const String shearwaterAppGenerator = 'shearwater cloud';
 const double shearwaterStatusBar = 0xFF0 * 2 / 14.5037738;
 
+/// AP Diving's DiveSight, which writes the logs of the Inspiration and
+/// Evolution rebreathers, writes some samples its own way (spec §10.243):
+/// `<decostop decodepth>` is the ceiling, to a tenth of a metre, with a
+/// `duration` of 10 that means nothing; `<gradientfactor>` is the
+/// gradient factor in force at that moment, not the tissues' loading; the
+/// computer has no `<name>`, only its id ("INSPIRATION").
+const String apdAppGenerator = 'ap divesight';
+
 /// How many O2 cells a waypoint holds (`po2_1..3`). APD's Inspiration logs
 /// both controllers' readings of its three cells as six o2sensors; the
 /// first controller's three are the cells.
@@ -105,6 +113,19 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
   final shearwaterApp = generator.toLowerCase().startsWith(
     shearwaterAppGenerator,
   );
+  final apdApp = generator.toLowerCase().startsWith(apdAppGenerator);
+  // An AP computer named by its id alone: "INSPIRATION" is the AP
+  // Inspiration.
+  var device = deviceName;
+  if (device.isEmpty && apdApp) {
+    final id = (descendantsNamed(
+      root,
+      'divecomputer',
+    ).firstOrNull)?.getAttribute('id')?.trim();
+    if (id != null && id.isNotEmpty) {
+      device = 'AP ${id[0].toUpperCase()}${id.substring(1).toLowerCase()}';
+    }
+  }
 
   // A rebreather's O2 cells: measuredpo2 (or APD's ppo2) refs name an
   // o2sensor; a cell's number is the o2sensor's place in the file.
@@ -156,15 +177,40 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
       'gradientfactorhigh',
     ], anyDepthBelowFirst: true),
   );
-  final fileGf = gfLow.isEmpty || gfHigh.isEmpty
+  var fileGf = gfLow.isEmpty || gfHigh.isEmpty
       ? null
       : parseGf(pyFloat(gfLow), pyFloat(gfHigh));
+  // Else the gradient factors set on the computer, as AP's DiveSight
+  // writes them in the first sample (fractions: 0.90, 0.95).
+  if (fileGf == null) {
+    double? percent(String name) {
+      final value = pyFloat(
+        stringValue(descendantsNamed(root, name).firstOrNull),
+      );
+      return value == null ? null : (value <= 1.0 ? value * 100 : value);
+    }
+
+    fileGf = parseGf(percent('setgflow'), percent('setgfhigh'));
+  }
 
   // 3. The dives, wherever they are in the file.
   for (final diveElem in descendantsNamed(document, 'dive')) {
     // A log that records its own <decostop>s says "no stop" by leaving it
     // out; the recompute must not invent one there.
     final fileLogsStops = descendantsNamed(diveElem, 'decostop').isNotEmpty;
+    // CNS as a fraction (AP's DiveSight: 0.24 for 24 %) where every value
+    // of the dive is at most 1 and one of them has a fractional part; as a
+    // percent otherwise (Shearwater: 24).
+    final cnsValues = [
+      for (final elem in descendantsNamed(diveElem, 'cns'))
+        ?_number(stringValue(elem)),
+    ];
+    final cnsAsFraction =
+        cnsValues.isNotEmpty &&
+        cnsValues.every((value) => value <= 1.0) &&
+        cnsValues.any((value) => value != value.truncateToDouble());
+    // The ceilings an AP log gives, by waypoint, set after the recompute.
+    final loggedCeilings = <double?>[];
 
     DateTime? startTime;
     final dtStr = stringValue(
@@ -297,9 +343,14 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
       }
 
       final ndl = _wholeNumber(child('nodecotime'));
-      // The app's own per-waypoint extension; absent in other exports.
-      final loggedTts = _wholeNumber(child('tts'));
-      final cns = _wholeNumber(child('cns'));
+      // The app's own per-waypoint extension, else UDDF's own
+      // <timetosurface> (AP's DiveSight writes it in deco).
+      final loggedTts =
+          _wholeNumber(child('tts')) ?? _wholeNumber(child('timetosurface'));
+      final cnsNumber = _number(child('cns'));
+      final cns = cnsAsFraction && cnsNumber != null && cnsNumber.isFinite
+          ? pyRound(cnsNumber * 100)
+          : _whole(cnsNumber);
 
       // PO2, held between the samples that log it.
       final po2Value = _po2Bar(child('calculatedpo2'));
@@ -367,7 +418,17 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
       final decostop = childrenNamed(sample, 'decostop').firstOrNull;
       final double? loggedStopDepth;
       final int? loggedStopTime;
-      if (decostop != null) {
+      double? loggedCeiling;
+      if (decostop != null && apdApp) {
+        // AP's ceiling, followed continuously: the stop other computers
+        // would show is the 3 m level at or below it, and the stop's
+        // time is not given.
+        loggedCeiling = pyFloat(decostop.getAttribute('decodepth'));
+        loggedStopDepth = loggedCeiling == null
+            ? null
+            : (loggedCeiling > 0 ? (loggedCeiling / 3).ceil() * 3.0 : 0.0);
+        loggedStopTime = null;
+      } else if (decostop != null) {
         loggedStopDepth = pyFloat(decostop.getAttribute('decodepth'));
         final duration = pyFloat(decostop.getAttribute('duration'));
         loggedStopTime = _whole(duration);
@@ -381,7 +442,9 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
         loggedStopTime = null;
       }
 
-      final gf = _number(child('gradientfactor'));
+      // AP's <gradientfactor> is the limit in force, not the loading: the
+      // recompute gives the loading there.
+      final gf = apdApp ? null : _number(child('gradientfactor'));
       final battery = _number(child('batterychargecondition'));
 
       // Gas switch.
@@ -431,6 +494,9 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
         );
       }
 
+      loggedCeilings.add(
+        apdApp && fileLogsStops ? (loggedCeiling ?? 0.0) : null,
+      );
       waypoints.add(
         Waypoint(
           timestamp: timestamp,
@@ -487,13 +553,21 @@ List<Dive> parseUddf(Uint8List bytes, String path) {
         unrecordableGas: _unnamedGas,
       );
     }
+    // The computer's own ceiling where it logs one (AP), over the
+    // recompute's.
+    for (var i = 0; i < waypoints.length; i++) {
+      final ceiling = loggedCeilings[i];
+      if (ceiling != null) {
+        waypoints[i].ceiling = ceiling;
+      }
+    }
 
     dives.add(
       Dive(
         startTime: startTime,
         endTime: waypoints.last.timestamp,
         waypoints: waypoints,
-        device: deviceName.isEmpty ? null : deviceName,
+        device: device.isEmpty ? null : device,
         manufactor: manufacturer.isEmpty ? null : manufacturer,
         gfLow: fileGf == null ? null : pyRound(fileGf.$1 * 100),
         gfHigh: fileGf == null ? null : pyRound(fileGf.$2 * 100),

@@ -598,17 +598,18 @@ class ColorController extends ChangeNotifier
   ]);
 
   /// Without [remember] the source is for this session only (a working
-  /// folder of what was picked in Photos).
+  /// folder of what was picked in Photos, gone at the next start), and the
+  /// source remembered before is forgotten: the next start opens with
+  /// nothing chosen, not with an older pick (owner on the Mac, 2026-12-19;
+  /// spec §10.240).
   Future<void> setSource(String value, {bool remember = true}) async {
     if (value == _source && _sourceFiles.isEmpty) {
       return;
     }
     _source = value;
     _sourceFiles = const [];
-    if (remember) {
-      _remember(sourceField, value);
-      _remember(sourceFilesField, const <String>[]);
-    }
+    _remember(sourceField, remember ? value : '');
+    _remember(sourceFilesField, const <String>[]);
     notifyListeners();
     await refreshPreview();
   }
@@ -1182,6 +1183,18 @@ class ColorController extends ChangeNotifier
       notifyListeners();
       return;
     }
+    // A photo is read while its date is: on Windows exiftool alone takes
+    // a second or more to start, and a RAW file then waited for it before
+    // it was developed (owner, 2026-12-21; spec §10.246).
+    final raw = isRawPath(file);
+    final watch = Stopwatch()..start();
+    int? opened;
+    final photo = _videoSuffixes.contains(p.extension(file).toLowerCase())
+        ? null
+        : _photo(file).then((image) {
+            opened = watch.elapsedMilliseconds;
+            return image;
+          });
     DateTime created;
     try {
       created = localCreationDate(
@@ -1190,8 +1203,13 @@ class ColorController extends ChangeNotifier
       );
     } on FormatException {
       created = _now();
+    } on Object {
+      unawaited(photo?.then((image) => image?.dispose()));
+      rethrow;
     }
+    final dated = watch.elapsedMilliseconds;
     if (ticket != _previewTicket || _disposed) {
+      unawaited(photo?.then((image) => image?.dispose()));
       return;
     }
     // Worked out here, set only if this is still the file to show.
@@ -1235,8 +1253,8 @@ class ColorController extends ChangeNotifier
       } on Exception {
         frame = null;
       }
-    } else if (!_videoSuffixes.contains(p.extension(file).toLowerCase())) {
-      frame = await _photo(file);
+    } else if (photo != null) {
+      frame = await photo;
       if (frame != null) {
         // Kept as pixels too, for the window cut out of it.
         grabbed = await _rgbOf(frame);
@@ -1283,6 +1301,15 @@ class ColorController extends ChangeNotifier
     } else {
       await _match();
       await _compose();
+    }
+    if (raw && ticket == _previewTicket) {
+      // Where the time goes, for a report.
+      AppLog.note(
+        'Color',
+        'The preview of a RAW photo: its date after $dated ms, the picture '
+            'read after $opened ms, shown with its dive after '
+            '${watch.elapsedMilliseconds} ms',
+      );
     }
   }
 

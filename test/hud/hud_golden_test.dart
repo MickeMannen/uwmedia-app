@@ -234,7 +234,9 @@ void main() {
           File('assets/fonts/ink_tables.bin').readAsBytesSync(),
         ),
       );
-      final renderer = HudRenderer(fonts, rules);
+      // Python's graph cursor: the line and the dot at marker_size
+      // (§10.242).
+      final renderer = HudRenderer(fonts, rules)..pythonGraphCursor = true;
       final painter = HudPainter(fonts);
       final skins = <String, ui.Image>{};
       final natives = <String, _Pixels>{};

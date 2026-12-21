@@ -54,6 +54,7 @@ numbers in it, each in the screen layouts listed:
 | TUSA TC1 (IQ1301) | normal, simple |
 | TUSA DC Solar Link (IQ1204) | basic display |
 | Halcyon Symbios Handset | main, detailed, info, depth chart, bottom timer, CCR main, CCR detailed |
+| AP Diving 2020VISION Colour Display (Inspiration, Evolution) | dive screen, oxygen exposure |
 
 Beside them come plain overlays that fit any computer: depth and
 temperature as a row, a column or a box (dark or light, and in two rows

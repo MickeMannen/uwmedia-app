@@ -35,7 +35,9 @@ const _floatFields = [
 /// [ignoreDiveFields] and [portOnlyWaypointFields] name what the port sets
 /// and Python does not for the format at hand (spec §10.16).
 /// [nullWherePythonHasZero] names the waypoint fields a format's Python
-/// parser defaults to 0 when the log has none.
+/// parser defaults to 0 when the log has none. [ignoreWaypointFields] are
+/// left out on both sides: a file the port reads differently on purpose
+/// (spec §10.243), whose test checks them itself.
 ///
 /// The deliberate differences from Python (spec §10.8) are counted, not
 /// hidden: a waypoint whose depth or temperature is `null` in the port
@@ -56,6 +58,7 @@ expectDiveMatchesPython(
   Set<String> ignoreDiveFields = const {},
   Set<String> portOnlyWaypointFields = const {},
   Set<String> nullWherePythonHasZero = const {},
+  Set<String> ignoreWaypointFields = const {},
 }) {
   final expected = Map<String, dynamic>.of(want);
   final got = withoutNulls(dive.toJson())! as Map<String, dynamic>
@@ -81,6 +84,10 @@ expectDiveMatchesPython(
     final gotWp = gotWaypoints[w];
     final wantWp = Map<String, dynamic>.of(wantWaypoints[w]);
     final at = '$reason waypoint $w';
+    for (final field in ignoreWaypointFields) {
+      gotWp.remove(field);
+      wantWp.remove(field);
+    }
     for (final field in portOnlyWaypointFields) {
       expect(wantWp.containsKey(field), isFalse, reason: '$at $field');
       gotWp.remove(field);

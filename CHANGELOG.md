@@ -4,6 +4,27 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.5] - 2026-12-21
+
+### Added
+
+- Overlays: a third dive profile, "Deco live", shows the whole dive's line from the start but shades each deco stop only when the dive reaches it, and keeps it on the graph after it clears.
+- Overlay Designer: a depth graph has "Reveal deco over time", the same build-up of the deco stops for your own overlays.
+- Overlays: AP Diving's 2020VISION Colour Display, the wrist display of the Inspiration and Evolution rebreathers: the dive screen (the three cells, the setpoint, the diluent, NST, or in deco TTS and the ceiling) and the oxygen exposure screen.
+
+### Changed
+
+- Overlays: a dive profile no longer has a vertical line through the graph at the current moment; the dot that marks the diver is a little larger instead. This holds for every overlay with a depth graph, your own included.
+- Overlays: the two dive profiles under Generic are now one, "Dive Profile", with the pages Plain and Deco (and Deco live). An overlay chosen before as "Dive Profile Deco" opens as its Deco page.
+- Color and Overlay Generator on a computer: after picking from Photos, the next start of the app opens with nothing chosen. Before, it went back to the photos or videos chosen from Files before, which looked as if the pick was not remembered. (A pick from Photos is a copy for that session only; a pick from Files is still remembered.)
+
+### Fixed
+
+- Color: a photo's preview opens sooner, a RAW photo's on Windows most of all: the picture is now read while the date is, not after it.
+- Color on a computer: a click on "No dive matched to this file" under the picture now fetches the missing dives from Garmin, when a Garmin key is set, and shows how it goes. Before, it only changed to the Overlays tab, and did nothing when that tab was already open.
+- Dive Logs: dives fetched from the Color or Overlay Generator page are in the list at once, and with logs of two computers so is "Two computers on one dive", where you set which computer counts. Before, they came only after a restart.
+- Dive logs: an AP Inspiration log from AP DiveSight now has its CNS (it read 0 % all dive), the computer's own time to the surface, the gradient factors set on the computer (not 30/70), the ceiling as the computer shows it with the matching stop (a stop read "10.4 m" for 10 s), and the computer's name.
+
 ## [0.3.4] - 2026-12-19
 
 ### Added

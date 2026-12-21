@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uwmedia_app/core/hud/template_tree.dart';
 
 import '../../integration_test/platform_check/checks.dart' as checks;
 import '../../integration_test/platform_check/checks.dart' hide reportFormat;
@@ -154,7 +155,9 @@ void main() {
           (_pack['renders'] as Map<String, dynamic>)['cases'] as List<dynamic>;
       expect(cases, hasLength(greaterThanOrEqualTo(12)));
       for (final c in cases.cast<Map<String, dynamic>>()) {
-        final template = (c['template'] as List<dynamic>).join('/');
+        final template = templateAfterMoves(
+          (c['template'] as List<dynamic>).cast<String>(),
+        ).join('/');
         expect(
           File('assets/overlays/templates/$template/normal.json').existsSync(),
           isTrue,

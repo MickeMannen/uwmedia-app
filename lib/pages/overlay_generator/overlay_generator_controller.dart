@@ -498,14 +498,15 @@ class OverlayGeneratorController extends ChangeNotifier
   set sourceText(String v) => setSource(v);
 
   /// Without [remember] the source is for this session only (a working
-  /// folder of what was picked in Photos).
+  /// folder of what was picked in Photos, gone at the next start), and the
+  /// source remembered before is forgotten: the next start opens with
+  /// nothing chosen, not with an older pick (owner on the Mac, 2026-12-19;
+  /// spec §10.240).
   void setSource(String v, {bool remember = true}) {
     _sourceFiles = const [];
     _source = v;
-    if (remember) {
-      _remember(hudSourceFilesField, const <String>[]);
-      _remember(hudSourceField, v);
-    }
+    _remember(hudSourceFilesField, const <String>[]);
+    _remember(hudSourceField, remember ? v : '');
     notifyListeners();
     unawaited(_readSourceDates());
   }

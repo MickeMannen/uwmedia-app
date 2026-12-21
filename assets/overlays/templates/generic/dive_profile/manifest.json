@@ -4,7 +4,15 @@
   "pages": [
     {
       "id": "main",
-      "name": "Main"
+      "name": "Plain"
+    },
+    {
+      "id": "deco",
+      "name": "Deco"
+    },
+    {
+      "id": "deco_live",
+      "name": "Deco live"
     }
   ]
 }

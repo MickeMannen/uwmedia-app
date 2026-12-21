@@ -488,14 +488,16 @@ void main() {
         final reason = '$brand/$computer/$id/$variant ${page['changed']}';
         var layout = page['layout'] as Map<String, dynamic>?;
         if (layout == null) {
-          final path = [
-            _templates,
-            brand,
-            computer,
-            id,
-            ?variant,
-            'normal.json',
-          ].join('/');
+          final path = ownTemplatePath(
+            [
+              _templates,
+              brand,
+              computer,
+              id,
+              ?variant,
+              'normal.json',
+            ].join('/'),
+          );
           layout = asPython(
             [brand, computer, id, ?variant].join('/'),
             stripVariantMarkers(

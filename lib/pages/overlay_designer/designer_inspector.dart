@@ -1026,8 +1026,16 @@ class DesignerInspector extends StatelessWidget {
         'reveal_profile',
         sel['reveal_profile'],
         tooltip:
-            'Draw the depth line only up to the current time, instead of the '
-            'whole dive',
+            'Draw the depth line and the deco shading only up to the current '
+            'time, instead of the whole dive',
+      ),
+      _check(
+        'Reveal deco over time',
+        'reveal_deco',
+        sel['reveal_deco'],
+        tooltip:
+            'Show the whole dive\'s line, but shade the deco stops and the '
+            'ceiling only as the dive reaches them; they stay after they clear',
       ),
       _check(
         'Stop label',

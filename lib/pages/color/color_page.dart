@@ -1038,7 +1038,7 @@ class _ColorPageState extends State<ColorPage> {
     final c = controller!;
     final running = c.isRunning;
     return [
-      _heading('The dive'),
+      KeyedSubtree(key: _diveKey, child: _heading('The dive')),
       MutedText(_diveText()),
       DiveMatchButton(
         matches: c.diveMatches,
@@ -1050,6 +1050,8 @@ class _ColorPageState extends State<ColorPage> {
         matches: c.garminMatches,
         enabled: !running,
         onKey: (set) => c.datesWithoutLogs = set,
+        ask: _askGarmin,
+        onAsked: () => setState(() => _askGarmin = false),
       ),
       // With logs kept, the way to the Dive Logs page is in the list.
       DiveLogsLink(
@@ -2015,6 +2017,30 @@ class _ColorPageState extends State<ColorPage> {
 
   _ColorTool _tool = _ColorTool.color;
 
+  // A computer's lines on the dive, in the panel of the overlays.
+  final _diveKey = GlobalKey();
+
+  // The dives are to be looked for at Garmin: the line under the picture
+  // was pressed while it said that no dive matched.
+  bool _askGarmin = false;
+
+  // The line under a computer's picture: to the dive, on the overlays'
+  // tab, brought into view; with none matched and a Garmin key kept, the
+  // files' dives are fetched at once (owner, 2026-12-21; spec §10.245).
+  void _toDive() {
+    final c = controller!;
+    _chooseTool(_ColorTool.overlays);
+    if (c.matchedDive == null && !c.divesLoading && !c.isRunning) {
+      setState(() => _askGarmin = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final lines = _diveKey.currentContext;
+      if (lines != null) {
+        unawaited(Scrollable.ensureVisible(lines));
+      }
+    });
+  }
+
   // Nothing chosen yet: the page says one thing.
   Widget _phoneStart() {
     final c = controller!;
@@ -2763,7 +2789,7 @@ class _ColorPageState extends State<ColorPage> {
                   // The dive and its clock offset are with the overlays.
                   child: TextButton.icon(
                     key: const ValueKey('dive chip'),
-                    onPressed: () => _chooseTool(_ColorTool.overlays),
+                    onPressed: _toDive,
                     icon: Icon(
                       c.matchedDive != null ? Icons.check : Icons.schedule,
                       size: 18,
@@ -2886,7 +2912,10 @@ class _ColorPageState extends State<ColorPage> {
     if (tool == _ColorTool.video || _tool == _ColorTool.video) {
       unawaited(c.pausePlay());
     }
-    setState(() => _tool = tool);
+    setState(() {
+      _tool = tool;
+      _askGarmin = false;
+    });
     c.markFree = !widget.phone && tool == _ColorTool.video;
   }
 

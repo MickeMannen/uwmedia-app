@@ -11,6 +11,7 @@ import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/core/hud/dummy_telemetry.dart';
 import 'package:uwmedia_app/core/hud/image_resize.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
+import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 
@@ -33,8 +34,9 @@ Future<Map<String, String>> templateTexts() async {
   Map<String, String> texts,
 ) {
   final path =
-      '$bundledTemplatesRoot/${template.whereType<String>().join('/')}/'
-      'normal.json';
+      '$bundledTemplatesRoot/'
+      '${templateAfterMoves(template.whereType<String>().toList()).join('/')}'
+      '/normal.json';
   return (
     stripVariantMarkers(
       loadLayoutFile(
@@ -190,6 +192,10 @@ Future<void> runRenderChecks(
           h,
         );
       }
+      // Drawn as the Python app drew a graph's cursor, as the goldens
+      // have it (§10.242).
+      final cursor = kit.renderer.pythonGraphCursor;
+      kit.renderer.pythonGraphCursor = true;
       final ops = kit.renderer.drawHud(
         frameWidth: frameW,
         frameHeight: frameH,
@@ -199,6 +205,7 @@ Future<void> runRenderChecks(
         skinSize: skinSize,
         units: normalizeUnits(spec['units']),
       );
+      kit.renderer.pythonGraphCursor = cursor;
       final pictureRecorder = ui.PictureRecorder();
       final canvas = ui.Canvas(pictureRecorder)
         ..drawRect(

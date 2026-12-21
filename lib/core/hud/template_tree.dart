@@ -63,6 +63,43 @@ class ListedTemplateFolder implements TemplateFolder {
 const originBundled = 'bundled';
 const originUser = 'user';
 
+/// Bundled pages that moved, as brand, computer and page before and after
+/// (spec §10.241: the Python app's two dive profiles are one computer).
+/// A choice kept from before the move finds the page again.
+const movedTemplatePages = {
+  ('generic', 'dive_profile_deco', 'main'): ('generic', 'dive_profile', 'deco'),
+};
+
+/// [kept] (a picker's kept choice: `brand`, `computer`, `page`,
+/// `variant`) with a page of [movedTemplatePages] put at its new place.
+Object? keptAfterMoves(Object? kept) {
+  if (kept is! Map) {
+    return kept;
+  }
+  final moved =
+      movedTemplatePages[(kept['brand'], kept['computer'], kept['page'])];
+  if (moved == null) {
+    return kept;
+  }
+  final (brand, computer, page) = moved;
+  return {...kept, 'brand': brand, 'computer': computer, 'page': page};
+}
+
+/// A template named as brand, computer, page (and variant, if any) put at
+/// its place after [movedTemplatePages]: for the Python app's cases, which
+/// name the tree as it was.
+List<String> templateAfterMoves(List<String> template) {
+  if (template.length < 3) {
+    return template;
+  }
+  final moved = movedTemplatePages[(template[0], template[1], template[2])];
+  if (moved == null) {
+    return template;
+  }
+  final (brand, computer, page) = moved;
+  return [brand, computer, page, ...template.skip(3)];
+}
+
 /// The message for a user page that has the id of a bundled one.
 String collisionWarning(String brand, String computer, String page) =>
     'Warning: user template page $brand/$computer/$page collides with a '

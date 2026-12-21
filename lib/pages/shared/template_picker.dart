@@ -180,6 +180,7 @@ class TemplatePicker extends ChangeNotifier {
   /// to the first of what there is. Nothing kept is [reset].
   void restore(Object? kept) {
     reset();
+    kept = keptAfterMoves(kept);
     if (kept is! Map) {
       return;
     }

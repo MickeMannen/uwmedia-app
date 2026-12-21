@@ -7,6 +7,9 @@
 # in, else the "Use workflow from" ref if it is a tag, else the v* tag on the
 # tip of the selected branch. Leaving "Attach to the GitHub Release"
 # unchecked only uploads workflow artifacts (useful for test builds).
+# Once the builds are attached, the downloads of old releases are removed
+# (tool/prune_downloads.sh: 5 releases of the active series keep theirs,
+# one of each older series), and the run's own copies go after a day.
 #
 # What is built today: a macOS disk image (.dmg) with the app, both signed
 # with the Developer ID and notarised by Apple unless "Sign and notarise"
@@ -429,6 +432,9 @@ jobs:
           path: dist/*
           archive: false
           if-no-files-found: error
+          # A copy of what the release holds is kept a day; a test build,
+          # which is nowhere else, as long as the repository keeps one (0).
+          retention-days: ${{ inputs.create_release && 1 || 0 }}
 
   release:
     name: Attach to release
@@ -462,3 +468,13 @@ jobs:
             artifacts/**/*.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Last, so that a build that failed never costs an older one.
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Remove the downloads of old releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: tool/prune_downloads.sh --delete --keep "$TAG"

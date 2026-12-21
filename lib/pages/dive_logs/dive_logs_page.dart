@@ -251,10 +251,12 @@ class DiveLogsController extends ChangeNotifier {
   double? get readFraction =>
       busy && readTotal > 0 ? readDone / readTotal : null;
 
-  /// The dives of the kept logs, read off the UI isolate.
-  Future<void> load() async {
+  /// The dives of the kept logs, read off the UI isolate. [quietly]:
+  /// what another page changed is taken in with the list as it is until
+  /// then, with nothing said of a reading.
+  Future<void> load({bool quietly = false}) async {
     final ticket = ++_loads;
-    busy = true;
+    busy = busy || !quietly;
     readDone = 0;
     readTotal = 0;
     notifyListeners();
@@ -749,12 +751,29 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
   late final controller = DiveLogsController(
     store: widget.services.logStore,
     tanks: () => widget.services.config.tankConfig().tanks,
-    onChanged: () => widget.services.keptLogsRevision.value++,
+    onChanged: _changedHere,
     secrets: widget.services.secrets,
     garmin: widget.services.garmin,
     radio: widget.services.diveComputers,
     jobs: widget.services.jobs,
   );
+
+  // The kept logs changed on this page, which lists them again itself.
+  bool _changingHere = false;
+
+  void _changedHere() {
+    _changingHere = true;
+    widget.services.keptLogsRevision.value++;
+    _changingHere = false;
+  }
+
+  // They changed on another page (a dive fetched from Garmin on the
+  // Color page): listed again, with the computers' order (spec §10.245).
+  void _changedElsewhere() {
+    if (!_changingHere) {
+      controller.load(quietly: true);
+    }
+  }
 
   final _garminKey = TextEditingController();
   final _cloudMail = TextEditingController();
@@ -962,6 +981,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
       controller.status = services.logsMessage;
     }
     services.logsRevision.addListener(_opened);
+    services.keptLogsRevision.addListener(_changedElsewhere);
     controller.load();
     controller.loadGarminKey();
     controller.loadCloudAccount();
@@ -977,6 +997,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
   @override
   void dispose() {
     widget.services.logsRevision.removeListener(_opened);
+    widget.services.keptLogsRevision.removeListener(_changedElsewhere);
     controller.dispose();
     _garminKey.dispose();
     _cloudMail.dispose();

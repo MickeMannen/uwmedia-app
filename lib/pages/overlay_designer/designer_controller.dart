@@ -1168,6 +1168,7 @@ class DesignerController extends ChangeNotifier {
         'corner_radius': 0, 'marker_style': 'dot', 'marker_size': 6,
         'ceiling_color': '#808080', 'label': '', 'deco_stops': false,
         'stops_color': defaultStopsColor, 'reveal_profile': false,
+        'reveal_deco': false,
         'stop_label': false, 'fill_color': '#00FF00',
         'fill_opacity': graphFillOpacity, 'stops_opacity': graphStopsOpacity,
         'ceiling_opacity': graphBandOpacity, 'background_color': '#000000',
@@ -1234,6 +1235,7 @@ class DesignerController extends ChangeNotifier {
         truthy(stops) ? graphCeilingOpacity : graphBandOpacity,
       ),
       'reveal_profile': truthy(get('reveal_profile', false)),
+      'reveal_deco': truthy(get('reveal_deco', false)),
       'stop_label': truthy(get('stop_label', false)),
       'label': get('label', ''),
       'small_suffix': elem['small_suffix'] ?? '',
@@ -1394,6 +1396,7 @@ class DesignerController extends ChangeNotifier {
           'unit_suffix' ||
           'draw_outline' ||
           'reveal_profile' ||
+          'reveal_deco' ||
           'time' ||
           'stop_label':
         set(key, flag(value) ? true : null);

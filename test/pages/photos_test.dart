@@ -454,6 +454,10 @@ void main() {
     photos.offered = library(['Reef.mov', 'Wreck.mov']);
     final kept = Directory(p.join(tmp.path, 'kept'))..createSync();
     File(p.join(kept.path, 'dive.uddf')).writeAsStringSync('<uddf/>');
+    // A source chosen in an earlier session.
+    config.updateSettings({
+      'fields': {hudSourceField: '/Users/diver/Dives'},
+    });
     final engine = _OverlayEngine();
     late OverlayGeneratorController made;
     await tester.runAsync(() async {
@@ -502,8 +506,10 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(find.text('The album "Dives" in Photos'), findsOneWidget);
-    // Neither working folder is kept in the settings.
-    expect(config.fields()[hudSourceField], isNull);
+    // Neither working folder is kept in the settings, and the source of
+    // before is forgotten: the next start opens with none, not with an
+    // older pick (owner on the Mac, 2026-12-19; spec §10.240).
+    expect(config.fields()[hudSourceField], '');
     expect(config.fields()[hudOutputField], isNull);
 
     await tester.ensureVisible(find.text('Start'));

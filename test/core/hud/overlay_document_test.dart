@@ -38,7 +38,8 @@ Object? _plain(Object? value) => jsonDecode(
   jsonEncode(value).replaceAll(_absoluteRoot, 'ROOT').replaceAll(_root, 'ROOT'),
 );
 
-String _here(Object? path) => (path! as String).replaceFirst('ROOT', _root);
+String _here(Object? path) =>
+    ownTemplatePath((path! as String).replaceFirst('ROOT', _root));
 
 List<double> _pair((double, double) v) => [v.$1, v.$2];
 List<double> _box((double, double, double, double) v) => [

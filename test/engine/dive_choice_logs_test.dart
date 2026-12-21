@@ -177,6 +177,45 @@ void main() {
     expect(find.byKey(const ValueKey('use x50i.uddf')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('the page: logs fetched on another page are listed at once, '
+      'the computers\' order with them (owner, 2026-12-21; spec §10.245)', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(700, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+      dataDir: () => tmp,
+      secrets: MemorySecretStore(),
+    );
+    Future<void> settle() async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 600)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(body: DiveLogsPage(services: services)),
+      ),
+    );
+    await settle();
+    expect(find.text('Two computers on one dive'), findsNothing);
+    // Another page keeps the logs and says so.
+    Directory(p.join(tmp.path, 'kept'))
+        .renameSync(p.join(tmp.path, logStoreFolder));
+    services.keptLogsRevision.value++;
+    await settle();
+    expect(find.byKey(const ValueKey('use petrel.uddf')), findsOneWidget);
+    expect(find.text('Two computers on one dive'), findsOneWidget);
+    expect(find.text('1. Descent Mk3i'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('the page: a log with two dives that start at the same second '
       'is drawn (the owner\'s log from Subsurface\'s cloud, 2026-12-15)', (
     tester,

@@ -1551,6 +1551,52 @@ void main() {
       expect(frame.at(lateBottom.$1, lateBottom.$2).$3, greaterThan(0));
     });
 
+    testWidgets('the cursor is a dot a third larger, with no line (§10.242)', (
+      tester,
+    ) async {
+      final wps = _decoWaypoints();
+      const elem = <String, dynamic>{
+        'width': 100,
+        'height': 50,
+        'rel_x': 0.0,
+        'rel_y': 0.0,
+        'color': '#0000FF',
+        'fill_opacity': 0,
+        'background_opacity': 0,
+        'marker_size': 3,
+      };
+      // The cursor at t 30 on the 20 m line: x 42, y 45.
+      var frame = await _graph(tester, elem, wps[3], wps);
+      expect(frame.at(42, 5), (0, 0, 0), reason: 'no line above the dot');
+      // A radius of 4, not 3.
+      expect(frame.at(42, 41), isNot((0, 0, 0)));
+      // Python's cursor, for the parity tests: the line through the graph.
+      _renderer.pythonGraphCursor = true;
+      try {
+        frame = await _graph(tester, elem, wps[3], wps);
+      } finally {
+        _renderer.pythonGraphCursor = false;
+      }
+      expect(frame.at(42, 5).$3, greaterThan(0));
+    });
+
+    testWidgets('reveal_deco builds up the stops under the whole line', (
+      tester,
+    ) async {
+      final wps = _decoWaypoints();
+      const lateBottom = (40, 45); // t~28 on the 20 m line
+      final elem = {..._decoElem, 'reveal_deco': true};
+      // The line shows the whole dive from the start.
+      var frame = await _graph(tester, elem, wps[1], wps);
+      expect(frame.at(lateBottom.$1, lateBottom.$2).$3, greaterThan(0));
+      // A stop shows once the dive reaches it ...
+      frame = await _graph(tester, elem, wps[3], wps);
+      expect(frame.at(sixMStopOnly.$1, sixMStopOnly.$2).$2, 0);
+      // ... and stays after it cleared.
+      frame = await _graph(tester, elem, wps.last, wps);
+      expect(frame.at(sixMStopOnly.$1, sixMStopOnly.$2).$2, greaterThan(0));
+    });
+
     testWidgets('test_stop_label_is_drawn_in_the_text_pass', (tester) async {
       final wps = _decoWaypoints();
       Map<String, dynamic> layout(bool label) => _shapeLayout([

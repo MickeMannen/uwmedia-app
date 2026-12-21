@@ -11,6 +11,7 @@
 /// ([AppServices.keptLogsRevision]).
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -36,6 +37,10 @@ const garminLookLabel = 'Look for the dive at Garmin';
 /// What is said when Garmin has none there either.
 const garminNoneText = 'Garmin has no dive at that time.';
 
+/// What is said when the files looked for have no time of their own.
+const garminNoTimeText =
+    'No time could be read from the file, so its dive cannot be looked for.';
+
 /// What the line above the button says.
 String garminOfferText(int dives) => dives == 1
     ? 'Garmin has a dive at that time that is not here yet.'
@@ -48,7 +53,16 @@ class GarminMissingOffer extends StatefulWidget {
     required this.matches,
     this.enabled = true,
     this.onKey,
+    this.ask = false,
+    this.onAsked,
   });
+
+  /// The page was asked for the dives (a press on "No dive matched to
+  /// this file"): they are looked for as if the button here had been
+  /// pressed, as soon as the key and the files' times are read. [onAsked]
+  /// is told when that is taken up, or when there is nothing to do.
+  final bool ask;
+  final VoidCallback? onAsked;
 
   /// Told whether a Garmin key is kept, when it is known and when it
   /// changes: the page then reads its files' times though no log is
@@ -93,6 +107,7 @@ class _GarminMissingOfferState extends State<GarminMissingOffer> {
 
   // Whether a Garmin key is kept: only then is Garmin asked anything.
   bool _keySet = false;
+  bool _keyRead = false;
 
   // The files' times Garmin's list was last read anew for.
   String? _lookedFor;
@@ -121,9 +136,35 @@ class _GarminMissingOfferState extends State<GarminMissingOffer> {
       return;
     }
     widget.onKey?.call(set);
-    if (set != _keySet) {
-      setState(() => _keySet = set);
+    if (set != _keySet || !_keyRead) {
+      setState(() {
+        _keySet = set;
+        _keyRead = true;
+      });
     }
+  }
+
+  // What the page asked for ([GarminMissingOffer.ask]), once the key and
+  // the files' times are known; until then the next build tries again.
+  void _answer() {
+    final matches = widget.matches;
+    if (!mounted || !widget.ask || !_keyRead) {
+      return;
+    }
+    if (_keySet && !_fetching && matches == null) {
+      return;
+    }
+    widget.onAsked?.call();
+    if (!_keySet || _fetching || !widget.enabled || matches!.unmatched == 0) {
+      return;
+    }
+    final times = _times();
+    if (times.isEmpty) {
+      setState(() => _status = garminNoTimeText);
+      return;
+    }
+    final missing = _missing();
+    unawaited(missing.isEmpty ? _look(times) : _fetch(missing));
   }
 
   // The times of the files that match no kept log.
@@ -258,6 +299,9 @@ class _GarminMissingOfferState extends State<GarminMissingOffer> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.ask) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _answer());
+    }
     // Garmin is offered only where a Garmin key is kept (owner,
     // 2026-12-03).
     final missing = _fetching || !_keySet ? const <GarminDive>[] : _missing();

@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
@@ -34,6 +35,21 @@ const fitZeroDefaults = {
   'rmv',
   'heart_rate',
   'cns',
+};
+
+/// What the port reads differently from Python on a log of AP Diving's
+/// DiveSight (spec §10.243): checked against those rules, not the
+/// reference.
+const apdDiveFields = {'device', 'gf_low', 'gf_high'};
+const apdWaypointFields = {
+  'cns',
+  'tts',
+  'gf',
+  'surf_gf',
+  'ceiling',
+  'deco_stop_depth',
+  'next_stop_depth',
+  'next_stop_time',
 };
 
 void main() {
@@ -97,13 +113,33 @@ void main() {
           want.remove('gasmixes'),
           reason: 'dive $i gasmixes',
         );
+        final apd = dive.manufactor == 'Ambient Pressure Diving Ltd.';
+        if (apd) {
+          // AP DiveSight's own readings (spec §10.243).
+          expect(dive.device, 'AP Inspiration');
+          expect(
+            dive.waypoints.map((wp) => wp.cns ?? 0).reduce(max),
+            greaterThan(1),
+          );
+          for (final wp in dive.waypoints) {
+            final ceiling = wp.ceiling;
+            final stop = wp.decoStopDepth;
+            if (ceiling != null && ceiling > 0) {
+              expect(stop, (ceiling / 3).ceil() * 3.0);
+            }
+          }
+        }
         expectDiveMatchesPython(
           dive,
           want,
           reason: 'dive $i',
-          ignoreDiveFields: shearwater ? {'gf_low', 'gf_high'} : {},
+          ignoreDiveFields: {
+            if (shearwater) ...{'gf_low', 'gf_high'},
+            if (apd) ...apdDiveFields,
+          },
           portOnlyWaypointFields: portOnly,
           nullWherePythonHasZero: format == 'fit' ? fitZeroDefaults : {},
+          ignoreWaypointFields: apd ? apdWaypointFields : const {},
         );
       }
     });

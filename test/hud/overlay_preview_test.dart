@@ -4,7 +4,8 @@
 //
 //   OVERLAY_PREVIEW=tusa/tc1 flutter test test/hud/overlay_preview_test.dart
 //
-// With OVERLAY_PREVIEW_UNITS=imperial in feet and Fahrenheit. Without
+// With OVERLAY_PREVIEW_UNITS=imperial in feet and Fahrenheit, with
+// OVERLAY_PREVIEW_CCR=1 on the rebreather version of the sample dive. Without
 // OVERLAY_PREVIEW nothing is drawn and the test passes: it checks nothing,
 // the pictures are for a person's eyes (the checks of a new computer's
 // pages are in test/core/hud/).
@@ -120,7 +121,10 @@ void main() {
             skinSize = (skin.width, skin.height);
           }
           // Two tanks on a sidemount page, one on the others.
-          final dive = buildDummyDive(variant: variant);
+          final dive = buildDummyDive(
+            variant: variant,
+            ccr: Platform.environment['OVERLAY_PREVIEW_CCR'] == '1',
+          );
           for (final state in _states) {
             final (waypoint, history) = forcedDive(
               waypointAt(dive, 600),

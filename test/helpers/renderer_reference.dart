@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:uwmedia_app/core/hud/hud_fonts.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
+import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 
 /// The renderer fixture made by tool/python_reference/renderer_fixture.py:
@@ -69,7 +70,8 @@ class RendererReference {
 
   static String templatePath(List<dynamic> template) =>
       'assets/overlays/templates/'
-      '${template.whereType<String>().join('/')}/normal.json';
+      '${templateAfterMoves(template.whereType<String>().toList()).join('/')}'
+      '/normal.json';
 
   /// The bundled template of a case, loaded by the port's own loader, as
   /// the Python app has it: what the port's template changes on purpose
@@ -139,6 +141,14 @@ const templateDifferences = <String, Map<String, Map<String, (num, num)>>>{
   },
 };
 
+/// A path in the Python app's template tree ([pythonPath], with `/`) at its
+/// place in this app's (§10.241): the Deco page of Dive Profile was the page
+/// of Dive Profile Deco.
+String ownTemplatePath(String pythonPath) => pythonPath.replaceFirst(
+  'generic/dive_profile_deco/main/',
+  'generic/dive_profile/deco/',
+);
+
 /// [layout] of the bundled [template] with Python's values in the places
 /// of [templateDifferences]. A difference the template no longer has
 /// throws: the list is then out of date.
@@ -170,6 +180,14 @@ Map<String, dynamic> asPython(String template, Map<String, dynamic> layout) {
 /// itself. A difference the file no longer has throws.
 String asPythonText(String path, String text) {
   final at = path.replaceAll(r'\', '/');
+  // The Deco page of Dive Profile was Python's Dive Profile Deco
+  // (§10.241); its layout named that model.
+  if (at.endsWith('/templates/generic/dive_profile/deco/normal.json')) {
+    text = text.replaceFirst(
+      '"model": "Dive Profile"',
+      '"model": "Dive Profile Deco"',
+    );
+  }
   for (final MapEntry(key: template, value: differences)
       in templateDifferences.entries) {
     if (!at.endsWith('/templates/$template/normal.json')) {

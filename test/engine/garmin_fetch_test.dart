@@ -680,6 +680,77 @@ void main() {
     expect(find.text(garminLookLabel), findsNothing);
   });
 
+  testWidgets('asked for by the page: the dive is fetched with no press on '
+      'the button, once the files\' times are read (spec §10.245)', (
+    tester,
+  ) async {
+    final secrets = MemorySecretStore();
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: ConfigStore(() => Directory(p.join(tmp.path, 'config'))),
+      home: tmp.path,
+      dataDir: () => Directory(p.join(tmp.path, 'data')),
+      secrets: secrets,
+      garmin: client,
+    );
+    garmin.starts = {1: '2026-11-09 13:00:00'};
+    DiveMatches matched(DateTime? time) => (
+      rows: [(file: '/m/0.mp4', time: time, dive: null)],
+      dives: const [],
+      files: 1,
+      unmatched: 1,
+    );
+    var ask = true;
+    Future<void> show(DiveMatches? matches) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            // As the Color page: the wish is dropped when taken up.
+            body: StatefulBuilder(
+              builder: (context, setState) => GarminMissingOffer(
+                services: services,
+                matches: matches,
+                ask: ask,
+                onAsked: () => setState(() => ask = false),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 2; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        );
+        await tester.pump();
+      }
+    }
+
+    // No key: nothing is asked of Garmin, and the wish is dropped.
+    await show(matched(naive(2026, 11, 9, 13, 10)));
+    expect(ask, isFalse);
+    expect(garmin.asked, isEmpty);
+    // A key, the files' times not read yet: it waits for them.
+    secrets.held[garminKeySecret] = 'key';
+    services.keptLogsRevision.value++;
+    await show(null);
+    ask = true;
+    await show(null);
+    expect(ask, isTrue);
+    expect(garmin.asked, isEmpty);
+    await show(matched(naive(2026, 11, 9, 13, 10)));
+    expect(ask, isFalse);
+    expect(garmin.asked, ['token', 'activities', '1']);
+    expect(services.logStore.has('1_ACTIVITY.fit'), isTrue);
+    expect(find.text('1 dive fetched from Garmin.'), findsOneWidget);
+    // A file with no time: said, and Garmin is left alone.
+    garmin.asked.clear();
+    ask = true;
+    await show(matched(null));
+    expect(find.text(garminNoTimeText), findsOneWidget);
+    expect(garmin.asked, isEmpty);
+  });
+
   test(
     'Garmin\'s list is read back to the day looked for, no further',
     () async {

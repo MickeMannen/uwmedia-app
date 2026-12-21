@@ -428,4 +428,97 @@ void main() {
       throwsFormatException,
     );
   });
+
+  group("AP Diving's DiveSight (spec §10.243)", () {
+    // A made-up dive in the shape of an AP Inspiration's export (AP
+    // DiveSight 2.0.6.1): the real logs hold the diver's name and the
+    // computer's serial number, so they stay out of the repo.
+    String sample(
+      double seconds,
+      double depth, {
+      String extra = '',
+      String cns = '0.00',
+      String gf = '0.90',
+    }) =>
+        '<waypoint><depth>$depth</depth><divetime>$seconds</divetime>'
+        '<temperature>291.15</temperature><gradientfactor>$gf</gradientfactor>'
+        '<cns>$cns</cns>$extra</waypoint>';
+
+    Uint8List apLog({String generator = 'AP DiveSight'}) => utf8.encode(
+      '<?xml version="1.0" encoding="UTF-8"?><uddf version="3.3.0">'
+      '<generator><name>$generator</name><manufacturer id="ap_diving">'
+      '<name>Ambient Pressure Diving Ltd.</name></manufacturer></generator>'
+      '<diver><owner><equipment><divecomputer id="INSPIRATION">'
+      '<serialnumber>0</serialnumber></divecomputer><rebreather id="r">'
+      '<o2sensor id="o2sensor_c1_1"/><o2sensor id="o2sensor_c1_2"/>'
+      '<o2sensor id="o2sensor_c1_3"/></rebreather></equipment></owner></diver>'
+      '<gasdefinitions><mix id="diluent_04"><name>10/50</name><o2>0.100</o2>'
+      '<n2>0.400</n2><he>0.500</he></mix></gasdefinitions>'
+      '<profiledata><repetitiongroup id="rg1">'
+      '<dive id="previous_dive"><informationbeforedive>'
+      '<surfaceintervalbeforedive><infinity/></surfaceintervalbeforedive>'
+      '</informationbeforedive></dive>'
+      '<dive id="dive"><informationbeforedive>'
+      '<datetime>2022-07-31T10:47:20</datetime></informationbeforedive>'
+      '<samples>'
+      '${sample(0, 1.5, extra: '<divemode type="closedcircuit"/><switchmix ref="diluent_04"/><setpo2 setby="computer">130000.0</setpo2><setgfhigh>0.95</setgfhigh><setgflow>0.90</setgflow><nodecotime>59940.0</nodecotime>')}'
+      '${sample(600, 60, cns: '0.24', extra: '<timetosurface>2760.0</timetosurface><decostop kind="mandatory" decodepth="21.8" duration="10.0"/>')}'
+      '${sample(1200, 12, cns: '0.29', gf: '0.92', extra: '<timetosurface>900.0</timetosurface><decostop kind="mandatory" decodepth="10.4" duration="10.0"/>')}'
+      '${sample(1800, 4, cns: '0.91', gf: '0.95', extra: '<nodecotime>59940.0</nodecotime>')}'
+      '</samples></dive></repetitiongroup></profiledata></uddf>',
+    );
+
+    final dive = parseUddf(apLog(), '/logs/ap.uddf').single;
+    final [start, deep, stop, end] = dive.waypoints;
+
+    test('the dive and its computer', () {
+      // The empty "previous dive" is no dive.
+      expect(dive.device, 'AP Inspiration');
+      expect(dive.isCcr, isTrue);
+    });
+
+    test('CNS is a fraction: 0.24 is 24 %', () {
+      expect([start.cns, deep.cns, stop.cns, end.cns], [0, 24, 29, 91]);
+    });
+
+    test('the time to the surface is the computer\'s own', () {
+      expect(deep.tts, 2760);
+      expect(stop.tts, 900);
+    });
+
+    test('the gradient factors are the ones set on the computer', () {
+      expect((dive.gfLow, dive.gfHigh), (90, 95));
+    });
+
+    test('decodepth is the ceiling; the stop is the 3 m level below it', () {
+      expect(deep.ceiling, 21.8);
+      expect(deep.decoStopDepth, 24.0);
+      expect(stop.ceiling, 10.4);
+      expect(stop.decoStopDepth, 12.0);
+      // No stop's time: the 10 of the file is no time.
+      expect(stop.nextStopTime, isNot(10));
+      // Out of deco: no ceiling and no stop.
+      expect(end.ceiling, 0.0);
+      expect(end.decoStopDepth, 0.0);
+    });
+
+    test('the gradient factor in force is not the loading', () {
+      // 0.92 and 0.95 are the limits; the loading is the recompute's.
+      expect(stop.gf, isNot(0.92));
+      expect(end.gf, isNot(0.95));
+    });
+
+    test('the same samples from another program keep the UDDF reading', () {
+      final other = parseUddf(
+        apLog(generator: 'Some Logbook'),
+        '/logs/other.uddf',
+      ).single;
+      expect(other.device, isNull);
+      expect(other.waypoints[2].decoStopDepth, 10.4);
+      expect(other.waypoints[2].nextStopTime, 10);
+      expect(other.waypoints[2].gf, 0.92);
+      // A fraction is a fraction, whoever wrote it.
+      expect(other.waypoints[1].cns, 24);
+    });
+  });
 }

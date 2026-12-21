@@ -16,10 +16,13 @@ const _assets = 'assets/overlays/templates';
 
 /// The overlays this app bundles that the Python app does not have (spec
 /// §10.48: the simple overlays of user story U9.5; §10.107: the TUSA
-/// computers; §10.164: the depth meters; the Halcyon Symbios Handset).
+/// computers; §10.164: the depth meters; the Halcyon Symbios Handset; AP Diving's
+/// 2020VISION Colour Display).
 const ownTemplates = [
+  'ap_diving/',
   'generic/simple/',
   'generic/depth_meter/',
+  'generic/dive_profile/deco_live/',
   'halcyon/',
   'tusa/',
 ];
@@ -38,11 +41,52 @@ TemplateFolder bundledFolder({bool asPython = false}) {
     ).listSync(recursive: true).whereType<File>())
       file.path.substring(_assets.length + 1).replaceAll(r'\', '/'),
   ].where((file) => !asPython || !isOwnTemplate(file)).toList();
-  return ListedTemplateFolder('bundled', files, (path) {
-    final text = File('$_assets/$path').readAsStringSync();
-    return asPython ? asPythonText('$_assets/$path', text) : text;
+  if (!asPython) {
+    return ListedTemplateFolder(
+      'bundled',
+      files,
+      (path) => File('$_assets/$path').readAsStringSync(),
+    );
+  }
+  final python = {
+    for (final file in files) _movedToPython[file] ?? file: file,
+    ..._pythonManifests.map((path, _) => MapEntry(path, path)),
+  };
+  return ListedTemplateFolder('bundled', python.keys, (path) {
+    final manifest = _pythonManifests[path];
+    if (manifest != null) {
+      return manifest;
+    }
+    final own = python[path]!;
+    return asPythonText(
+      '$_assets/$own',
+      File('$_assets/$own').readAsStringSync(),
+    );
   });
 }
+
+/// The bundled pages that moved (spec §10.241), as the Python app has
+/// them: the Deco page of Dive Profile is the page of Dive Profile Deco.
+const _movedToPython = {
+  'generic/dive_profile/deco/normal.json':
+      'generic/dive_profile_deco/main/normal.json',
+};
+
+/// The Python app's manifests of the moved computers.
+final _pythonManifests = {
+  for (final (folder, model) in [
+    ('dive_profile', 'Dive Profile'),
+    ('dive_profile_deco', 'Dive Profile Deco'),
+  ])
+    'generic/$folder/manifest.json':
+        '${const JsonEncoder.withIndent('  ').convert({
+          'manufacturer': 'Generic',
+          'model': model,
+          'pages': [
+            {'id': 'main', 'name': 'Main'},
+          ],
+        })}\n',
+};
 
 TemplateFolder userFolder(Map<String, String> files) =>
     ListedTemplateFolder('user', files.keys, (path) => files[path]);
@@ -86,7 +130,8 @@ void main() {
     test('test_list_templates_finds_bundled_generic_dive_profile', () {
       final profile = tree.brands['generic']!['dive_profile']!;
       expect(profile['manufacturer'], 'Generic');
-      expect(pagesOf(profile).keys, ['main']);
+      // Python's one page; Deco and Deco live are here too (§10.241).
+      expect(pagesOf(profile).keys, ['main', 'deco', 'deco_live']);
       final state = tree.resolveState('generic', 'dive_profile', 'main');
       expect(state, 'bundled/generic/dive_profile/main/normal.json');
       expect(tree.readText(state!), contains('hud_skin'));
@@ -210,14 +255,37 @@ void main() {
       expect(perdix.containsKey('user_path'), isFalse);
     });
 
-    test('test_list_templates_finds_bundled_generic_dive_profile_deco', () {
-      final deco = tree.brands['generic']!['dive_profile_deco']!;
-      expect(deco['manufacturer'], 'Generic');
-      expect(deco['model'], 'Dive Profile Deco');
+    test('the dive profiles are one computer of three pages', () {
+      // Python's test_list_templates_finds_bundled_generic_dive_profile_deco
+      // finds a computer of its own; here it is the Deco page (§10.241).
+      final profile = tree.brands['generic']!['dive_profile']!;
+      expect(profile['manufacturer'], 'Generic');
+      expect(profile['model'], 'Dive Profile');
+      expect(tree.brands['generic']!.containsKey('dive_profile_deco'), isFalse);
       expect(
-        tree.resolveState('generic', 'dive_profile_deco', 'main'),
-        isNotNull,
+        {
+          for (final MapEntry(:key, :value) in pagesOf(profile).entries)
+            key: value['name'],
+        },
+        {'main': 'Plain', 'deco': 'Deco', 'deco_live': 'Deco live'},
       );
+      for (final page in ['main', 'deco', 'deco_live']) {
+        expect(tree.resolveState('generic', 'dive_profile', page), isNotNull);
+      }
+    });
+
+    test('a kept choice of Dive Profile Deco finds the Deco page', () {
+      expect(
+        keptAfterMoves({
+          'brand': 'generic',
+          'computer': 'dive_profile_deco',
+          'page': 'main',
+        }),
+        {'brand': 'generic', 'computer': 'dive_profile', 'page': 'deco'},
+      );
+      final other = {'brand': 'generic', 'computer': 'dive_profile'};
+      expect(keptAfterMoves(other), same(other));
+      expect(keptAfterMoves(null), isNull);
     });
 
     test('every state file of the tree loads as a layout', () {
@@ -248,8 +316,9 @@ void main() {
       // boxes, and six pages for one tank and for a sidemount pair), the
       // three TUSA pages, the four depth meters and the two strips, and
       // the Halcyon Symbios Handset's (three pages, two more for one
-      // tank and for a sidemount pair, and two for a rebreather).
-      expect(loaded, 115 + 2 + 6 * 2 + 3 + 4 + 2 + 3 + 2 * 2 + 2);
+      // tank and for a sidemount pair, and two for a rebreather), the
+      // dive profile's Deco live and AP Diving's 2020VISION (two pages).
+      expect(loaded, 115 + 2 + 6 * 2 + 3 + 4 + 2 + 3 + 2 * 2 + 2 + 1 + 2);
     });
 
     test('a manifest that is not one is passed over', () {
