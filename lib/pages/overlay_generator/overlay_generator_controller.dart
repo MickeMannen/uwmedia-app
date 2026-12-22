@@ -12,15 +12,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
+import 'package:uwmedia_app/core/color/color_engine.dart' show RgbImage;
 import 'package:uwmedia_app/core/config/config_store.dart';
+import 'package:uwmedia_app/core/hud/dummy_telemetry.dart';
+import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/image_size.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/hud/true_size.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/model/dive_index.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
@@ -33,7 +38,10 @@ import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/overlay_batch.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
+import 'package:uwmedia_app/engine/overlay_background_file.dart';
+import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
+import 'package:uwmedia_app/pages/shared/overlay_transparency_memory.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/source_dates.dart';
 import 'package:uwmedia_app/pages/shared/template_picker.dart';
@@ -64,6 +72,10 @@ const hudOverlayCustomPathField = 'hudpage_overlay_custom_path';
 /// the user's own (`layout_path`); never the working copy, which is made
 /// again at the next start (spec §10.156).
 const hudOverlaysField = 'hudpage_overlay_instances';
+
+/// What the preview of an overlay's picture transparency is drawn over
+/// (spec §10.260).
+const previewBackdropField = 'hudpage_preview_backdrop';
 const _overlayCopyPrefix = 'uwmedia_qt_hud_';
 const hudSourceDirField = 'hudpage_source_dialog_dir';
 const hudOutputDirField = 'hudpage_output_dialog_dir';
@@ -130,7 +142,27 @@ abstract interface class OverlayGeneratorEngine {
   });
 
   Future<void> stop();
+
+  /// Draws [layers] over [base] for [waypoint]: the preview of an
+  /// overlay's picture transparency (spec §10.260).
+  Future<ui.Image> overlaid(
+    ui.Image base,
+    List<HudLayerSource> layers,
+    Waypoint? waypoint,
+    List<Waypoint>? waypoints,
+  );
+
+  /// The frame at [seconds], as RGB at [width] x [height]; `null` when
+  /// there is none.
+  Future<RgbImage?> frameAt(String path, double seconds, int width, int height);
 }
+
+/// What the preview of an overlay's picture transparency is drawn over
+/// (spec §10.260): a frame of the first video picked, a blue-green water,
+/// or the squares an editor shows a clear picture with. (A photo of the
+/// user's was offered too, and taken out the same day: "just complicated
+/// for the user", owner, 2026-12-22.)
+enum PreviewBackdrop { footage, water, squares }
 
 /// One overlay to render: the label the list shows and its layout file.
 typedef SelectedOverlay = ({String label, String layoutPath});
@@ -206,13 +238,276 @@ class OverlayGeneratorController extends ChangeNotifier
   // The template page each picked overlay came from, by its working copy.
   final Map<String, Map<String, String>> _choices = {};
 
+  // How much of its computer's picture each template overlay shows, by
+  // its working copy, when not all of it (spec §10.260).
+  final Map<String, double> _backgrounds = {};
+
   void _persistOverlays() => _remember(hudOverlaysField, [
     for (final overlay in overlays)
       if (_choices[overlay.layoutPath] case final choice?)
-        {'label': overlay.label, 'choice': choice}
+        {
+          'label': overlay.label,
+          'choice': choice,
+          'background': ?_backgrounds[overlay.layoutPath],
+        }
       else
         {'label': overlay.label, 'layout_path': overlay.layoutPath},
   ]);
+
+  /// Whether the overlay at [index] is a template page's, whose picture
+  /// behind the readings can be faded ([setOverlayBackground]).
+  bool hasBackground(int index) =>
+      index >= 0 &&
+      index < overlays.length &&
+      _choices.containsKey(overlays[index].layoutPath);
+
+  /// How much of its computer's picture the overlay at [index] shows.
+  double backgroundOf(int index) => index >= 0 && index < overlays.length
+      ? _backgrounds[overlays[index].layoutPath] ?? 1
+      : 1;
+
+  /// Shows [background] (0 to 1) of the picture of the overlay at [index]
+  /// behind its readings (spec §10.260): written into its working copy,
+  /// which only a template page's overlay has.
+  void setOverlayBackground(int index, double background) {
+    if (!hasBackground(index)) {
+      return;
+    }
+    final path = overlays[index].layoutPath;
+    _previewing.remove(path);
+    if (!setOverlayBackgroundFile(path, background)) {
+      return;
+    }
+    if (background >= 1) {
+      _backgrounds.remove(path);
+    } else {
+      _backgrounds[path] = background.clamp(0.0, 1.0);
+    }
+    _persistOverlays();
+    // Where the same page starts next, here and on the Color page.
+    rememberBackground(config, _choices[path], background);
+    previewTick.value++;
+    notifyListeners();
+  }
+
+  /// [background] tried on the overlay at [index] while its slider moves:
+  /// written into its working copy for the preview, kept by
+  /// [setOverlayBackground] when let go.
+  void previewOverlayBackground(int index, double background) {
+    if (!hasBackground(index)) {
+      return;
+    }
+    final path = overlays[index].layoutPath;
+    if (setOverlayBackgroundFile(path, background)) {
+      _previewing[path] = background;
+      previewTick.value++;
+    }
+  }
+
+  // The share tried while a slider moves, by working copy.
+  final Map<String, double> _previewing = {};
+
+  /// Counts the changes the preview is drawn again for.
+  final ValueNotifier<int> previewTick = ValueNotifier(0);
+
+  PreviewBackdrop _backdrop = PreviewBackdrop.water;
+
+  /// What the preview is drawn over; a frame of the footage when it was
+  /// chosen and there is a video, else water.
+  PreviewBackdrop get backdrop =>
+      _backdrop == PreviewBackdrop.footage && footageVideo == null
+      ? PreviewBackdrop.water
+      : _backdrop;
+
+  void setBackdrop(PreviewBackdrop value) {
+    _backdrop = value;
+    _remember(previewBackdropField, value.name);
+    previewTick.value++;
+    notifyListeners();
+  }
+
+  /// The first video of the source, for [PreviewBackdrop.footage]: of the
+  /// files picked, the file picked, or the folder's first by name.
+  String? get footageVideo {
+    if (_sourceFiles.isNotEmpty) {
+      return _sourceFiles.where(isVideoPath).firstOrNull;
+    }
+    final source = _source.trim();
+    if (source.isEmpty || _logFileMode) {
+      return null;
+    }
+    if (isVideoPath(source) && File(source).existsSync()) {
+      return source;
+    }
+    final dir = Directory(source);
+    if (!dir.existsSync()) {
+      return null;
+    }
+    try {
+      final videos = [
+        for (final entry in dir.listSync())
+          if (entry is File && isVideoPath(entry.path)) entry.path,
+      ]..sort();
+      return videos.firstOrNull;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// The preview's size.
+  static const previewWidth = 480;
+  static const previewHeight = 270;
+
+  /// The overlay at [index] drawn over [backdrop] with the readings of a
+  /// made-up dive at its twelfth minute, as the Overlay Designer shows
+  /// them; `null` when it cannot be drawn.
+  Future<ui.Image?> previewOf(int index) async {
+    if (index < 0 || index >= overlays.length) {
+      return null;
+    }
+    final path = overlays[index].layoutPath;
+    final Map<String, dynamic> layout;
+    Uint8List? skin;
+    try {
+      layout = loadLayoutFile(
+        path,
+        (file) => File(file).readAsStringSync(),
+        context: p.context,
+      );
+      final hudSkin = layout['hud_skin'];
+      final skinPath = hudSkin is Map ? hudSkin['path'] : null;
+      if (skinPath is String && skinPath.isNotEmpty) {
+        final full = p.isAbsolute(skinPath)
+            ? skinPath
+            : p.join(p.dirname(path), skinPath);
+        if (File(full).existsSync()) {
+          skin = File(full).readAsBytesSync();
+        }
+      }
+    } on Object {
+      return null;
+    }
+    final choice = _choices[path];
+    final entry = choice == null
+        ? null
+        : picker.templates.page(
+            choice['brand'] ?? '',
+            choice['computer'] ?? '',
+            choice['page'] ?? '',
+          );
+    final dive = buildDummyDive(
+      variant: choice?['variant'] ?? 'single_tank',
+      ccr: entry?['dive'] == 'ccr',
+    );
+    const w = previewWidth;
+    const h = previewHeight;
+    final skinSize = skin == null ? null : imageSize(skin);
+    final box = overlayPixelBox(layout, 0, 0, 1, w, h, skinSize: skinSize);
+    final bw = math.max(1, box.$3 - box.$1);
+    final bh = math.max(1, box.$4 - box.$2);
+    final scale = math.min(0.9 * w / bw, 0.9 * h / bh);
+    final base = await _backdropImage(w, h);
+    try {
+      return await (await engine()).overlaid(
+        base,
+        [
+          HudLayerSource(
+            layout,
+            skinBytes: skin,
+            placement: (
+              x: (1 - bw * scale / w) / 2,
+              y: (1 - bh * scale / h) / 2,
+              scale: scale,
+            ),
+          ),
+        ],
+        waypointAt(dive, 12 * 60),
+        dive.waypoints,
+      );
+    } on Object {
+      return null;
+    } finally {
+      base.dispose();
+    }
+  }
+
+  Future<ui.Image> _backdropImage(int w, int h) async {
+    final chosen = backdrop;
+    final file = chosen == PreviewBackdrop.footage ? footageVideo : null;
+    if (file != null) {
+      try {
+        final picture = await _frameImage(file, w, h);
+        if (picture != null) {
+          return picture;
+        }
+      } on Object {
+        // Drawn over water instead.
+      }
+    }
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    final all = ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+    if (chosen == PreviewBackdrop.squares) {
+      const size = 12.0;
+      canvas.drawRect(all, ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+      final grey = ui.Paint()..color = const ui.Color(0xFFCCCCCC);
+      for (var y = 0; y * size < h; y++) {
+        for (var x = 0; x * size < w; x++) {
+          if ((x + y).isOdd) {
+            canvas.drawRect(
+              ui.Rect.fromLTWH(x * size, y * size, size, size),
+              grey,
+            );
+          }
+        }
+      }
+    } else {
+      canvas.drawRect(
+        all,
+        ui.Paint()
+          ..shader = ui.Gradient.linear(
+            ui.Offset.zero,
+            ui.Offset(0, h.toDouble()),
+            const [
+              ui.Color(0xFF3FA7B8),
+              ui.Color(0xFF0F4C6B),
+              ui.Color(0xFF06243A),
+            ],
+            const [0, 0.55, 1],
+          ),
+      );
+    }
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(w, h);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  Future<ui.Image?> _frameImage(String path, int w, int h) async {
+    final rgb = await (await engine()).frameAt(path, 5, w, h);
+    if (rgb == null) {
+      return null;
+    }
+    final rgba = Uint8List(rgb.width * rgb.height * 4);
+    for (var i = 0, o = 0; i < rgb.rgb.length; i += 3, o += 4) {
+      rgba
+        ..[o] = rgb.rgb[i]
+        ..[o + 1] = rgb.rgb[i + 1]
+        ..[o + 2] = rgb.rgb[i + 2]
+        ..[o + 3] = 255;
+    }
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      rgba,
+      rgb.width,
+      rgb.height,
+      ui.PixelFormat.rgba8888,
+      done.complete,
+    );
+    return done.future;
+  }
 
   // The kept overlays in their order: a template page's working copy
   // made again, a layout file of the user's as it is. One whose template
@@ -256,6 +551,18 @@ class OverlayGeneratorController extends ChangeNotifier
             for (final MapEntry(:key, :value) in choice.entries)
               if (key is String && value is String) key: value,
           };
+          final background = entry['background'];
+          if (background is num &&
+              background < 1 &&
+              setOverlayBackgroundFile(
+                picked.layoutPath,
+                background.toDouble(),
+              )) {
+            _backgrounds[picked.layoutPath] = background.toDouble().clamp(
+              0.0,
+              1.0,
+            );
+          }
           add(entry['label'], picked.layoutPath);
         }
       } else if (path is String && File(path).existsSync()) {
@@ -434,6 +741,12 @@ class OverlayGeneratorController extends ChangeNotifier
   String get overlaySize => _overlaySize;
   String get outputFormat => _outputFormat;
   bool get isCustom => _custom;
+
+  /// Whether the output can be seen through, so that a picture's
+  /// transparency shows (spec §10.260): not a video on black.
+  bool get outputHasAlpha =>
+      outputFormatChoices.where((c) => c.$1 == _outputFormat).firstOrNull?.$2 !=
+      overlayFormatHevc;
   String get customPathText => _customPath;
 
   String displayPath(String path) => contractHomePath(path, home) ?? path;
@@ -462,6 +775,11 @@ class OverlayGeneratorController extends ChangeNotifier
         fields[key] is String ? fields[key] as String : '';
     _source = text(hudSourceField);
     _output = text(hudOutputField);
+    _backdrop =
+        PreviewBackdrop.values
+            .where((b) => b.name == fields[previewBackdropField])
+            .firstOrNull ??
+        PreviewBackdrop.water;
     final picked = fields[hudSourceFilesField];
     if (picked is List) {
       _sourceFiles = [...picked.whereType<String>()];
@@ -608,12 +926,15 @@ class OverlayGeneratorController extends ChangeNotifier
       }
       _choices[picked.layoutPath] = picker.choice;
       _toTrueSize(picked);
-      overlays.add((
-        label: p
-            .basenameWithoutExtension(picked.layoutPath)
-            .replaceAll('_', ' '),
-        layoutPath: picked.layoutPath,
-      ));
+      // The transparency chosen last for this page, here or on the Color
+      // page (spec §10.260).
+      final remembered = rememberedBackground(config, picker.choice);
+      if (remembered != null &&
+          remembered < 1 &&
+          setOverlayBackgroundFile(picked.layoutPath, remembered)) {
+        _backgrounds[picked.layoutPath] = remembered;
+      }
+      overlays.add((label: picker.shortLabel, layoutPath: picked.layoutPath));
     }
     _persistOverlays();
     notifyListeners();
@@ -650,7 +971,9 @@ class OverlayGeneratorController extends ChangeNotifier
 
   void removeOverlayAt(int index) {
     if (index >= 0 && index < overlays.length) {
-      _choices.remove(overlays.removeAt(index).layoutPath);
+      final path = overlays.removeAt(index).layoutPath;
+      _choices.remove(path);
+      _backgrounds.remove(path);
       _persistOverlays();
       notifyListeners();
     }
@@ -956,6 +1279,7 @@ class OverlayGeneratorController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    previewTick.dispose();
     picker.removeListener(_keepChoice);
     _ticker?.cancel();
     _sourceDates.dispose();

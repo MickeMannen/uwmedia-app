@@ -46,6 +46,7 @@ import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
 import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 import 'package:uwmedia_app/pages/shared/loading_icon.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
+import 'package:uwmedia_app/pages/shared/overlay_transparency_chip.dart';
 import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
@@ -1670,8 +1671,21 @@ class _ColorPageState extends State<ColorPage> {
                 Padding(
                   padding: const EdgeInsetsDirectional.only(start: 12),
                   child: Row(
+                    spacing: 6,
                     children: [
                       Expanded(child: Text(overlay.label)),
+                      // How transparent the computer's picture is behind
+                      // the readings: a chip, whose tap opens a slider
+                      // (spec §10.260).
+                      if (overlay.choice != null)
+                        OverlayTransparencyChip(
+                          title: overlay.label,
+                          value: overlay.background,
+                          onPick: c.isRunning
+                              ? null
+                              : (v) => c.setOverlayBackground(i, v),
+                          onTry: (v) => c.previewOverlayBackground(i, v),
+                        ),
                       IconButton(
                         icon: const Icon(Icons.close, size: 18),
                         tooltip: 'Remove this overlay',

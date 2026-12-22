@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.3.6+25
+version: 0.3.7+26
 
 environment:
   sdk: ^3.13.5
@@ -180,22 +180,37 @@ flutter:
     - assets/overlays/templates/ap_diving/vision2020/dive/
     - assets/overlays/templates/ap_diving/vision2020/oxygen_exposure/
     - assets/overlays/templates/halcyon/symbios/
-    - assets/overlays/templates/halcyon/symbios/ccr_detail/
-    - assets/overlays/templates/halcyon/symbios/ccr_main/
     - assets/overlays/templates/halcyon/symbios/bottom_timer/
+    - assets/overlays/templates/halcyon/symbios/bottom_timer/no_tank/
+    - assets/overlays/templates/halcyon/symbios/bottom_timer/single_tank/
+    - assets/overlays/templates/halcyon/symbios/ccr_detail/
+    - assets/overlays/templates/halcyon/symbios/ccr_detail/no_tank/
+    - assets/overlays/templates/halcyon/symbios/ccr_detail/tanks/
+    - assets/overlays/templates/halcyon/symbios/ccr_main/
     - assets/overlays/templates/halcyon/symbios/depth_chart/
+    - assets/overlays/templates/halcyon/symbios/depth_chart/no_tank/
+    - assets/overlays/templates/halcyon/symbios/depth_chart/single_tank/
     - assets/overlays/templates/halcyon/symbios/detail/
+    - assets/overlays/templates/halcyon/symbios/detail/no_tank/
     - assets/overlays/templates/halcyon/symbios/detail/sidemount/
     - assets/overlays/templates/halcyon/symbios/detail/single_tank/
     - assets/overlays/templates/halcyon/symbios/info/
+    - assets/overlays/templates/halcyon/symbios/info/no_tank/
+    - assets/overlays/templates/halcyon/symbios/info/single_tank/
     - assets/overlays/templates/halcyon/symbios/main/
+    - assets/overlays/templates/halcyon/symbios/main/no_tank/
     - assets/overlays/templates/halcyon/symbios/main/sidemount/
     - assets/overlays/templates/halcyon/symbios/main/single_tank/
     - assets/overlays/templates/halcyon/symbios_hud/
     - assets/overlays/templates/halcyon/symbios_hud/ccr_main/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_main/no_tank/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_main/tanks/
     - assets/overlays/templates/halcyon/symbios_hud/ccr_simple/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_simple/no_tank/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_simple/tanks/
     - assets/overlays/templates/halcyon/symbios_hud/info/
     - assets/overlays/templates/halcyon/symbios_hud/main/
+    - assets/overlays/templates/halcyon/symbios_hud/main/no_tank/
     - assets/overlays/templates/halcyon/symbios_hud/main/sidemount/
     - assets/overlays/templates/halcyon/symbios_hud/main/single_tank/
     - assets/overlays/templates/shearwater/perdix_2/

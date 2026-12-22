@@ -5,6 +5,8 @@
 // and the Overlay Generator.
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,10 +14,12 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/color_engine.dart' show RgbImage;
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/convert_run.dart';
@@ -103,6 +107,33 @@ class _WritingEngine implements ConvertionEngine {
 /// An Overlay Generator engine that writes an (empty) overlay for each
 /// file of the source folder.
 class _OverlayEngine implements OverlayGeneratorEngine {
+  @override
+  Future<ui.Image> overlaid(
+    ui.Image base,
+    List<HudLayerSource> layers,
+    Waypoint? waypoint,
+    List<Waypoint>? waypoints,
+  ) async {
+    drawn.add((layers: layers, waypoint: waypoint));
+    return base.clone();
+  }
+
+  /// What [overlaid] was asked to draw.
+  final drawn = <({List<HudLayerSource> layers, Waypoint? waypoint})>[];
+
+  @override
+  Future<RgbImage?> frameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  ) async {
+    framesOf.add(path);
+    return RgbImage(width, height, Uint8List(width * height * 3));
+  }
+
+  /// The videos [frameAt] was asked for.
+  final framesOf = <String>[];
   final ran = <OverlayFolderSettings>[];
 
   @override

@@ -43,13 +43,13 @@ const _red = (255, 0, 0);
 
 /// The pages, each with its variants (none: the page itself).
 const _pages = <String, List<String?>>{
-  'main': ['single_tank', 'sidemount'],
-  'detail': ['single_tank', 'sidemount'],
-  'info': [null],
-  'depth_chart': [null],
-  'bottom_timer': [null],
+  'main': ['no_tank', 'single_tank', 'sidemount'],
+  'detail': ['no_tank', 'single_tank', 'sidemount'],
+  'info': ['no_tank', 'single_tank'],
+  'depth_chart': ['no_tank', 'single_tank'],
+  'bottom_timer': ['no_tank', 'single_tank'],
   'ccr_main': [null],
-  'ccr_detail': [null],
+  'ccr_detail': ['no_tank', 'tanks'],
 };
 
 void main() {
@@ -67,12 +67,17 @@ void main() {
     ),
   );
 
+  // A page with tank setups, opened without one, is opened as a picker
+  // opens it: with its tanks (spec §10.259).
   Map<String, dynamic> layoutOf(String page, [String? variant]) {
+    final variants =
+        (tree.page('halcyon', 'symbios', page)!['variants'] as List<dynamic>)
+            .cast<String>();
     final path = tree.resolveState(
       'halcyon',
       'symbios',
       page,
-      variant: variant,
+      variant: variant ?? defaultVariant(variants),
     )!;
     return stripVariantMarkers(
       loadLayoutFile(

@@ -1,0 +1,6 @@
+{
+  "base": "../normal.json",
+  "remove": [
+    "tank_bar"
+  ]
+}

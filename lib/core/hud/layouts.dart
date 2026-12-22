@@ -43,15 +43,32 @@ const List<String> layoutSuffixes = ['.zip', '.json'];
 const List<String> variantOrder = [
   'no_tank',
   'single_tank',
+  'tanks',
   'sidemount',
   'multi_tank',
 ];
 const Map<String, String> variantLabels = {
   'no_tank': 'No tank',
   'single_tank': 'Single tank',
+  // A rebreather page's tank pods, the diluent's and the oxygen's, beside
+  // its No tank (owner, 2026-12-22; spec §10.259).
+  'tanks': 'With tanks',
   'sidemount': 'Sidemount',
   'multi_tank': 'Multi-tank',
 };
+
+/// The variant a picker starts on when the dive does not say: a single
+/// tank, else the page with its tanks, else the first that has tanks, so
+/// that No tank, listed first, is only had by choice or from the dive.
+String? defaultVariant(List<String> variants) {
+  for (final v in const ['single_tank', 'tanks']) {
+    if (variants.contains(v)) {
+      return v;
+    }
+  }
+  return variants.where((v) => v != 'no_tank').firstOrNull ??
+      variants.firstOrNull;
+}
 
 List<String> sortVariants(Iterable<String> names) {
   final all = names.toList();

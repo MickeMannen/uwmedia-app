@@ -53,8 +53,8 @@ numbers in it, each in the screen layouts listed:
 | Suunto Nautic | main, NDL / TTS with ppO2 / MOD |
 | TUSA TC1 (IQ1301) | normal, simple |
 | TUSA DC Solar Link (IQ1204) | basic display |
-| Halcyon Symbios Handset | main, detailed, info, depth chart, bottom timer, CCR main, CCR detailed |
-| Halcyon Symbios HUD | main, info, CCR main, CCR simplified |
+| Halcyon Symbios Handset | main, detailed, info, depth chart, bottom timer, CCR main, CCR detailed; each with or without tank pods |
+| Halcyon Symbios HUD | main, info, CCR main, CCR simplified, see-through; with or without tank pods |
 | AP Diving 2020VISION Colour Display (Inspiration, Evolution) | dive screen, oxygen exposure |
 
 Beside them come plain overlays that fit any computer: depth and

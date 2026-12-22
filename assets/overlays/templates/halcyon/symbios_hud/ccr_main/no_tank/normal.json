@@ -1,0 +1,11 @@
+{
+  "base": "../normal.json",
+  "remove": [
+    "label_dil",
+    "label_dil_unit",
+    "dil_pressure",
+    "o2_pressure",
+    "dil_bar",
+    "o2_bar"
+  ]
+}

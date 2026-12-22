@@ -4,6 +4,17 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.7] - 2026-12-22
+
+### Added
+
+- Color, Overlay Generator: each overlay has a Picture transparency chip for the dive computer's picture behind the readings; a tap opens a slider in 5 % steps, from 0 % (solid, as before) to 100 % (only the readings on the photo or video). In the Overlay Generator the slider has a preview of the overlay over a frame of your footage, water or see-through squares, and it needs a transparent output (ProRes 4444 or PNG sequence). A dive computer page starts at the transparency chosen for it last, on either page. On the Halcyon Symbios HUD, 0 % is the display's black square.
+- Overlays: "No tank" for every Halcyon Symbios page that shows a tank pressure, on the Handset and the HUD, for diving without tank pods. The rebreather screens, the bottom timer, the depth chart and the info screen get "With tanks" beside it. The Overlay Designer picks No tank by itself for a log without tank pressures.
+
+### Changed
+
+- Color, Overlay Generator: the list of overlays names each one short, by model and page ("Symbios HUD · CCR Main Screen"), with the tank setup when it is not the usual one, so a row fits a phone's width.
+
 ## [0.3.6] - 2026-12-22
 
 ### Added

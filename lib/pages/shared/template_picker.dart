@@ -66,6 +66,34 @@ class TemplatePicker extends ChangeNotifier {
   /// Why the last pick gave no layout; empty otherwise.
   String error = '';
 
+  /// The picked page as a list names it, short enough for a phone's
+  /// line (owner, 2026-12-22; spec §10.260): the computer's model, the
+  /// page, and the tank setup when it is not the one a picker starts on:
+  /// "Symbios HUD · CCR Main Screen", "Perdix 2 · Main · Sidemount". A
+  /// model that is no name alone ("mk3i") keeps its maker before it.
+  String get shortLabel {
+    final manifest = _computer == null ? null : _computers[_computer];
+    final model = '${manifest?['model'] ?? ''}'.trim();
+    final maker = '${manifest?['manufacturer'] ?? ''}'.trim();
+    final computer = model.isEmpty
+        ? prettifyKey(_computer ?? '')
+        : model[0] != model[0].toUpperCase() && maker.isNotEmpty
+        ? '$maker $model'
+        : model;
+    final entry = _pages.where((p) => p['id'] == _page).firstOrNull;
+    final variants = [
+      for (final v in (entry?['variants'] as List<dynamic>?) ?? const [])
+        if (v is String) v,
+    ];
+    final variant = _variant;
+    return [
+      computer,
+      if (entry != null) pageDisplayName(entry),
+      if (variant != null && variant != defaultVariant(variants))
+        variantDisplayName(variant),
+    ].join(' · ');
+  }
+
   Choices get brandChoices => {
     for (final key in templates.brands.keys.toList()..sort())
       prettifyKey(key): key,
@@ -110,9 +138,7 @@ class TemplatePicker extends ChangeNotifier {
   void _pickVariant() {
     final variants = _variants;
     if (!variants.contains(_variant)) {
-      _variant = variants.contains('single_tank')
-          ? 'single_tank'
-          : variants.firstOrNull;
+      _variant = defaultVariant(variants);
     }
   }
 

@@ -35,15 +35,27 @@ void main() {
     ),
   );
 
-  Map<String, dynamic> layoutOf(String page, [String? variant]) =>
-      stripVariantMarkers(
-        loadLayoutFile(
-          tree
-              .resolveState('halcyon', 'symbios_hud', page, variant: variant)!
-              .replaceFirst('bundled/', '$_assets/'),
-          (file) => File(file).readAsStringSync(),
-        ),
-      );
+  // A page with tank setups, opened without one, is opened as a picker
+  // opens it: with its tanks (spec §10.259).
+  Map<String, dynamic> layoutOf(String page, [String? variant]) {
+    final variants =
+        (tree.page('halcyon', 'symbios_hud', page)!['variants']
+                as List<dynamic>)
+            .cast<String>();
+    return stripVariantMarkers(
+      loadLayoutFile(
+        tree
+            .resolveState(
+              'halcyon',
+              'symbios_hud',
+              page,
+              variant: variant ?? defaultVariant(variants),
+            )!
+            .replaceFirst('bundled/', '$_assets/'),
+        (file) => File(file).readAsStringSync(),
+      ),
+    );
+  }
 
   List<T> all<T extends HudOp>(List<HudOp> ops) => [
     for (final op in ops)

@@ -1,0 +1,64 @@
+{
+  "base": "../normal.json",
+  "linked_elements": [
+    {
+      "id": "gasmix",
+      "field": "gasmix",
+      "rel_x": 0.275,
+      "rel_y": 0.57647,
+      "color": "#FFFFFF",
+      "font_size": 60,
+      "font_family": "Roboto Condensed",
+      "font_weight": "regular",
+      "align": "center",
+      "valign": "bottom",
+      "scale": 1.0,
+      "uppercase": true,
+      "max_width": 170
+    },
+    {
+      "id": "label_asc",
+      "field": "custom:ASC",
+      "rel_x": 0.645,
+      "rel_y": 0.61618,
+      "color": "#0000FF",
+      "font_size": 30,
+      "font_family": "Roboto Condensed",
+      "font_weight": "regular",
+      "align": "center",
+      "valign": "top",
+      "scale": 1.0
+    },
+    {
+      "id": "ascent",
+      "field": "ascent_rate_value",
+      "rel_x": 0.645,
+      "rel_y": 0.79853,
+      "color": "#FFFFFF",
+      "font_size": 84,
+      "font_family": "Roboto Condensed",
+      "font_weight": "regular",
+      "align": "center",
+      "valign": "bottom",
+      "scale": 1.0
+    },
+    {
+      "id": "ascent_bar",
+      "field": "ascent_rate",
+      "type": "segment_bar",
+      "rel_x": 0.724,
+      "rel_y": 0.17353,
+      "width": 8,
+      "height": 437,
+      "segments": 1,
+      "segment_gap": 0,
+      "range_min": 0,
+      "range_max": 18,
+      "step": false,
+      "color": "#FFFFFF",
+      "track_color": "#000000",
+      "scale": 1.0,
+      "label": "Ascent speed, 0 to 18 m/min, beside the right scale (manual p.20)"
+    }
+  ]
+}

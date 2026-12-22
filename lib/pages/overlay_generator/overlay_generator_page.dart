@@ -5,25 +5,31 @@
 library;
 
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/color_engine.dart' show RgbImage;
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/overlay_batch.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/engine/keep_awake.dart';
 import 'package:uwmedia_app/engine/media_library.dart';
+import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
+import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_controller.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
 import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
+import 'package:uwmedia_app/pages/shared/overlay_transparency_chip.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
@@ -84,6 +90,26 @@ class DesktopOverlayGeneratorEngine implements OverlayGeneratorEngine {
 
   @override
   Future<void> stop() async => _batch?.stop();
+
+  @override
+  Future<ui.Image> overlaid(
+    ui.Image base,
+    List<HudLayerSource> layers,
+    Waypoint? waypoint,
+    List<Waypoint>? waypoints,
+  ) => PhotoRun(
+    renderer: kit.renderer,
+    painter: kit.painter,
+    units: normalizeUnits(services.config.settings()['units']),
+  ).overlaid(base, layers, waypoint, waypoints);
+
+  @override
+  Future<RgbImage?> frameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  ) => tools.ffmpeg.frameAt(path, seconds, width: width, height: height);
 }
 
 /// The page's file dialogs, so that a test can answer for them.
@@ -670,6 +696,29 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
                     ListTile(
                       dense: true,
                       title: Text(overlay.label),
+                      // How transparent the computer's picture is behind
+                      // the readings (spec §10.260).
+                      trailing: c.hasBackground(i)
+                          ? OverlayTransparencyChip(
+                              title: overlay.label,
+                              value: c.backgroundOf(i),
+                              onTry: (v) => c.previewOverlayBackground(i, v),
+                              // The page has no picture of its own: one
+                              // to judge by (spec §10.260).
+                              above: OverlayPreview(controller: c, index: i),
+                              // A video on black has nothing to see
+                              // through: the pick is greyed out there.
+                              onPick: running || !c.outputHasAlpha
+                                  ? null
+                                  : (v) => c.setOverlayBackground(i, v),
+                              why: c.outputHasAlpha
+                                  ? null
+                                  : 'Picture transparency needs a '
+                                        'transparent output: ProRes 4444 or '
+                                        'a PNG sequence. A video on black '
+                                        'has nothing to see through.',
+                            )
+                          : null,
                       selected: i == _row,
                       selectedColor: accent,
                       onTap: () => setState(() => _row = i),
@@ -679,6 +728,14 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
             ),
           ),
         ),
+        if (!c.outputHasAlpha &&
+            [for (var i = 0; i < c.overlays.length; i++) i]
+                .any(c.hasBackground))
+          const MutedText(
+            'Picture transparency needs a transparent output (ProRes 4444 '
+            'or a PNG sequence): a video on black has nothing to see '
+            'through.',
+          ),
         Row(
           spacing: 8,
           children: [
@@ -782,4 +839,121 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
       ),
     );
   }
+}
+
+/// The overlay at [index] as it will look over footage, drawn again as its
+/// transparency or its backdrop changes (spec §10.260), with the choice of
+/// what it is drawn over.
+class OverlayPreview extends StatefulWidget {
+  const OverlayPreview({
+    required this.controller,
+    required this.index,
+    super.key,
+  });
+
+  final OverlayGeneratorController controller;
+  final int index;
+
+  @override
+  State<OverlayPreview> createState() => _OverlayPreviewState();
+}
+
+class _OverlayPreviewState extends State<OverlayPreview> {
+  ui.Image? _image;
+  bool _drawing = false;
+  bool _again = false;
+  bool _gone = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.previewTick.addListener(_draw);
+    _draw();
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    widget.controller.previewTick.removeListener(_draw);
+    _image?.dispose();
+    super.dispose();
+  }
+
+  // One drawing at a time, then once more with the newest.
+  Future<void> _draw() async {
+    _again = true;
+    if (_drawing) {
+      return;
+    }
+    _drawing = true;
+    try {
+      while (_again && !_gone) {
+        _again = false;
+        final image = await widget.controller.previewOf(widget.index);
+        if (_gone) {
+          image?.dispose();
+          return;
+        }
+        setState(() {
+          _image?.dispose();
+          _image = image;
+        });
+      }
+    } finally {
+      _drawing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final hasFootage = c.footageVideo != null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        AspectRatio(
+          aspectRatio:
+              OverlayGeneratorController.previewWidth /
+              OverlayGeneratorController.previewHeight,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: _image == null
+                ? const ColoredBox(color: Color(0xFF0F4C6B))
+                : RawImage(image: _image, fit: BoxFit.contain),
+          ),
+        ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            if (hasFootage) _choice(c, PreviewBackdrop.footage, 'Footage'),
+            _choice(c, PreviewBackdrop.water, 'Water'),
+            _choice(c, PreviewBackdrop.squares, 'Squares'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _choice(
+    OverlayGeneratorController c,
+    PreviewBackdrop backdrop,
+    String label,
+  ) => ChoiceChip(
+    label: Text(label),
+    tooltip: switch (backdrop) {
+      PreviewBackdrop.footage => 'A frame of the first video picked',
+      PreviewBackdrop.water => 'Blue-green water',
+      PreviewBackdrop.squares =>
+        'Squares, as a video editor shows what is see-through',
+    },
+    selected: c.backdrop == backdrop,
+    visualDensity: VisualDensity.compact,
+    onSelected: (_) {
+      c.setBackdrop(backdrop);
+      setState(() {});
+    },
+  );
 }

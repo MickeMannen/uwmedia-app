@@ -335,9 +335,28 @@ void main() {
       // (three pages, and one for one tank and for a sidemount pair), and
       // Garmin's three without a tank; the Mk3i's CCR (standard) is one
       // page here and Python's two, for one tank and a sidemount pair.
+      // Each Symbios page with a tank pressure has its No tank, and the
+      // ones that had no tank setup a second, with tanks: six on the
+      // Handset and three on the HUD (spec §10.259).
       expect(
         loaded,
-        115 + 2 + 6 * 2 + 3 + 4 + 2 + 3 + 2 * 2 + 2 + 1 + 2 + 3 + 2 + 3 - 1,
+        115 +
+            2 +
+            6 * 2 +
+            3 +
+            4 +
+            2 +
+            3 +
+            2 * 2 +
+            2 +
+            1 +
+            2 +
+            3 +
+            2 +
+            3 -
+            1 +
+            6 +
+            3,
       );
     });
 

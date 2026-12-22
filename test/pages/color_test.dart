@@ -803,6 +803,53 @@ void main() {
     });
   });
 
+  test('an overlay shows as much of its picture as chosen, and keeps it '
+      '(spec §10.260)', () async {
+    double opacityOf(String path) =>
+        ((jsonDecode(File(path).readAsStringSync())
+                    as Map<String, dynamic>)['hud_skin']
+                as Map<String, dynamic>)['opacity']
+            as double;
+    final c = controller();
+    c.picker
+      ..selectBrand('garmin')
+      ..selectComputer('mk3i')
+      ..selectPage('main');
+    expect(await c.addPickedOverlay(), isTrue);
+    final path = c.overlays.single.layoutPath;
+    final full = opacityOf(path);
+    await c.setOverlayBackground(0, 0.5);
+    expect(c.overlays.single.background, 0.5);
+    expect(opacityOf(path), closeTo(full / 2, 1e-9));
+    await c.setOverlayBackground(0, 0);
+    expect(opacityOf(path), 0);
+    // While the slider moves: drawn, not yet kept.
+    c.previewOverlayBackground(0, 0.75);
+    expect(c.overlays.single.background, 0.75);
+    expect(opacityOf(path), closeTo(full * 0.75, 1e-9));
+    await c.setOverlayBackground(0, 0);
+    // The same page added again starts at it, as in the Overlay Generator.
+    await c.setOverlayBackground(0, 0.4);
+    expect(await c.addPickedOverlay(), isTrue);
+    expect(c.overlays.last.background, 0.4);
+    expect(opacityOf(c.overlays.last.layoutPath), closeTo(full * 0.4, 1e-9));
+    await c.removeOverlayAt(1);
+    await c.setOverlayBackground(0, 0);
+    c.dispose();
+
+    // Kept with the overlay; a copy made again from its page is faded
+    // once more.
+    var next = controller();
+    expect(next.overlays.single.background, 0);
+    next.dispose();
+    File(path).deleteSync();
+    next = controller();
+    await next.overlaysRestored;
+    expect(next.overlays.single.background, 0);
+    expect(opacityOf(next.overlays.single.layoutPath), 0);
+    next.dispose();
+  });
+
   test('the overlays are kept though their working copies are swept '
       '(spec §10.156)', () async {
     final c = controller();

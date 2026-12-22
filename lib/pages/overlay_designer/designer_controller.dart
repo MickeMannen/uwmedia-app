@@ -436,7 +436,9 @@ class DesignerController extends ChangeNotifier {
       _variant = null;
     } else {
       final resolved = _tankVariantOf(variants);
-      _variant = variants.contains(resolved) ? resolved : variants.first;
+      _variant = variants.contains(resolved)
+          ? resolved
+          : defaultVariant(variants);
     }
     await _loadSelectedTemplate();
   }
@@ -573,7 +575,9 @@ class DesignerController extends ChangeNotifier {
       _variant = ref.variant;
     } else {
       final resolved = _tankVariantOf(variants);
-      _variant = variants.contains(resolved) ? resolved : variants.first;
+      _variant = variants.contains(resolved)
+          ? resolved
+          : defaultVariant(variants);
     }
     await _loadSelectedTemplate();
     final doc = document;
@@ -3457,7 +3461,9 @@ class DesignerController extends ChangeNotifier {
       return;
     }
     final resolved = _tankVariantOf(variants);
-    final wanted = variants.contains(resolved) ? resolved : variants.first;
+    final wanted = variants.contains(resolved)
+        ? resolved
+        : defaultVariant(variants);
     if (wanted == _variant) {
       _afterBackgroundChanged();
       return;

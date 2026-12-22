@@ -7,6 +7,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,22 +16,54 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
+import 'package:uwmedia_app/core/color/color_engine.dart' show RgbImage;
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/desktop/overlay_batch.dart';
+import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_controller.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_page.dart';
 import 'package:uwmedia_app/pages/shared/logs_folder.dart';
+import 'package:uwmedia_app/pages/shared/overlay_transparency_memory.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
 import 'package:uwmedia_app/pages/shared/template_picker.dart';
 
 class FakeEngine implements OverlayGeneratorEngine {
+  @override
+  Future<ui.Image> overlaid(
+    ui.Image base,
+    List<HudLayerSource> layers,
+    Waypoint? waypoint,
+    List<Waypoint>? waypoints,
+  ) async {
+    drawn.add((layers: layers, waypoint: waypoint));
+    return base.clone();
+  }
+
+  /// What [overlaid] was asked to draw.
+  final drawn = <({List<HudLayerSource> layers, Waypoint? waypoint})>[];
+
+  @override
+  Future<RgbImage?> frameAt(
+    String path,
+    double seconds,
+    int width,
+    int height,
+  ) async {
+    framesOf.add(path);
+    return RgbImage(width, height, Uint8List(width * height * 3));
+  }
+
+  /// The videos [frameAt] was asked for.
+  final framesOf = <String>[];
+
   /// Each file's tags by its name; a file not here has none.
   final tagsOf = <String, MediaTags>{};
   final read = <String>[];
@@ -185,7 +219,23 @@ void main() {
       ..picker.selectComputer('mk3i')
       ..picker.selectPage('main');
     await c.addOverlay();
-    expect(c.overlays.single.label, 'garmin mk3i main single tank');
+    expect(c.overlays.single.label, 'Garmin mk3i · Main Screen');
+    // A list's name is short (spec §10.260): the model and the page, and
+    // the tank setup when it is not the one a picker starts on.
+    c.picker.selectVariant('no_tank');
+    expect(c.picker.shortLabel, 'Garmin mk3i · Main Screen · No tank');
+    c
+      ..selectBrand('halcyon')
+      ..picker.selectComputer('symbios_hud')
+      ..picker.selectPage('ccr_main');
+    // No tank stays picked where the page has it too.
+    expect(c.picker.shortLabel, 'Symbios HUD · CCR Main Screen · No tank');
+    c.picker.selectVariant('tanks');
+    expect(c.picker.shortLabel, 'Symbios HUD · CCR Main Screen');
+    c
+      ..selectBrand('garmin')
+      ..picker.selectComputer('mk3i')
+      ..picker.selectPage('main');
     expect(File(c.overlays.single.layoutPath).existsSync(), isTrue);
     // The copy is drawn at the watch's real size beside the other
     // computers (spec §10.100): its picture, 692 wide, is 62 mm where a
@@ -231,6 +281,113 @@ void main() {
       ..removeOverlayAt(0);
     expect(c.overlays.single.label, 'Reef cam');
     c.dispose();
+  });
+
+  test('an overlay shows as much of its picture as chosen, and keeps it '
+      '(spec §10.260)', () async {
+    double opacityOf(String path) =>
+        ((jsonDecode(File(path).readAsStringSync())
+                    as Map<String, dynamic>)['hud_skin']
+                as Map<String, dynamic>)['opacity']
+            as double;
+    final c = controller();
+    c
+      ..selectBrand('garmin')
+      ..picker.selectComputer('mk3i')
+      ..picker.selectPage('main');
+    await c.addOverlay();
+    expect(c.hasBackground(0), isTrue);
+    expect(c.backgroundOf(0), 1);
+    final full = opacityOf(c.overlays.single.layoutPath);
+    c.setOverlayBackground(0, 0.25);
+    expect(c.backgroundOf(0), 0.25);
+    expect(opacityOf(c.overlays.single.layoutPath), closeTo(full / 4, 1e-9));
+    // A layout file of the user's is never changed.
+    c
+      ..selectBrand(layoutCustom)
+      ..customPathText = '/my/Reef cam.json';
+    await c.addOverlay();
+    expect(c.hasBackground(1), isFalse);
+    // A video on black has nothing to see through; the others have.
+    expect(c.outputHasAlpha, isTrue);
+    c.outputFormat = 'Video on black (HEVC .mp4)';
+    expect(c.outputHasAlpha, isFalse);
+    c.outputFormat = 'PNG sequence (folder of frames with alpha)';
+    expect(c.outputHasAlpha, isTrue);
+    c.dispose();
+
+    // The next start makes the copy again from its page, faded as before.
+    final next = controller();
+    await next.overlaysRestored;
+    expect(next.backgroundOf(0), 0.25);
+    expect(opacityOf(next.overlays.first.layoutPath), closeTo(full / 4, 1e-9));
+    next.dispose();
+  });
+
+  test('a page starts at the transparency chosen last for it, here or on '
+      'the Color page (spec §10.260)', () async {
+    final c = controller();
+    c
+      ..selectBrand('garmin')
+      ..picker.selectComputer('mk3i')
+      ..picker.selectPage('main');
+    await c.addOverlay();
+    expect(c.backgroundOf(0), 1);
+    c.setOverlayBackground(0, 0.6);
+    // The same page again starts there; another page as its own.
+    await c.addOverlay();
+    expect(c.backgroundOf(1), 0.6);
+    c.picker.selectPage('standard');
+    await c.addOverlay();
+    expect(c.backgroundOf(2), 1);
+    // What the Color page keeps is the same field.
+    expect(
+      rememberedBackground(config, {
+        'brand': 'garmin',
+        'computer': 'mk3i',
+        'page': 'main',
+      }),
+      0.6,
+    );
+    c.dispose();
+  });
+
+  testWidgets('the preview draws the overlay over water, squares or the '
+      'footage (spec §10.260)', (t) async {
+    await t.runAsync(() async {
+      final video = File(p.join(tmp.path, 'GX010001.MP4'))
+        ..writeAsBytesSync([0]);
+      final c = controller();
+      c
+        ..selectBrand('garmin')
+        ..picker.selectComputer('mk3i')
+        ..picker.selectPage('main');
+      await c.addOverlay();
+      // No video: no footage, water first.
+      expect(c.footageVideo, isNull);
+      expect(c.backdrop, PreviewBackdrop.water);
+      final image = await c.previewOf(0);
+      expect(image!.width, OverlayGeneratorController.previewWidth);
+      image.dispose();
+      // The overlay, in the middle, with the readings of the made-up dive.
+      final drawn = engine.drawn.single;
+      final placement = drawn.layers.single.placement!;
+      expect(placement.x, greaterThan(0));
+      expect(placement.y, greaterThanOrEqualTo(0));
+      expect(drawn.waypoint!.depth, greaterThan(0));
+      // A video in the source: a frame of it.
+      c.sourceText = tmp.path;
+      expect(c.footageVideo, video.path);
+      c.setBackdrop(PreviewBackdrop.footage);
+      (await c.previewOf(0))!.dispose();
+      expect(engine.framesOf, [video.path]);
+      // Kept for the next start.
+      c.setBackdrop(PreviewBackdrop.squares);
+      c.dispose();
+      final next = controller();
+      expect(next.backdrop, PreviewBackdrop.squares);
+      next.dispose();
+    });
   });
 
   test('the picker stays where it stands (spec §10.162)', () async {
@@ -301,7 +458,7 @@ void main() {
     await c.addOverlay();
     final labels = [for (final overlay in c.overlays) overlay.label];
     expect(labels, hasLength(3));
-    expect(labels.first, 'garmin mk3i main single tank');
+    expect(labels.first, 'Garmin mk3i · Main Screen');
     expect(labels[1], 'Reef cam');
     final first = c.overlays.first.layoutPath;
     final scaled = File(first).readAsStringSync();

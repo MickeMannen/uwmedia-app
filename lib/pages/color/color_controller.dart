@@ -54,6 +54,8 @@ import 'package:uwmedia_app/engine/desktop/ffmpeg_tools.dart';
 import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
 import 'package:uwmedia_app/engine/mobile_video_run.dart';
+import 'package:uwmedia_app/engine/overlay_background_file.dart'
+    show setOverlayBackgroundFile;
 import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
@@ -61,6 +63,7 @@ import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color_tuning/color_tuning_controller.dart'
     show correctedSample, previewShader, sampleFilter;
+import 'package:uwmedia_app/pages/shared/overlay_transparency_memory.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/source_dates.dart';
 import 'package:uwmedia_app/pages/shared/template_picker.dart';
@@ -195,6 +198,7 @@ class PlacedOverlay {
     this.x = 0,
     this.y = 0,
     this.scale = 1,
+    this.background = 1,
   });
 
   final int id;
@@ -204,6 +208,11 @@ class PlacedOverlay {
   double x;
   double y;
   double scale;
+
+  /// How much of the dive computer's picture shows, 0 to 1 (spec
+  /// §10.260); written into the working copy, which only a template
+  /// page's overlay ([choice]) has.
+  double background;
 
   OverlayInstance get instance =>
       OverlayInstance(layoutPath: layoutPath, x: x, y: y, scale: scale);
@@ -540,18 +549,28 @@ class ColorController extends ChangeNotifier
         : null;
   }
 
-  PlacedOverlay _keptOverlay(Map<String, dynamic> entry, String path) =>
-      PlacedOverlay(
-        id: _nextId++,
-        layoutPath: path,
-        label: entry['label'] is String
-            ? entry['label'] as String
-            : p.basenameWithoutExtension(path),
-        choice: _keptChoice(entry),
-        x: entry['x'] is num ? (entry['x'] as num).toDouble() : 0,
-        y: entry['y'] is num ? (entry['y'] as num).toDouble() : 0,
-        scale: entry['scale'] is num ? (entry['scale'] as num).toDouble() : 1,
-      );
+  PlacedOverlay _keptOverlay(Map<String, dynamic> entry, String path) {
+    final placed = PlacedOverlay(
+      id: _nextId++,
+      layoutPath: path,
+      label: entry['label'] is String
+          ? entry['label'] as String
+          : p.basenameWithoutExtension(path),
+      choice: _keptChoice(entry),
+      x: entry['x'] is num ? (entry['x'] as num).toDouble() : 0,
+      y: entry['y'] is num ? (entry['y'] as num).toDouble() : 0,
+      scale: entry['scale'] is num ? (entry['scale'] as num).toDouble() : 1,
+    );
+    // A copy made again from its page has the page's own background:
+    // the one chosen is written into it once more.
+    final background = entry['background'];
+    if (background is num &&
+        placed.choice != null &&
+        setOverlayBackgroundFile(path, background.toDouble())) {
+      placed.background = background.toDouble().clamp(0.0, 1.0);
+    }
+    return placed;
+  }
 
   // The kept overlays in their order, each working copy that is gone
   // made again; one whose template page is gone too is passed over. The
@@ -594,8 +613,69 @@ class ColorController extends ChangeNotifier
         'x': o.x,
         'y': o.y,
         'scale': o.scale,
+        if (o.background != 1) 'background': o.background,
       },
   ]);
+
+  /// [background] tried on the overlay at [index] while its slider is
+  /// moved (owner on the Mac, 2026-12-22: drawn again only when let go):
+  /// written into the working copy and drawn, one drawing at a time and
+  /// then once more with the newest, as a dragged overlay is; kept by
+  /// [setOverlayBackground] when the slider is let go.
+  void previewOverlayBackground(int index, double background) {
+    if (index < 0 || index >= overlays.length) {
+      return;
+    }
+    final overlay = overlays[index];
+    if (overlay.choice == null ||
+        !setOverlayBackgroundFile(overlay.layoutPath, background)) {
+      return;
+    }
+    overlay.background = background;
+    _layouts.remove(overlay.layoutPath);
+    notifyListeners();
+    unawaited(_composeNewest());
+  }
+
+  bool _composingNewest = false;
+  bool _newestWanted = false;
+
+  Future<void> _composeNewest() async {
+    _newestWanted = true;
+    if (_composingNewest) {
+      return;
+    }
+    _composingNewest = true;
+    try {
+      while (_newestWanted && !_disposed) {
+        _newestWanted = false;
+        await _compose();
+      }
+    } finally {
+      _composingNewest = false;
+    }
+  }
+
+  /// Shows [background] (0 to 1) of the picture of the overlay at [index]
+  /// behind its readings (spec §10.260). Only an overlay of a template
+  /// page has it: its working copy is the app's own to change.
+  Future<void> setOverlayBackground(int index, double background) async {
+    if (index < 0 || index >= overlays.length) {
+      return;
+    }
+    final overlay = overlays[index];
+    if (overlay.choice == null ||
+        !setOverlayBackgroundFile(overlay.layoutPath, background)) {
+      return;
+    }
+    overlay.background = background;
+    _layouts.remove(overlay.layoutPath);
+    _persistOverlays();
+    // Where the same page starts next, here and in the Overlay Generator.
+    rememberBackground(config, overlay.choice, background);
+    notifyListeners();
+    await _compose();
+  }
 
   /// Without [remember] the source is for this session only (a working
   /// folder of what was picked in Photos, gone at the next start), and the
@@ -4023,16 +4103,25 @@ class ColorController extends ChangeNotifier
       skinSize: skinSize,
     );
     final seedH = _viewH == 0 ? 0.0 : (box.$4 - box.$2) / _viewH.toInt();
+    // The transparency chosen last for this page, here or in the Overlay
+    // Generator (spec §10.260).
+    final remembered = rememberedBackground(config, picker.choice);
+    final background =
+        remembered != null &&
+            remembered < 1 &&
+            setOverlayBackgroundFile(layoutPath, remembered)
+        ? remembered
+        : 1.0;
+    _layouts.remove(layoutPath);
     overlays.add(
       PlacedOverlay(
         id: _nextId++,
         layoutPath: layoutPath,
-        label:
-            '${manifest['manufacturer'] ?? picked.brand} '
-            '${manifest['model'] ?? picked.computer} - ${picked.page['name']}',
+        label: picker.shortLabel,
         choice: picker.choice,
         y: math.max(0, 1 - seedH),
         scale: scale,
+        background: background,
       ),
     );
     _persistOverlays();
