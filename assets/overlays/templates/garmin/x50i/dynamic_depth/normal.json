@@ -134,7 +134,8 @@
         "font_family": "Roboto Condensed",
         "scale": 1.0,
         "font_weight": "bold",
-        "value_format": "m:ss"
+        "value_format": "m:ss",
+        "max_width": 194
       },
       {
         "id": "gasmix",

@@ -54,7 +54,8 @@
         "value_format": "minutes",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 127
       },
       {
         "field": "custom:STOP",
@@ -82,7 +83,8 @@
         ],
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 143
       },
       {
         "field": "custom:TIME",
@@ -114,47 +116,27 @@
         "align": "right"
       },
       {
-        "field": "custom:T1",
+        "field": "custom:DilPO2",
         "rel_x": 0.1434,
         "rel_y": 0.4602,
         "color": "#00ADED",
         "font_size": 60,
         "scale": 1.0,
         "font_family": "Roboto Condensed",
-        "valign": "bottom"
+        "valign": "bottom",
+        "label": "Left slot on CC: DilPO2, as the internal-setpoint example of the Petrel 3 Technical manual Rev B p.12 (owner, 2026-12-22: no T1, a single tank's pressure, on a rebreather)"
       },
       {
-        "field": "primary_tank_pressure",
-        "type": "tank_icon",
-        "rel_x": 0.2265,
-        "rel_y": 0.4028,
-        "width": 19,
-        "height": 40,
-        "corner_radius": 2,
-        "style": "segments",
-        "segments": 5,
-        "segment_gap": 4,
-        "full_bar": 200,
-        "outline_color": "#9A9A9A",
-        "outline_width": 2,
-        "outline_gap": 3
-      },
-      {
-        "field": "primary_tank_pressure",
+        "field": "diluent_po2",
         "rel_x": 0.1421,
         "rel_y": 0.6052,
         "color": "#FFFFFF",
         "font_size": 128,
         "scale": 1.0,
-        "unit_suffix": true,
-        "unit_dx": 0.0,
-        "box_pad": 0.04,
-        "unit_color": "#00ADED",
-        "max_width": 175,
+        "value_format": "decimal2_no_lead",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "unit_orientation": "stacked",
-        "unit_span": "digits"
+        "max_width": 160
       },
       {
         "field": "custom:PPO2",
@@ -224,7 +206,8 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 131
       },
       {
         "field": "custom:%",
@@ -302,7 +285,8 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 132
       },
       {
         "field": "custom:TTS",
@@ -325,6 +309,7 @@
         "align": "right",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
+        "max_width": 132,
         "value_format": "minutes"
       },
       {

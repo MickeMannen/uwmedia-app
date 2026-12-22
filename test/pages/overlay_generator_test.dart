@@ -92,9 +92,12 @@ class FakeEngine implements OverlayGeneratorEngine {
     bool hwAccel = true,
     void Function(double percent)? onProgress,
     void Function(String line)? onMessage,
+    void Function(String step)? onStep,
   }) async {
     logRuns.add((logPath, layoutPath, look));
     onProgress?.call(40);
+    seen.add(watch!.currentProgressText);
+    onStep?.call("Writing the dive's date into the video…");
     seen.add(watch!.currentProgressText);
     return p.join(output, 'dive_x.mov');
   }
@@ -492,7 +495,11 @@ void main() {
     c.logFileText = log.path;
     await c.startOrStop();
     expect(engine.logRuns.single.$1, log.path);
-    expect(engine.seen.single, 'Rendering dive.fit - 40 %');
+    // After the render, the step after it (spec §10.256).
+    expect(engine.seen, [
+      'Rendering dive.fit - 40 %',
+      "Writing the dive's date into the video…",
+    ]);
     expect(c.statusText, 'Done');
 
     c

@@ -37,7 +37,7 @@
     {
       "id": "temp",
       "field": "temp",
-      "rel_x": 0.7388,
+      "rel_x": 0.7825,
       "rel_y": 0.7049,
       "color": "#FFFFFF",
       "font_size": 56,
@@ -49,7 +49,8 @@
       "unit_color": "#00ADED",
       "value_format": "integer",
       "font_family": "Roboto Condensed",
-      "align": "right"
+      "align": "right",
+      "align_unit": true
     },
     {
       "id": "time_of_day",

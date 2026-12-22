@@ -104,7 +104,8 @@
         "depth_font": "label",
         "depth_unit": "m",
         "label": "Stop / deco (↑ceiling + timer)",
-        "timer_format": "m:ss"
+        "timer_format": "m:ss",
+        "max_width": 180
       },
       {
         "id": "dive_time",
@@ -115,7 +116,8 @@
         "font_size": 101,
         "scale": 1.0,
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.33
+        "small_suffix_scale": 0.33,
+        "max_width": 193
       },
       {
         "id": "notice",

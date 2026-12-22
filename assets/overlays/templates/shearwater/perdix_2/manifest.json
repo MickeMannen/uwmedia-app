@@ -12,7 +12,7 @@
     },
     {
       "id": "cc",
-      "name": "CC (setpoint)",
+      "name": "CCR (setpoint)",
       "dive": "ccr"
     },
     {
@@ -62,7 +62,7 @@
     "assumed": [
       "Deco Clear counter look on the main page (green CLEAR, m:ss): no figure in the recreational manual",
       "Notices stay 10 s: the device keeps them until a button press",
-      "CC page: the Perdix 2's CC/BO mode is in its Technical Modes manual, which is not on hand - drawn as the Petrel 3's internal-setpoint screen (Technical manual Rev B p.10: the setpoint in the centre position, no title; CC / BO label, BO yellow, p.14), PPO2 there on a bailout as the Perdix 3 shows it",
+      "CC page: the Perdix 2's CC/BO mode is in its Technical Modes manual, which is not on hand - drawn as the Petrel 3's internal-setpoint screen (Technical manual Rev B p.10: the setpoint in the centre position, no title; CC / BO label, BO yellow, p.14), PPO2 there on a bailout as the Perdix 3 shows it; DilPO2 in the left slot, as that page's example (p.12), where T1 stood (owner, 2026-12-22: a rebreather has no single tank's pressure)",
       "Info and gauge positions measured from the manual's figures and set on the main page's skin",
       "Gauge STOPWATCH shows the dive time: a log records no stopwatch start or reset",
       "Info screens are shown in full, without the 10 s timeout; the date and clock are the log's own time (24 h)",

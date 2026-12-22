@@ -54,7 +54,8 @@
         "value_format": "minutes",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 127
       },
       {
         "field": "custom:STOP",
@@ -82,7 +83,8 @@
         ],
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 143
       },
       {
         "field": "custom:TIME",
@@ -197,7 +199,8 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 131
       },
       {
         "field": "custom:%",
@@ -275,7 +278,8 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 132
       },
       {
         "field": "custom:TTS",
@@ -298,6 +302,7 @@
         "align": "right",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
+        "max_width": 132,
         "value_format": "minutes"
       },
       {

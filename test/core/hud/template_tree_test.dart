@@ -20,6 +20,9 @@ const _assets = 'assets/overlays/templates';
 /// 2020VISION Colour Display).
 const ownTemplates = [
   'ap_diving/',
+  'garmin/mk3i/main/no_tank/',
+  'garmin/mk3i/standard/no_tank/',
+  'garmin/x50i/main/no_tank/',
   'generic/simple/',
   'generic/depth_meter/',
   'generic/dive_profile/deco_live/',
@@ -51,6 +54,15 @@ TemplateFolder bundledFolder({bool asPython = false}) {
   final python = {
     for (final file in files) _movedToPython[file] ?? file: file,
     ..._pythonManifests.map((path, _) => MapEntry(path, path)),
+    for (final file in Directory(
+      pythonLayouts,
+    ).listSync(recursive: true).whereType<File>())
+      ...() {
+        final path = file.path
+            .substring(pythonLayouts.length + 1)
+            .replaceAll(r'\', '/');
+        return {path: path};
+      }(),
   };
   return ListedTemplateFolder('bundled', python.keys, (path) {
     final manifest = _pythonManifests[path];
@@ -58,10 +70,7 @@ TemplateFolder bundledFolder({bool asPython = false}) {
       return manifest;
     }
     final own = python[path]!;
-    return asPythonText(
-      '$_assets/$own',
-      File('$_assets/$own').readAsStringSync(),
-    );
+    return asPythonText('$_assets/$own', readAsPython('$_assets/$own'));
   });
 }
 
@@ -142,7 +151,12 @@ void main() {
       expect(x50i['manufacturer'], 'Garmin');
       expect(x50i['model'], 'x50i');
       final pages = pagesOf(x50i);
-      expect(pages['main']!['variants'], ['single_tank', 'sidemount']);
+      // Python has the two with a tank.
+      expect(pages['main']!['variants'], [
+        'no_tank',
+        'single_tank',
+        'sidemount',
+      ]);
       expect(pages['gases']!['variants'], isEmpty);
     });
 
@@ -317,8 +331,14 @@ void main() {
       // three TUSA pages, the four depth meters and the two strips, and
       // the Halcyon Symbios Handset's (three pages, two more for one
       // tank and for a sidemount pair, and two for a rebreather), the
-      // dive profile's Deco live and AP Diving's 2020VISION (two pages).
-      expect(loaded, 115 + 2 + 6 * 2 + 3 + 4 + 2 + 3 + 2 * 2 + 2 + 1 + 2);
+      // dive profile's Deco live and AP Diving's 2020VISION (two pages), and the Halcyon Symbios HUD's
+      // (three pages, and one for one tank and for a sidemount pair), and
+      // Garmin's three without a tank; the Mk3i's CCR (standard) is one
+      // page here and Python's two, for one tank and a sidemount pair.
+      expect(
+        loaded,
+        115 + 2 + 6 * 2 + 3 + 4 + 2 + 3 + 2 * 2 + 2 + 1 + 2 + 3 + 2 + 3 - 1,
+      );
     });
 
     test('a manifest that is not one is passed over', () {

@@ -53,7 +53,8 @@
         "align": "right",
         "valign": "bottom",
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.47
+        "small_suffix_scale": 0.47,
+        "max_width": 196
       },
       {
         "field": "state_badge",
@@ -132,7 +133,8 @@
         "valign": "bottom",
         "hide_when_notice": true,
         "align": "right",
-        "font_family": "Roboto Condensed"
+        "font_family": "Roboto Condensed",
+        "max_width": 117
       },
       {
         "id": "gf_pct",
@@ -169,7 +171,8 @@
         "valign": "bottom",
         "hide_when_notice": true,
         "align": "right",
-        "font_family": "Roboto Condensed"
+        "font_family": "Roboto Condensed",
+        "max_width": 117
       },
       {
         "id": "surf_gf_pct",

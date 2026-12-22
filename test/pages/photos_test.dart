@@ -131,6 +131,7 @@ class _OverlayEngine implements OverlayGeneratorEngine {
     bool hwAccel = true,
     void Function(double percent)? onProgress,
     void Function(String line)? onMessage,
+    void Function(String step)? onStep,
   }) async => '';
 
   @override

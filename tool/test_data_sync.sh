@@ -28,7 +28,9 @@ if [ ! -d test_data ]; then
     echo "No test_data/ here: nothing to copy."
     exit 0
 fi
-rsync -a --delete --exclude .DS_Store \
+# overlays/ holds pictures to look at (tool/overlay_sheets.dart); no test
+# reads them.
+rsync -a --delete --exclude .DS_Store --exclude /overlays \
     -e 'ssh -o BatchMode=yes -o ConnectTimeout=5' \
     test_data/ "$host:uwmedia_test_data/"
 echo "Test data on $host is up to date."

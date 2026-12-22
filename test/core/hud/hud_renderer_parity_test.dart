@@ -38,7 +38,9 @@ void main() {
   };
   // Python's graph cursor: the line and the dot at marker_size (§10.242).
   for (final renderer in renderers.values) {
-    renderer.pythonGraphCursor = true;
+    renderer
+      ..pythonGraphCursor = true
+      ..pythonCrowding = true;
   }
 
   final byTemplate = <String, List<Map<String, dynamic>>>{};
@@ -52,20 +54,30 @@ void main() {
   }
 
   test('the fixture covers every bundled page', () {
-    final pages = Directory('assets/overlays/templates')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('normal.json'))
-        // Forward slashes on Windows too.
-        .map(
-          (f) => f.parent.path.replaceAll(r'\', '/').split('templates/').last,
-        )
-        // This app's own overlays are not in the Python app, so not in
-        // its fixture either (simple_overlays_test.dart and
-        // tusa_overlays_test.dart have them, and
-        // halcyon_overlays_test.dart).
-        .where((page) => !isOwnTemplate('$page/'))
-        .toSet();
+    final pages =
+        Directory('assets/overlays/templates')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('normal.json'))
+            // Forward slashes on Windows too.
+            .map(
+              (f) =>
+                  f.parent.path.replaceAll(r'\', '/').split('templates/').last,
+            )
+            // This app's own overlays are not in the Python app, so not in
+            // its fixture either (simple_overlays_test.dart and
+            // tusa_overlays_test.dart have them, and
+            // halcyon_overlays_test.dart).
+            .where((page) => !isOwnTemplate('$page/'))
+            .toSet()
+          // The tank setups of Garmin's rebreather page only Python has
+          // (§10.254).
+          ..addAll(
+            [
+              'single_tank',
+              'sidemount',
+            ].map((setup) => 'garmin/mk3i/standard_cc/$setup'),
+          );
     // A page with variants has a shared base that is no page of its own.
     final bases = {
       for (final page in pages)

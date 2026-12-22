@@ -133,8 +133,8 @@ void main() {
     return null;
   }
 
-  test('one computer, seven pages; two of them for one tank or two', () {
-    expect(tree.brands['halcyon']!.keys.toSet(), {'symbios'});
+  test('the Handset, seven pages; two of them for one tank or two', () {
+    expect(tree.brands['halcyon']!.keys.toSet(), {'symbios', 'symbios_hud'});
     final manifest = tree.brands['halcyon']!['symbios']!;
     expect(manifest['manufacturer'], 'Halcyon');
     expect(manifest['model'], 'Symbios Handset');

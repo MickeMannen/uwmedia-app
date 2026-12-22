@@ -81,12 +81,7 @@ class RendererReference {
     template.whereType<String>().join('/'),
     () => asPython(
       template.whereType<String>().join('/'),
-      stripVariantMarkers(
-        loadLayoutFile(
-          templatePath(template),
-          (path) => File(path).readAsStringSync(),
-        ),
-      ),
+      stripVariantMarkers(loadLayoutFile(templatePath(template), readAsPython)),
     ),
   );
 
@@ -113,9 +108,6 @@ const templateDifferences = <String, Map<String, Map<String, (num, num)>>>{
     'primary_tank_pressure_icon': {'rel_y': (0.3092, 0.31409)},
     'secondary_tank_pressure_icon': {'rel_y': (0.3092, 0.31409)},
   },
-  'garmin/x50i/cc': {
-    'primary_tank_pressure_icon': {'rel_y': (0.3092, 0.31409)},
-  },
   // §10.102: the Perdix 2's and Perdix 3's Main with tanks, where texts
   // stood on each other or too close.
   'shearwater/perdix_2/main/sidemount': {
@@ -141,6 +133,51 @@ const templateDifferences = <String, Map<String, Map<String, (num, num)>>>{
   },
 };
 
+/// The `max_width`s that this app's templates have and Python's do not, for
+/// a dive time and a TTS over 99 minutes (§10.251): by the template's
+/// folder, whose variants have them too, and the element's field.
+const ownMaxWidths = <String, Map<String, int>>{
+  'garmin/x50i/cc': {'dive_time': 194, 'tts': 188},
+  'garmin/x50i/dynamic_depth': {'dive_time': 194},
+  'garmin/x50i/dynamic_depth_cc': {'dive_time': 194},
+  'garmin/x50i/gases': {'dive_time': 194},
+  'garmin/x50i/main': {'dive_time': 194, 'tts': 188},
+  'shearwater/perdix_2/cc': {'dive_time': 127, 'tts': 132},
+  'shearwater/perdix_2/info_ai': {'dive_time': 216},
+  'shearwater/perdix_2/info_battery': {'dive_time': 216},
+  'shearwater/perdix_2/info_date': {'dive_time': 216},
+  'shearwater/perdix_2/info_gf': {'dive_time': 216},
+  'shearwater/perdix_2/info_mod': {'dive_time': 216},
+  'shearwater/perdix_2/info_pressure': {'dive_time': 216},
+  'shearwater/perdix_2/info_temp': {'dive_time': 216},
+  'shearwater/perdix_2/main': {'dive_time': 216},
+  'shearwater/perdix_2/tec': {'dive_time': 127, 'tts': 132},
+  'shearwater/perdix_3/cc': {'dive_time': 121, 'tts': 148},
+  'shearwater/perdix_3/tec': {'dive_time': 121, 'tts': 148},
+  'shearwater/peregrine/info_ai': {'dive_time': 196},
+  'shearwater/peregrine/info_battery': {'dive_time': 196},
+  'shearwater/peregrine/info_date': {'dive_time': 196},
+  'shearwater/peregrine/info_gf': {'dive_time': 196},
+  'shearwater/peregrine/info_mod': {'dive_time': 196},
+  'shearwater/peregrine/info_pressure': {'dive_time': 196},
+  'shearwater/peregrine/info_temp': {'dive_time': 196},
+  'shearwater/peregrine/main': {'dive_time': 196},
+  'shearwater/peregrine/main_ai': {'dive_time': 196},
+  'shearwater/peregrine/mini': {'dive_time': 196},
+  'shearwater/petrel/cc': {'dive_time': 133},
+  'shearwater/petrel/cc_cells': {'dive_time': 133},
+  'shearwater/petrel/info_ai': {'dive_time': 213},
+  'shearwater/petrel/info_battery': {'dive_time': 213},
+  'shearwater/petrel/info_date': {'dive_time': 213},
+  'shearwater/petrel/info_gf': {'dive_time': 213},
+  'shearwater/petrel/info_mod': {'dive_time': 213},
+  'shearwater/petrel/info_pressure': {'dive_time': 213},
+  'shearwater/petrel/info_temp': {'dive_time': 213},
+  'shearwater/petrel/main': {'dive_time': 213},
+  'shearwater/petrel/tec': {'dive_time': 133},
+  'suunto/nautic/ndl_tts': {'tts': 59},
+};
+
 /// A path in the Python app's template tree ([pythonPath], with `/`) at its
 /// place in this app's (§10.241): the Deco page of Dive Profile was the page
 /// of Dive Profile Deco.
@@ -149,18 +186,75 @@ String ownTemplatePath(String pythonPath) => pythonPath.replaceFirst(
   'generic/dive_profile/deco/',
 );
 
+/// The Python app's layouts of the pages that this app made anew (§10.254:
+/// Garmin's rebreather pages, which have no tank pressure here), by their
+/// place in the templates' folder. The renderer and the designer are still
+/// compared with Python on them.
+const pythonLayouts = 'test/fixtures/python_layouts';
+
+/// [path] with `/` and without its `..`, which the system does not look up
+/// in a folder that is not there (a tank setup only Python has).
+String withoutParents(String path) {
+  final parts = <String>[];
+  for (final part in path.replaceAll(r'\', '/').split('/')) {
+    part == '..' ? parts.removeLast() : parts.add(part);
+  }
+  return parts.join('/');
+}
+
+/// The kept Python file for a path in the bundled templates, if any.
+File? pythonLayoutOf(String path) {
+  final at = withoutParents(path);
+  const root = 'assets/overlays/templates/';
+  final start = at.indexOf(root);
+  if (start < 0) {
+    return null;
+  }
+  final file = File('$pythonLayouts/${at.substring(start + root.length)}');
+  return file.existsSync() ? file : null;
+}
+
+/// The text of a bundled template file, or of Python's where it is kept.
+String readAsPython(String path) =>
+    (pythonLayoutOf(path) ?? File(path)).readAsStringSync();
+
 /// [layout] of the bundled [template] with Python's values in the places
 /// of [templateDifferences]. A difference the template no longer has
 /// throws: the list is then out of date.
 Map<String, dynamic> asPython(String template, Map<String, dynamic> layout) {
-  final differences = templateDifferences[template];
-  if (differences == null) {
+  if (pythonLayoutOf('assets/overlays/templates/$template/normal.json') !=
+      null) {
+    return layout;
+  }
+  final differences = templateDifferences[template] ?? const {};
+  final widths =
+      ownMaxWidths.entries
+          .where(
+            (e) =>
+                '$template/'.startsWith('${e.key}/') &&
+                pythonLayoutOf(
+                      'assets/overlays/templates/${e.key}/normal.json',
+                    ) ==
+                    null,
+          )
+          .firstOrNull
+          ?.value ??
+      const {};
+  if (differences.isEmpty && widths.isEmpty) {
     return layout;
   }
   final copy = jsonDecode(jsonEncode(layout)) as Map<String, dynamic>;
   final elements =
       (copy['hud_skin'] as Map<String, dynamic>)['linked_elements']
           as List<dynamic>;
+  for (final MapEntry(key: field, value: width) in widths.entries) {
+    final elem = elements.cast<Map<String, dynamic>>().singleWhere(
+      (e) => e['field'] == field && !e.containsKey('type'),
+    );
+    if (elem.remove('max_width') != width) {
+      throw StateError('$template: $field has no max_width of $width');
+    }
+  }
   for (final MapEntry(key: id, value: values) in differences.entries) {
     final elem = elements.singleWhere(
       (e) => (e as Map<String, dynamic>)['id'] == id,
@@ -179,6 +273,10 @@ Map<String, dynamic> asPython(String template, Map<String, dynamic> layout) {
 /// the places of [templateDifferences], for the tests that read the file
 /// itself. A difference the file no longer has throws.
 String asPythonText(String path, String text) {
+  final kept = pythonLayoutOf(path);
+  if (kept != null) {
+    return kept.readAsStringSync();
+  }
   final at = path.replaceAll(r'\', '/');
   // The Deco page of Dive Profile was Python's Dive Profile Deco
   // (§10.241); its layout named that model.
@@ -187,6 +285,21 @@ String asPythonText(String path, String text) {
       '"model": "Dive Profile"',
       '"model": "Dive Profile Deco"',
     );
+  }
+  for (final MapEntry(key: template, value: widths) in ownMaxWidths.entries) {
+    if (!at.endsWith('/templates/$template/normal.json')) {
+      continue;
+    }
+    for (final width in widths.values) {
+      // With the comma after it, or as an element's last key before it.
+      final place = RegExp(
+        '"max_width": $width,\\s*|,\\s*"max_width": $width(?!\\d)',
+      );
+      if (place.allMatches(text).length != 1) {
+        throw StateError('$template: not one max_width of $width');
+      }
+      text = text.replaceFirst(place, '');
+    }
   }
   for (final MapEntry(key: template, value: differences)
       in templateDifferences.entries) {

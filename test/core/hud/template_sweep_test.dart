@@ -472,7 +472,7 @@ void main() {
         glyphs: fixture['glyphs'] as Map<String, dynamic>,
       ),
       rules,
-    ),
+    )..pythonCrowding = true,
   );
   final own = HudDesigner(
     HudRenderer(
@@ -483,7 +483,7 @@ void main() {
         ),
       ),
       rules,
-    ),
+    )..pythonCrowding = true,
   );
   final known = fixture['known'] as Map<String, dynamic>;
   final pythonReports = fixture['reports'] as Map<String, dynamic>;
@@ -500,12 +500,22 @@ void main() {
   /// The port's report per "page@units" with the port's own fonts, made
   /// once for the parity test and the sweep.
   final ownReports = <String, _Report>{};
-  _Report ownReport(_Page page) {
+  // Of Python's layouts where this app has its own (§10.254).
+  final keptReports = <String, _Report>{};
+  _Report ownReport(_Page page, {bool asPython = false}) {
     final key = _pageKey(page);
-    if (!ownReports.containsKey('$key@metric')) {
-      final (layout, size) = _loadPage(tree, page);
+    final kept =
+        asPython &&
+        pythonLayoutOf(
+              '$_assets/${[page.$1, page.$2, page.$3, ?page.$4].join('/')}'
+              '/normal.json',
+            ) !=
+            null;
+    final reports = kept ? keptReports : ownReports;
+    if (!reports.containsKey('$key@metric')) {
+      final (layout, size) = _loadPage(kept ? pythonTree : tree, page);
       for (final units in UnitSystem.values) {
-        ownReports['$key@${units.key}'] = _sweepReport(
+        reports['$key@${units.key}'] = _sweepReport(
           own,
           rules,
           layout,
@@ -515,7 +525,7 @@ void main() {
         );
       }
     }
-    return ownReports['$key@metric']!;
+    return reports['$key@metric']!;
   }
 
   group('parity with the Python sweep', () {
@@ -592,11 +602,11 @@ void main() {
 
     test("every page's report, the port's own fonts", () {
       for (final page in _bundledPages(pythonTree)) {
-        ownReport(page);
+        ownReport(page, asPython: true);
       }
       for (final MapEntry(:key, :value) in pythonReports.entries) {
         expect(
-          _ordered(ownReports[key]),
+          _ordered(keptReports[key] ?? ownReports[key]),
           _ordered(reportOf(value)),
           reason: key,
         );

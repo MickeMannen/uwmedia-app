@@ -93,8 +93,9 @@ void main() {
 
       // What the port sets and Python does not, per format (spec §10.16).
       final shearwater = format.startsWith('shearwater');
-      final portOnly =
-          format == 'uddf' || format == 'subsurface_xml' || format == 'fit'
+      final portOnly = format == 'fit'
+          ? {'battery'} // §10.254
+          : format == 'uddf' || format == 'subsurface_xml'
           ? <String>{}
           : {'surf_gf'};
       for (var i = 0; i < dives.length; i++) {

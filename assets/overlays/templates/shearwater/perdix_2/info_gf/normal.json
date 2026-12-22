@@ -57,7 +57,8 @@
         "align": "right",
         "valign": "bottom",
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.47
+        "small_suffix_scale": 0.47,
+        "max_width": 216
       },
       {
         "id": "state_badge",
@@ -99,7 +100,8 @@
         "scale": 1.0,
         "align": "right",
         "font_family": "Roboto Condensed",
-        "valign": "bottom"
+        "valign": "bottom",
+        "max_width": 141
       },
       {
         "id": "n2_bar",
@@ -148,7 +150,7 @@
         "source": "persistent",
         "rel_x": 0.47463,
         "rel_y": 0.385,
-        "width": 100,
+        "width": 84,
         "height": 125,
         "font_size": 34,
         "caption_font_size": 22,
@@ -178,7 +180,8 @@
         "valign": "bottom",
         "hide_when_notice": true,
         "align": "right",
-        "font_family": "Roboto Condensed"
+        "font_family": "Roboto Condensed",
+        "max_width": 131
       },
       {
         "id": "gf_pct",
@@ -215,7 +218,8 @@
         "valign": "bottom",
         "hide_when_notice": true,
         "align": "right",
-        "font_family": "Roboto Condensed"
+        "font_family": "Roboto Condensed",
+        "max_width": 131
       },
       {
         "id": "surf_gf_pct",

@@ -55,7 +55,8 @@
         "align": "right",
         "valign": "bottom",
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.47
+        "small_suffix_scale": 0.47,
+        "max_width": 196
       },
       {
         "field": "state_badge",
@@ -213,7 +214,7 @@
       {
         "id": "temp",
         "field": "temp",
-        "rel_x": 0.7388,
+        "rel_x": 0.7825,
         "rel_y": 0.7049,
         "color": "#FFFFFF",
         "font_size": 56,
@@ -225,7 +226,8 @@
         "unit_color": "#00ADED",
         "value_format": "integer",
         "font_family": "Roboto Condensed",
-        "align": "right"
+        "align": "right",
+        "align_unit": true
       },
       {
         "id": "time_of_day",

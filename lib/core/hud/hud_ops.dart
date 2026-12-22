@@ -76,6 +76,29 @@ class BlendOp extends HudOp {
   ];
 }
 
+/// Operations of which only what is inside the box shows: an element cut
+/// off at its own edges (the compass's tape). The box is in whole pixels,
+/// [x1] and [y1] not in it.
+class ClippedOp extends HudOp {
+  const ClippedOp(this.x0, this.y0, this.x1, this.y1, this.ops);
+
+  final int x0;
+  final int y0;
+  final int x1;
+  final int y1;
+  final List<HudOp> ops;
+
+  @override
+  List<Object?> toJson() => [
+    'clipped',
+    x0,
+    y0,
+    x1,
+    y1,
+    [for (final op in ops) op.toJson()],
+  ];
+}
+
 /// OpenCV's rounded box of the shape skin; [thickness] -1 fills it.
 class CvRoundedRectOp extends HudOp {
   const CvRoundedRectOp(

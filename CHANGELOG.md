@@ -4,6 +4,31 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.6] - 2026-12-22
+
+### Added
+
+- Dive logs: logs of Halcyon's Symbios Handset (its LOG…CSV files) are read, with the computer's own NDL, TTS, stops, ceiling, GF and SurfGF, the gas, the three oxygen cells and the tank pressures.
+- Overlays: Halcyon's Symbios HUD, the display in the mask: the main screen for one tank or sidemount, the info screen, and two rebreather screens (the three oxygen cells, or their average), with the tank pressures along the curved scales.
+- Overlays: a compass that turns with the diver, on the Symbios HUD and as an element to add in the Overlay Designer. It needs a log with the heading in it, as Halcyon's Symbios Handset writes; without one its band stays empty.
+- Overlays: "No tank" beside Single tank and Sidemount for the Descent Mk3i and the Descent X50i, for diving without a transmitter: battery and time of day, and on the X50i the time to surface, temperature and PO2, in place of the tank pressure, VSAC and ATR. The Overlay Designer picks it by itself for a dive logged without a tank pressure.
+- Garmin logs: the watch's battery level is read, for the overlays that show it.
+
+### Changed
+
+- Overlays: the Garmin rebreather pages have no tank pressure or VSAC any more, as a Descent takes no transmitter on a rebreather dive; the time to surface, temperature or CNS is there instead.
+- Overlays: the Perdix 2's rebreather page shows the diluent's PO2 (DilPO2) where the tank pressure T1 stood, as Shearwater's CC screen does.
+- Overlays: the Shearwater rebreather pages are called CCR: "CCR (setpoint)" on the Perdix 2, Perdix 3 and Petrel, "CCR (3 cells)" on the Petrel and "CCR (Standard)" on the Teric.
+
+### Fixed
+
+- Overlays: long and deep dives fit on every dive computer. A dive time or time to surface over 99 minutes, more than 100 m, long stops, feet, a high CNS, a GF or gas time of three digits and a trimix such as 10/70 no longer run off the screen or onto another text: the long value is drawn a little smaller, or the text moved (Perdix 2, Perdix 3, Petrel, Peregrine, Teric, Tern, Suunto EON Core, EON Steel Black and Nautic, Descent Mk3i and X50i, 2020VISION and the generic boxes).
+- Overlays: AP Diving's 2020VISION cut off the first digit of a no-stop time or a time to surface over 99 minutes; three digits fit now, and the no-stop time reads 999 from the first frame, where it said 99+ for a moment.
+- Dive logs: a rebreather dive exported from Shearwater Cloud now has the right CNS, ceiling, GF99 and SurfGF. They were worked out as if the diluent was breathed on open circuit (a 68 m dive ended at 8 % CNS where the computer said 91 %). Its gas and setpoint are shown too.
+- Overlay Designer: Play no longer hangs the app. In a large window the pictures were asked for faster than they could be drawn; each is drawn about ten times faster now, and the ones already out of date are skipped.
+- Overlay Designer: an element with nothing to show at the moment (an NDL shown only after a deco stop clears, a tank pressure your log does not have) is marked by a frame the size of its value, no longer by its name at full size, which ran far off the dive computer's screen.
+- Overlay Generator: a long dive rendered from its log no longer seems to hang at the end. Writing the dive's date into the video took minutes for a large ProRes file; it is done at once now, and the page says what it is doing after a video is rendered.
+
 ## [0.3.5] - 2026-12-21
 
 ### Added

@@ -70,7 +70,8 @@
         "align": "right",
         "valign": "bottom",
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.47
+        "small_suffix_scale": 0.47,
+        "max_width": 213
       },
       {
         "id": "state_badge",
@@ -112,7 +113,8 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "align": "right",
-        "valign": "bottom"
+        "valign": "bottom",
+        "small_suffix_scale": 0.35
       },
       {
         "id": "n2_bar",

@@ -119,7 +119,8 @@
         "align": "center",
         "valign": "bottom",
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.7
+        "small_suffix_scale": 0.7,
+        "max_width": 275
       },
       {
         "field": "gas_percent",
@@ -131,7 +132,8 @@
         "id": "gas_percent",
         "font_family": "Roboto Condensed",
         "align": "left",
-        "valign": "bottom"
+        "valign": "bottom",
+        "max_width": 97
       },
       {
         "field": "custom:MAX",

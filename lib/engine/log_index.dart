@@ -26,7 +26,7 @@ import 'package:uwmedia_app/engine/log_files.dart';
 /// (hidden, so that it is no log itself), and the version of what it
 /// holds.
 const logIndexFile = '.dive_index.json';
-const logIndexVersion = 5;
+const logIndexVersion = 6;
 
 /// Where the indexes of folders that are not the app's own are kept (the
 /// user's logs folder is not written to): set when the app starts, from

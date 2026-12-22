@@ -57,6 +57,47 @@ class HudSkinPixels {
   final int height;
 }
 
+/// [skin] made [width] x [height] pixels, as the renderer wants it.
+Future<ui.Image> _skinAt(HudSkinPixels skin, int width, int height) =>
+    hudSkinImage(
+      areaResize(skin.rgba, skin.width, skin.height, width, height),
+      width,
+      height,
+    );
+
+/// The skin image last made by [PhotoRun.paintLayout], kept for the next
+/// drawing of the same skin at the same size: making it is most of the
+/// work of a drawing, and while the Overlay Designer plays only the values
+/// change. One drawing at a time may use it.
+class SkinImageCache {
+  HudSkinPixels? _skin;
+  ui.Image? _image;
+
+  /// How many images were made.
+  int made = 0;
+
+  Future<ui.Image> at(HudSkinPixels skin, int width, int height) async {
+    final held = _image;
+    if (held != null &&
+        identical(_skin, skin) &&
+        held.width == width &&
+        held.height == height) {
+      return held;
+    }
+    dispose();
+    final image = await _skinAt(skin, width, height);
+    made++;
+    _skin = skin;
+    return _image = image;
+  }
+
+  void dispose() {
+    _image?.dispose();
+    _image = null;
+    _skin = null;
+  }
+}
+
 class PhotoRun {
   PhotoRun({
     required this.renderer,
@@ -175,6 +216,7 @@ class PhotoRun {
     int width,
     int height, {
     bool renderLog = false,
+    SkinImageCache? skinCache,
   }) async {
     final ops = renderer.drawHud(
       frameWidth: width,
@@ -189,24 +231,19 @@ class PhotoRun {
     ui.Image? image;
     final skinOp = ops.whereType<SkinOp>().firstOrNull;
     if (skin != null && skinOp != null) {
-      image = await hudSkinImage(
-        areaResize(
-          skin.rgba,
-          skin.width,
-          skin.height,
-          skinOp.width,
-          skinOp.height,
-        ),
-        skinOp.width,
-        skinOp.height,
-      );
+      image = skinCache == null
+          ? await _skinAt(skin, skinOp.width, skinOp.height)
+          : await skinCache.at(skin, skinOp.width, skinOp.height);
     }
     final hudSkin = layout['hud_skin'];
     final opacity = hudSkin is Map && hudSkin['opacity'] is num
         ? (hudSkin['opacity'] as num).toDouble()
         : 1.0;
     painter.paint(canvas, ops, skin: image, skinOpacity: opacity);
-    image?.dispose();
+    // One of the cache's stays for the next drawing.
+    if (skinCache == null) {
+      image?.dispose();
+    }
   }
 
   static Uint8List _rgbOf(Uint8List rgba) {

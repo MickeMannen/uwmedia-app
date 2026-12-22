@@ -13,6 +13,7 @@ import 'package:uwmedia_app/core/hud/template_store.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 
 import '../../helpers/python_reference.dart';
+import '../../helpers/renderer_reference.dart';
 
 const _assets = 'assets/overlays/templates';
 
@@ -40,7 +41,9 @@ TemplateFolder bundledFolder([Map<String, dynamic> changes = const {}]) {
     },
     (path) => relative[path] is String
         ? relative[path] as String
-        : File('$_assets/$path').readAsStringSync(),
+        // Python's own layout where this app's is another (spec §10.255).
+        : (pythonLayoutOf('$_assets/$path') ?? File('$_assets/$path'))
+              .readAsStringSync(),
   );
 }
 
@@ -296,7 +299,14 @@ void main() {
           // What was there before, to tell a rewrite of the same content.
           String? before(String path) => path.startsWith('user/')
               ? userBefore[path] as String?
-              : bundled.readText(path.substring('bundled/'.length));
+              : switch (bundled.readText(path.substring('bundled/'.length))) {
+                  // Python's layout is what is written again here.
+                  final text? => asPythonText(
+                    path.replaceFirst('bundled', _assets),
+                    text,
+                  ),
+                  null => null,
+                };
           final texts = {
             for (final op in save.ops.whereType<WriteTextOp>())
               op.path: op.text,

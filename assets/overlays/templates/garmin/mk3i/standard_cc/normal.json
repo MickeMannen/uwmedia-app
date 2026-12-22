@@ -118,6 +118,47 @@
         "align": "center"
       },
       {
+        "id": "label_cns",
+        "field": "custom:CNS",
+        "rel_x": 0.385,
+        "rel_y": 0.3634,
+        "color": "#FFFFFF",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center"
+      },
+      {
+        "id": "cns",
+        "field": "cns",
+        "rel_x": 0.385,
+        "rel_y": 0.4002,
+        "color": "#FFFFFF",
+        "font_size": 50,
+        "scale": 1.0,
+        "align": "center"
+      },
+      {
+        "id": "label_tts",
+        "field": "custom:TTS",
+        "rel_x": 0.63,
+        "rel_y": 0.3634,
+        "color": "#FFFFFF",
+        "font_size": 24,
+        "scale": 1.0,
+        "align": "center"
+      },
+      {
+        "id": "tts",
+        "field": "tts",
+        "rel_x": 0.63,
+        "rel_y": 0.4002,
+        "color": "#FFFFFF",
+        "font_size": 50,
+        "scale": 1.0,
+        "align": "center",
+        "value_format": "m:ss"
+      },
+      {
         "id": "notice",
         "field": "notice",
         "type": "notice",

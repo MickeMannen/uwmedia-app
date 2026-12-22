@@ -56,6 +56,7 @@ const formatNames = {
   'shearwater_xml': 'Shearwater Cloud',
   'shearwater_csv': 'Shearwater Cloud CSV',
   'suunto_json': 'Suunto app',
+  'symbios_csv': 'Halcyon Symbios',
 };
 
 /// The channels listed under the profile as "also logged" when any sample
@@ -80,6 +81,8 @@ final List<(String, String, Object? Function(Waypoint))> channels = [
   ('heart_rate', 'heart rate', (wp) => wp.heartRate),
   ('gf', 'GF', (wp) => wp.gf),
   ('battery', 'battery', (wp) => wp.battery),
+  // This app's own (spec §10.250).
+  ('heading', 'compass heading', (wp) => wp.heading),
 ];
 
 /// Garmin logs a dismissal after nearly every alert; it says nothing new.

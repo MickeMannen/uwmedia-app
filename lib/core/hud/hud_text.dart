@@ -172,6 +172,7 @@ Object? waypointValue(Waypoint? wp, String field) {
     'po2_1' => wp.po2_1,
     'po2_2' => wp.po2_2,
     'po2_3' => wp.po2_3,
+    'heading' => wp.heading,
     'dive_alerts' => wp.diveAlerts,
     'log_filename' => wp.logFilename,
     'primary_tank_pressure' => wp.primaryTankPressure,
@@ -666,10 +667,15 @@ String _hhmm(DateTime t) => '${_d2(t.hour)}:${_d2(t.minute)}';
   final raw = waypointValue(waypoint, field);
   if (field == 'ndl' && raw == null && waypoint != null) {
     // No NDL is an unbounded one: "99+" as the screens show it, but not in
-    // deco, where the brand's own deco handling applies.
+    // deco, where the brand's own deco handling applies. A computer that
+    // counts further says so in its `display` rule: 999 on AP Diving's.
     if (rules.resolveState(manufacturer, model, waypoint, waypoints) !=
         'deco') {
-      return ('99+', null);
+      final display = ctx.rule('display');
+      final unbounded = display is Map<String, dynamic>
+          ? display['ndl_unbounded_text']
+          : null;
+      return (truthy(unbounded) ? _str(unbounded) : '99+', null);
     }
   }
   return (format(field, raw), raw);

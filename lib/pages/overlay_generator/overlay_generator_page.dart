@@ -68,6 +68,7 @@ class DesktopOverlayGeneratorEngine implements OverlayGeneratorEngine {
     bool hwAccel = true,
     void Function(double percent)? onProgress,
     void Function(String line)? onMessage,
+    void Function(String step)? onStep,
   }) => withScreenOn(
     () => _fresh().runLog(
       logPath: logPath,
@@ -77,6 +78,7 @@ class DesktopOverlayGeneratorEngine implements OverlayGeneratorEngine {
       hwAccel: hwAccel,
       onProgress: onProgress,
       onMessage: onMessage,
+      onStep: onStep,
     ),
   );
 

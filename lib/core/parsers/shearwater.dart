@@ -258,6 +258,22 @@ String? shearwaterDivemode(String? value) {
   return null;
 }
 
+/// Whether the computer reads O2 cells at this sample: at least two of its
+/// three inputs give a voltage. A computer without cells can hold a
+/// constant on one of them.
+bool _readsCells(Map<String, String> fields) {
+  var cells = 0;
+  for (var n = 1; n <= 3; n++) {
+    final mv = pyFloat(
+      fields['External O2 Sensor $n (mV)'] ?? fields['sensor${n}Millivolts'],
+    );
+    if (mv != null && mv > 0) {
+      cells++;
+    }
+  }
+  return cells >= 2;
+}
+
 /// The dive of a Shearwater Cloud export, or none when the file cannot be
 /// read as one, has no start date or no samples.
 ///
@@ -293,6 +309,15 @@ List<Dive> parseShearwater(Uint8List bytes, String path) {
     }
     return imperial ? (temp - 32.0) * 5.0 / 9.0 : temp;
   }
+
+  // A rebreather dive names its gases on the waypoints: the diluent, on the
+  // loop and after a bailout, and the gas breathed (spec §10.247).
+  final ccrDive = rows.any(
+    (row) =>
+        shearwaterDivemode(row.fields['Current Circuit Mode']) ==
+        'closedcircuit',
+  );
+  (double, double)? diluent;
 
   final waypoints = <Waypoint>[];
   // The gases seen, by their percentages to one decimal, in first-seen
@@ -350,7 +375,13 @@ List<Dive> parseShearwater(Uint8List bytes, String path) {
       }
     }
 
-    final po2 = pyFloat(fields['Average PPO2']);
+    final po2Value = pyFloat(fields['Average PPO2']);
+    final po2 = po2Value == null ? null : pyRoundTo(po2Value, 2);
+    final divemode = shearwaterDivemode(fields['Current Circuit Mode']);
+    final onLoop = divemode == 'closedcircuit';
+    if (onLoop) {
+      diluent = (o2, he);
+    }
     waypoints.add(
       Waypoint(
         timestamp: startTime.add(Duration(seconds: seconds)),
@@ -363,8 +394,17 @@ List<Dive> parseShearwater(Uint8List bytes, String path) {
         nextStopTime: stopMin != null && stopDepth > 0
             ? (stopMin * 60).toInt()
             : 0,
-        po2: po2 == null ? null : pyRoundTo(po2, 2),
-        divemode: shearwaterDivemode(fields['Current Circuit Mode']),
+        po2: po2,
+        divemode: divemode,
+        // Without cells on the computer its PO2 is the setpoint it was
+        // given; with them it is what they read.
+        setpoint: onLoop && po2 != null && po2 > 0 && !_readsCells(fields)
+            ? po2
+            : null,
+        gasO2Percent: ccrDive ? o2 : null,
+        gasHePercent: ccrDive ? he : null,
+        diluentO2Percent: diluent?.$1,
+        diluentHePercent: diluent?.$2,
         battery: pyFloat(fields['Battery Voltage']),
         airRemaining: gasTime == null ? null : (gasTime * 60).toInt(),
         pressureSac: sacPsi != null && sacPsi > 0
@@ -385,10 +425,15 @@ List<Dive> parseShearwater(Uint8List bytes, String path) {
     pyFloat(header['GF Minimum']),
     pyFloat(header['GF Maximum']),
   );
-  applyDecoAndGas(waypoints, [
-    for (final MapEntry(key: (o2, he), value: name) in gases.entries)
-      decoGas(name, o2, he),
-  ], fileGf: fileGf);
+  applyDecoAndGas(
+    waypoints,
+    [
+      for (final MapEntry(key: (o2, he), value: name) in gases.entries)
+        decoGas(name, o2, he),
+    ],
+    fileGf: fileGf,
+    loopPo2FromLog: true,
+  );
 
   // The XML header has no product name (<product> is a number under
   // another key), so there the device comes from the export's file name,

@@ -12,12 +12,12 @@
     },
     {
       "id": "cc",
-      "name": "CC (setpoint)",
+      "name": "CCR (setpoint)",
       "dive": "ccr"
     },
     {
       "id": "cc_cells",
-      "name": "CC (3 cells)",
+      "name": "CCR (3 cells)",
       "dive": "ccr"
     },
     {
@@ -63,7 +63,7 @@
     ],
     "assumed": [
       "Skin geometry from the Petrel 3 figures",
-      "CC (setpoint) on a bailout shows the PPO2 in the setpoint's place, as the Perdix 3 does (its PDF p.87); the Petrel manual pictures BO only with cells",
+      "CCR (setpoint) on a bailout shows the PPO2 in the setpoint's place, as the Perdix 3 does (its PDF p.87); the Petrel manual pictures BO only with cells",
       "Transmitter labels and pressures come from the log's first and second tank (a Petrel names them D1 / O2 by the diver's setup)",
       "Info and gauge positions measured from the manual's figures and set on the main page's skin",
       "Gauge STOPWATCH shows the dive time: a log records no stopwatch start or reset",

@@ -51,7 +51,8 @@
       "scale": 1.0,
       "font_family": "Roboto Condensed",
       "valign": "bottom",
-      "align": "right"
+      "align": "right",
+      "max_width": 120
     },
     {
       "id": "label_percent",

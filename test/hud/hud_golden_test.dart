@@ -236,7 +236,9 @@ void main() {
       );
       // Python's graph cursor: the line and the dot at marker_size
       // (§10.242).
-      final renderer = HudRenderer(fonts, rules)..pythonGraphCursor = true;
+      final renderer = HudRenderer(fonts, rules)
+        ..pythonGraphCursor = true
+        ..pythonCrowding = true;
       final painter = HudPainter(fonts);
       final skins = <String, ui.Image>{};
       final natives = <String, _Pixels>{};
@@ -270,9 +272,10 @@ void main() {
         ui.Image? skin;
         (int, int)? skinSize;
         if (hudSkin['type'] != 'shape') {
-          final path =
-              '${File(RendererReference.templatePath(template)).parent.path}/'
-              '${hudSkin['path']}';
+          final path = withoutParents(
+            '${File(RendererReference.templatePath(template)).parent.path}/'
+            '${hudSkin['path']}',
+          );
           final native = natives[path] ??= await () async {
             final image = await _decode(File(path).readAsBytesSync());
             final data = await image.toByteData(

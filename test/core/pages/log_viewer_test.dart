@@ -29,9 +29,15 @@ void main() {
     expect(tableColumns, constants['table_columns']);
     expect(maxChartPoints, constants['max_chart_points']);
     expect(maxEventLines, constants['max_event_lines']);
-    expect(formatNames, constants['format_names']);
+    // The Symbios log is this app's own (spec §10.248).
+    expect(formatNames, {
+      ...constants['format_names'] as Map<String, dynamic>,
+      'symbios_csv': 'Halcyon Symbios',
+    });
     expect([
-      for (final (attribute, label, _) in channels) [attribute, label],
+      for (final (attribute, label, _) in channels)
+        // This app's own (spec §10.250).
+        if (attribute != 'heading') [attribute, label],
     ], constants['channel_labels']);
     expect(ignoredAlerts, constants['ignored_alerts']);
     expect(lastFolderField, constants['last_folder_field']);

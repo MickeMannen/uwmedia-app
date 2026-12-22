@@ -16,6 +16,8 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/parsers/fit_hr.dart';
 import 'package:uwmedia_app/core/parsers/fit_profile_names.dart';
+import 'package:uwmedia_app/core/parsers/fit_records.dart'
+    show fitTimestampField;
 import 'package:uwmedia_app/core/parsers/garmin.dart';
 
 /// The messages the parser and the Dive Profile Builder's log import read,
@@ -27,6 +29,7 @@ const Map<int, String> _messageLists = {
   21: 'event_mesgs',
   23: 'device_info_mesgs',
   34: 'activity_mesgs',
+  _deviceStatusMesg: 'device_status_mesgs',
   258: 'dive_settings_mesgs',
   259: 'dive_gas_mesgs',
   319: 'tank_update_mesgs',
@@ -36,6 +39,11 @@ const Map<int, String> _messageLists = {
 // Manufacturers whose file_id product is a Garmin product number.
 const Set<int> _garminProductMakers = {1, 13, 15, 89};
 const int _diveAlertEvent = 56;
+
+// The watch's own state every minute or so. Not in Garmin's profile, so
+// its fields have no names; field 2 is the battery level in percent.
+const int _deviceStatusMesg = 104;
+const int _batteryLevelField = 2;
 
 final _wordStart = RegExp(r'(?<=[a-z0-9])(?=[A-Z])');
 
@@ -119,8 +127,18 @@ void _readOne(Uint8List bytes, Map<String, List<FitMesg>> messages) {
       final value = _valueOf(field);
       if (value == null ||
           field.isInvalid ||
-          (value is double && value.isNaN) ||
-          field.name == 'unknown') {
+          (value is double && value.isNaN)) {
+        continue;
+      }
+      if (mesg.num == _deviceStatusMesg) {
+        if (field.num == _batteryLevelField) {
+          out['battery_level'] = value;
+        } else if (field.num == fitTimestampField) {
+          out['timestamp'] = value;
+        }
+        continue;
+      }
+      if (field.name == 'unknown') {
         continue;
       }
       out[fitFieldName(field.name)] = value;

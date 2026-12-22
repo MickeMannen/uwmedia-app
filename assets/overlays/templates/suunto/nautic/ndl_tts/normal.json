@@ -101,7 +101,8 @@
         "scale": 1.0,
         "align": "right",
         "valign": "bottom",
-        "value_format": "minutes_prime"
+        "value_format": "minutes_prime",
+        "max_width": 59
       },
       {
         "id": "label_tts",
@@ -126,6 +127,7 @@
         "scale": 1.0,
         "align": "right",
         "valign": "bottom",
+        "max_width": 59,
         "value_format": "minutes_prime"
       },
       {

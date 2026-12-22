@@ -488,6 +488,14 @@ class HudRenderer {
   /// this to compare with Python's pictures.
   bool pythonGraphCursor = false;
 
+  /// The unit under a value that `max_width` made smaller, as the Python
+  /// app put it: moved by the offsets meant for the full size, so that a
+  /// Shearwater's "m" stood on the decimal of 102.8, and a stop box's
+  /// depth at full size where its arrow reaches the label (spec §10.255),
+  /// and the Designer's box of an empty element as its name at full size
+  /// (§10.258). For the parity tests too.
+  bool pythonCrowding = false;
+
   /// The font size (px) a text element draws at: [size], or smaller when
   /// the element has a `max_width` (skin px) and the value with its small
   /// suffix, and the unit drawn after it, is wider than that.
@@ -645,8 +653,17 @@ class HudRenderer {
     final double x;
     final double y;
     if (below && suffixX != null) {
-      x = suffixX + dx;
-      y = mainBottom + (size * 0.08).truncate() + dy;
+      // The offsets are for the full size: less of them on a value that
+      // was made smaller to fit.
+      final full =
+          _number(elem, 'font_size', 16) *
+          _number(elem, 'scale', 1.0) *
+          pxScale;
+      final share = pythonCrowding || full <= 0 || size >= full * 0.97
+          ? 1.0
+          : size / full;
+      x = suffixX + dx * share;
+      y = mainBottom + (size * 0.08).truncate() + dy * share;
     } else if (below) {
       // Nothing small to sit under (whole feet on a Shearwater): after the
       // value instead, the offsets left out.
@@ -1096,6 +1113,8 @@ class _Pass {
           drawSegmentBar(elem, gaugeValue(elem, waypoint, waypoints));
         case 'depth_meter':
           drawDepthMeter(elem, waypoint, waypoints);
+        case 'compass':
+          drawCompass(elem, waypoint);
         case 'ascent_chevrons':
           drawAscentChevrons(elem, waypoint, waypoints);
         default:
@@ -1852,22 +1871,58 @@ class _Pass {
         orElse: () => '',
       );
       final depth = depthLine.isEmpty ? '' : depthLine.substring(1);
+      var labelRight = double.negativeInfinity;
       if (label.isNotEmpty) {
-        final (left, top, _, _) = labelFont.getbbox(label);
-        text(
-          x0 + pad + _number(elem, 'label_dx', 0.0).toDouble() * scale - left,
-          y0 + pad - top,
-          label,
-          labelFont,
-          textRgb,
-        );
+        final (left, top, right, _) = labelFont.getbbox(label);
+        final labelX =
+            x0 + pad + _number(elem, 'label_dx', 0.0).toDouble() * scale - left;
+        labelRight = labelX + right;
+        text(labelX, y0 + pad - top, label, labelFont, textRgb);
       }
       if (depth.isNotEmpty) {
         final base = _number(elem, 'font_size', 16).toDouble();
-        final depthPx = _max(
+        final digits = depth.replaceFirst(RegExp(r'[a-zA-Z]+$'), '');
+        final unit = depth.substring(digits.length);
+        // Where the arrow before the depth begins, at a size.
+        double arrowLeft(int px) {
+          final font = fonts.get(px, family, weight);
+          final (left, top, _, bottom) = font.getbbox(
+            digits.isEmpty ? depth : digits,
+          );
+          final unitW = unit.isEmpty
+              ? 0
+              : fonts
+                    .get(_max(1, (px * 0.85).truncate()), family, weight)
+                    .getbbox(unit)
+                    .$3;
+          final cap = (bottom - top).toDouble();
+          return [
+            for (final shape in stopArrowShapes(
+              x0 +
+                  boxW -
+                  pad -
+                  unitW -
+                  font.getlength(digits) +
+                  left -
+                  0.17 * cap,
+              0,
+              cap,
+            ))
+              for (final point in shape) point.$1.toDouble(),
+          ].reduce((a, b) => a < b ? a : b);
+        }
+
+        var depthPx = _max(
           1,
           (labelSize * pyFloatOf(depthSize)! / pyMax(1.0, base)).truncate(),
         );
+        // A stop of three digits (160ft): smaller, so that its arrow stays
+        // off the label (spec §10.255).
+        if (!renderer.pythonCrowding && arrowLeft(depthPx) < labelRight) {
+          while (depthPx > 1 && arrowLeft(depthPx) < labelRight + pad / 2) {
+            depthPx--;
+          }
+        }
         final depthFont = fonts.get(depthPx, family, weight);
         // The unit a little smaller.
         final unitFont = fonts.get(
@@ -1875,8 +1930,6 @@ class _Pass {
           family,
           weight,
         );
-        final digits = depth.replaceFirst(RegExp(r'[a-zA-Z]+$'), '');
-        final unit = depth.substring(digits.length);
         final (left, top, _, bottom) = depthFont.getbbox(
           digits.isEmpty ? depth : digits,
         );
@@ -2580,6 +2633,87 @@ class _Pass {
         color,
       );
     }
+  }
+
+  // --- compass ---
+
+  /// A compass tape (this app's own, spec §10.250): a tick every 5
+  /// degrees, a longer one every 10 and a number every 30, moved so that
+  /// the heading now is under the mark at the middle; darker towards the
+  /// edges and cut off at them. `track_color` paints a band behind it.
+  /// Without a heading only the band is drawn.
+  void drawCompass(Map<String, dynamic> elem, Waypoint? waypoint) {
+    final scale = skin.scale;
+    final (w, h, degrees) = compassGeometry(elem);
+    final x0 = absX(elem);
+    final y0 = absY(elem);
+    final wPx = _max(8, _round(w * scale));
+    final hPx = _max(6, _round(h * scale));
+    if (truthy(elem['track_color'])) {
+      rect(
+        x0,
+        y0,
+        x0 + wPx - 1,
+        y0 + hPx - 1,
+        hexRgb('${elem['track_color']}'),
+      );
+    }
+    final heading = waypoint?.heading;
+    if (heading == null) {
+      return;
+    }
+    final color = hexRgb('${_get(elem, 'color', '#FFFFFF')}');
+    Rgb shaded(double fromMiddle) {
+      final light = compassBrightness(fromMiddle / (wPx / 2));
+      return (
+        _round(color.$1 * light),
+        _round(color.$2 * light),
+        _round(color.$3 * light),
+      );
+    }
+
+    final font = fonts.get(
+      _max(6, _round(_number(elem, 'font_size', 32) * scale)),
+      elem['font_family'],
+      elem['font_weight'],
+    );
+    final middle = x0 + wPx / 2;
+    final perDegree = wPx / degrees;
+    final line = _max(1, _round(hPx / 44));
+    final start = ops.length;
+    // As far out as a number's half may still reach into the tape.
+    final reach = degrees / 2 + 30;
+    for (
+      var mark = ((heading - reach) / 5).ceil() * 5;
+      mark <= heading + reach;
+      mark += 5
+    ) {
+      final off = (mark - heading) * perDegree;
+      final shade = shaded(off);
+      final x = _round(middle + off) - line ~/ 2;
+      final long = mark % 10 == 0;
+      rect(x, y0, x + line - 1, y0 + _round(hPx * (long ? 15 : 7) / 44), shade);
+      if (mark % 30 == 0) {
+        final label = '${mark % 360}';
+        final (left, inkTop, right, _) = font.getbbox(label);
+        text(
+          middle + off - (left + right) / 2,
+          y0 + hPx * 17 / 44 - inkTop,
+          label,
+          font,
+          shade,
+        );
+      }
+    }
+    polygon([
+      (middle - hPx * 6.5 / 44, y0.toDouble()),
+      (middle + hPx * 6.5 / 44, y0.toDouble()),
+      (middle, y0 + hPx * 6.5 / 44),
+    ], color);
+    final tape = ops.sublist(start);
+    ops
+      ..removeRange(start, ops.length)
+      ..add(ClippedOp(x0, y0, x0 + wPx, y0 + hPx, tape));
   }
 
   // --- ascent indicator ---

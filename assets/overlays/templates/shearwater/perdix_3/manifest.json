@@ -20,7 +20,7 @@
     },
     {
       "id": "cc",
-      "name": "CC (setpoint)",
+      "name": "CCR (setpoint)",
       "dive": "ccr"
     },
     {

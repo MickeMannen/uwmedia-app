@@ -67,6 +67,19 @@ void main() {
     expect(at(pixels, 4, 7), [0, 0, 0]);
   });
 
+  testWidgets('a clipped group shows only inside its box', (tester) async {
+    final pixels = await render(tester, const [
+      ClippedOp(5, 5, 10, 10, [CvRectOp(0, 0, 19, 19, (200, 100, 0), -1)]),
+      CvRectOp(15, 15, 16, 16, (0, 0, 255), -1),
+    ]);
+    expect(at(pixels, 5, 5), [200, 100, 0]);
+    expect(at(pixels, 9, 9), [200, 100, 0]);
+    expect(at(pixels, 4, 5), [0, 0, 0]);
+    expect(at(pixels, 10, 9), [0, 0, 0]);
+    // What comes after it is not cut.
+    expect(at(pixels, 15, 15), [0, 0, 255]);
+  });
+
   testWidgets('a blend mixes its operations in at its opacity', (tester) async {
     final pixels = await render(tester, const [
       BlendOp(0.5, [CvRectOp(0, 0, 9, 9, (200, 100, 0), -1)]),

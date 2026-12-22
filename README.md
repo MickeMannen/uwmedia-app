@@ -42,11 +42,11 @@ numbers in it, each in the screen layouts listed:
 |---|---|
 | Garmin Descent Mk3i | main, standard, CCR, gases, transceiver, gauge |
 | Garmin Descent X50i | main, gases, CCR, dynamic depth, gauge |
-| Shearwater Perdix 2 | main, tec, CC, info screens, gauge |
-| Shearwater Perdix 3 | main, air integration, standard, tec, CC, info screens, gauge |
+| Shearwater Perdix 2 | main, tec, CCR, info screens, gauge |
+| Shearwater Perdix 3 | main, air integration, standard, tec, CCR, info screens, gauge |
 | Shearwater Peregrine TX | main, air integration, mini displays, info screens, gauge |
-| Shearwater Petrel | main, tec, CC (setpoint and 3 cells), info screens, gauge |
-| Shearwater Teric | main, standard, CC, info screens, gauge |
+| Shearwater Petrel | main, tec, CCR (setpoint and 3 cells), info screens, gauge |
+| Shearwater Teric | main, standard, CCR, info screens, gauge |
 | Shearwater Tern | main, standard, info screens, gauge |
 | Suunto EON Core | classic, prominent, tank, graphical, CCR, gauge |
 | Suunto EON Steel Black | classic, prominent, tank, graphical, CCR, gauge |
@@ -54,6 +54,7 @@ numbers in it, each in the screen layouts listed:
 | TUSA TC1 (IQ1301) | normal, simple |
 | TUSA DC Solar Link (IQ1204) | basic display |
 | Halcyon Symbios Handset | main, detailed, info, depth chart, bottom timer, CCR main, CCR detailed |
+| Halcyon Symbios HUD | main, info, CCR main, CCR simplified |
 | AP Diving 2020VISION Colour Display (Inspiration, Evolution) | dive screen, oxygen exposure |
 
 Beside them come plain overlays that fit any computer: depth and
@@ -93,6 +94,10 @@ released there, and Google asks for at least 12 testers who keep it for
 
 Problems and ideas: About, "Report a problem" in the app, or
 contact@uwmedia.app.
+
+## Thank you
+
+Thank you to Dom Robinson for very valuable CCR log files to Perdix, Inspiration and Symbios: [Deep Wreck Diver on YouTube](https://www.youtube.com/@DeepWreckDiver).
 
 ## License
 

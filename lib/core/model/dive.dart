@@ -93,6 +93,7 @@ class Waypoint {
     this.po2_1,
     this.po2_2,
     this.po2_3,
+    this.heading,
     List<String>? diveAlerts,
   }) : assert(timestamp.isUtc, naiveTimeMessage),
        // Copies, as pydantic makes them: the caller's map and list stay its
@@ -141,6 +142,7 @@ class Waypoint {
     po2_1: _double(json['po2_1']),
     po2_2: _double(json['po2_2']),
     po2_3: _double(json['po2_3']),
+    heading: json['heading'] as int?,
     diveAlerts: [
       for (final alert in json['dive_alerts'] as List<dynamic>? ?? const [])
         alert as String,
@@ -230,6 +232,10 @@ class Waypoint {
   double? po2_1;
   double? po2_2;
   double? po2_3;
+
+  /// Where the diver (a HUD's: their head) points, in degrees from north,
+  /// 0 to 360 (this app's own, spec §10.250; not in the Python app).
+  int? heading;
 
   /// Dive-alert event names since the previous waypoint (Garmin FIT).
   List<String> diveAlerts;
@@ -370,6 +376,7 @@ class Waypoint {
     'po2_1': po2_1,
     'po2_2': po2_2,
     'po2_3': po2_3,
+    'heading': ?heading,
     'dive_alerts': List<String>.of(diveAlerts),
   };
 
@@ -412,6 +419,7 @@ class Waypoint {
     po2_1: po2_1,
     po2_2: po2_2,
     po2_3: po2_3,
+    heading: heading,
     diveAlerts: diveAlerts,
   )..dive = dive;
 

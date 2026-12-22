@@ -240,13 +240,18 @@ void main() {
 
         // --- the whole dive from its log, twice ---------------------------------
         final fromLog = dir('log').path;
+        final steps = <String>[];
         final first = await batch.runLog(
           logPath: logPath,
           output: fromLog,
           layoutPath: _layout,
           look: (format: overlayFormatHevc, size: '1080p', fullFrame: false),
           hwAccel: false,
+          onStep: steps.add,
         );
+        // The date is written after the render, and the page is told
+        // (spec §10.256).
+        expect(steps, ["Writing the dive's date into the video…"]);
         expect(p.basename(first), 'dive_normal.mp4');
         final second = await batch.runLog(
           logPath: logPath,
@@ -258,11 +263,20 @@ void main() {
         expect(p.basename(second), 'dive_normal_1.mp4');
         final seconds = await tools.ffmpeg.duration(first);
         expect(seconds, closeTo(dive.duration, 1));
+        final local = pyStrftime(dive.startTime, '%Y:%m:%d %H:%M:%S');
         expect(
-          (await tools.exiftool.tags(first, [
+          await tools.exiftool.tags(first, [
             'QuickTime:CreationDate',
-          ])).values.single,
-          '${pyStrftime(dive.startTime, '%Y:%m:%d %H:%M:%S')}+00:00',
+            'QuickTime:CreateDate',
+            'Track1:TrackCreateDate',
+            'Track1:MediaCreateDate',
+          ]),
+          {
+            'QuickTime:CreationDate': '$local+00:00',
+            'QuickTime:CreateDate': local,
+            'Track1:TrackCreateDate': local,
+            'Track1:MediaCreateDate': local,
+          },
         );
         expect(
           () => batch.runLog(

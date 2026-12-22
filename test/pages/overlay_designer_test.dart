@@ -1198,6 +1198,40 @@ void main() {
     c.togglePlay();
   });
 
+  testWidgets('playing faster than it draws: pictures are not queued up, the '
+      'last moment is drawn, the skin made once (spec §10.252)', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      c = await make();
+      await pick('garmin', 'mk3i', 'main');
+      await c.rendered;
+      final drawn = c.picturesDrawn;
+      final skins = c.skinImagesMade;
+      // Fifty ticks come while the first one's picture is drawn.
+      for (var second = 600; second < 650; second++) {
+        c.onTimeChanged(second);
+      }
+      await c.rendered;
+      expect(c.picturesDrawn - drawn, 2);
+      expect(c.skinImagesMade, skins);
+      Future<List<int>> pixels() async =>
+          (await c.canvasImage!.toByteData())!.buffer.asUint8List();
+      final played = await pixels();
+      // The same moment drawn alone is the same picture.
+      c.onTimeChanged(0);
+      await c.rendered;
+      expect(await pixels(), isNot(played));
+      c.onTimeChanged(649);
+      await c.rendered;
+      expect(await pixels(), played);
+      // Another size needs another skin image.
+      c.zoomIn();
+      await c.rendered;
+      expect(c.skinImagesMade, skins + 1);
+    });
+  });
+
   test(
     'a shape needs a width and a height; saves tell the other pages',
     () async {

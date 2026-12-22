@@ -1,0 +1,56 @@
+{
+  "base": "../normal.json",
+  "linked_elements": [
+    {
+      "id": "label_time_of_day",
+      "field": "custom:TIME OF DAY",
+      "rel_x": 0.385,
+      "rel_y": 0.28222,
+      "color": "#FFFFFF",
+      "font_size": 24,
+      "scale": 1.0,
+      "align": "center"
+    },
+    {
+      "id": "time_of_day",
+      "field": "time_of_day",
+      "rel_x": 0.385,
+      "rel_y": 0.32329,
+      "color": "#FFFFFF",
+      "font_size": 50,
+      "scale": 1.0,
+      "align": "center"
+    },
+    {
+      "id": "label_battery",
+      "field": "custom:BATTERY",
+      "rel_x": 0.63,
+      "rel_y": 0.28222,
+      "color": "#FFFFFF",
+      "font_size": 24,
+      "scale": 1.0,
+      "align": "center"
+    },
+    {
+      "id": "battery",
+      "field": "battery",
+      "rel_x": 0.645,
+      "rel_y": 0.32329,
+      "color": "#FFFFFF",
+      "font_size": 50,
+      "scale": 1.0,
+      "align": "right",
+      "value_format": "integer"
+    },
+    {
+      "id": "battery_unit",
+      "field": "custom:%",
+      "rel_x": 0.65,
+      "rel_y": 0.32329,
+      "color": "#FFFFFF",
+      "font_size": 50,
+      "scale": 1.0,
+      "align": "left"
+    }
+  ]
+}

@@ -323,6 +323,20 @@ void main() {
             // Python's deco_pass.py (spec §10.16).
             expect(wantWp.containsKey('surf_gf'), isFalse);
             expect(gotWp.remove('surf_gf'), isNotNull, reason: at);
+            // A rebreather dive's gases and setpoint, which Python leaves
+            // out (spec §10.247); on open circuit there are none.
+            for (final name in const [
+              'setpoint',
+              'gas_o2_percent',
+              'gas_he_percent',
+              'diluent_o2_percent',
+              'diluent_he_percent',
+            ]) {
+              if (dive.isCcr) {
+                expect(wantWp.containsKey(name), isFalse, reason: at);
+                gotWp.remove(name);
+              }
+            }
             // Sums and products in Python's order: equal to the last bits
             // on one machine; the tolerance is for another platform.
             for (final name in [
@@ -383,6 +397,60 @@ void main() {
           reason: '$c',
         );
       }
+    });
+  });
+
+  group('a rebreather dive (spec §10.247)', () {
+    // 40 minutes at 60 m on 12/65, then the surface; [mv] is what the three
+    // cell inputs read, [bailOut] the second the diver leaves the loop.
+    Dive ccr({String mv = '0,0,199', int? bailOut}) {
+      final text = StringBuffer()
+        ..writeln('Dive Number,GF Minimum,GF Maximum,Imperial Units,Start Date')
+        ..writeln('1,60,70,False,17/10/2026 13:07:32')
+        ..writeln(
+          'Time (sec),Depth,First Stop Depth,Time To Surface (min),'
+          'Average PPO2,Fraction O2,Fraction He,First Stop Time,Current NDL,'
+          'Current Circuit Mode,External O2 Sensor 1 (mV),'
+          'External O2 Sensor 2 (mV),External O2 Sensor 3 (mV)',
+        );
+      for (var s = 0; s <= 2400; s += 10) {
+        final depth = s < 180 ? s / 3 : 60;
+        final off = bailOut != null && s >= bailOut;
+        final gas = off ? '0.18,0.45' : '0.12,0.65';
+        text.writeln('$s,$depth,0,0,1.3,$gas,0,0,${off ? 1 : 0},$mv');
+      }
+      return parseShearwater(
+        utf8.encode(text.toString()),
+        '/logs/Perdix AI[1]#1 2026-10-17 13-7-32.csv',
+      ).single;
+    }
+
+    test('the loop is recomputed at its PO2, not as open circuit', () {
+      final last = ccr().waypoints.last;
+      // 40 minutes at 1.3 bar are 22 % of the 180 the NOAA table allows;
+      // 12/65 at 60 m on open circuit is 0.84 bar.
+      expect(last.cns, inInclusiveRange(19, 23));
+      expect((last.gasmix, last.circuit), ('12/65', 'CC'));
+      expect((last.diluentO2Percent, last.diluentHePercent), (12.0, 65.0));
+      expect((last.setpoint, last.po2), (1.3, 1.3));
+    });
+
+    test('with cells the PO2 is a reading, not the setpoint', () {
+      final read = ccr(mv: '52,53,51').waypoints.last;
+      expect((read.setpoint, read.po2), (null, 1.3));
+      // The recompute is the same: it goes by the loop's PO2.
+      final set = ccr().waypoints.last;
+      expect(
+        (read.cns, read.ceiling, read.surfGf),
+        (set.cns, set.ceiling, set.surfGf),
+      );
+    });
+
+    test('after a bailout: its gas, no setpoint, the diluent kept', () {
+      final last = ccr(bailOut: 1200).waypoints.last;
+      expect((last.gasmix, last.circuit), ('18/45', 'BO'));
+      expect(last.setpoint, isNull);
+      expect(last.diluentO2Percent, 12.0);
     });
   });
 

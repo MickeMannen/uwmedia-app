@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.3.5+24
+version: 0.3.6+25
 
 environment:
   sdk: ^3.13.5
@@ -126,14 +126,14 @@ flutter:
     - assets/overlays/templates/garmin/mk3i/gases/
     - assets/overlays/templates/garmin/mk3i/gauge/
     - assets/overlays/templates/garmin/mk3i/main/
+    - assets/overlays/templates/garmin/mk3i/main/no_tank/
     - assets/overlays/templates/garmin/mk3i/main/sidemount/
     - assets/overlays/templates/garmin/mk3i/main/single_tank/
     - assets/overlays/templates/garmin/mk3i/standard/
+    - assets/overlays/templates/garmin/mk3i/standard/no_tank/
     - assets/overlays/templates/garmin/mk3i/standard/sidemount/
     - assets/overlays/templates/garmin/mk3i/standard/single_tank/
     - assets/overlays/templates/garmin/mk3i/standard_cc/
-    - assets/overlays/templates/garmin/mk3i/standard_cc/sidemount/
-    - assets/overlays/templates/garmin/mk3i/standard_cc/single_tank/
     - assets/overlays/templates/garmin/mk3i/transceiver/
     - assets/overlays/templates/garmin/mk3i/transceiver/sidemount/
     - assets/overlays/templates/garmin/mk3i/transceiver/single_tank/
@@ -144,6 +144,7 @@ flutter:
     - assets/overlays/templates/garmin/x50i/gases/
     - assets/overlays/templates/garmin/x50i/gauge/
     - assets/overlays/templates/garmin/x50i/main/
+    - assets/overlays/templates/garmin/x50i/main/no_tank/
     - assets/overlays/templates/garmin/x50i/main/sidemount/
     - assets/overlays/templates/garmin/x50i/main/single_tank/
     - assets/overlays/templates/generic/depth_meter/
@@ -190,6 +191,13 @@ flutter:
     - assets/overlays/templates/halcyon/symbios/main/
     - assets/overlays/templates/halcyon/symbios/main/sidemount/
     - assets/overlays/templates/halcyon/symbios/main/single_tank/
+    - assets/overlays/templates/halcyon/symbios_hud/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_main/
+    - assets/overlays/templates/halcyon/symbios_hud/ccr_simple/
+    - assets/overlays/templates/halcyon/symbios_hud/info/
+    - assets/overlays/templates/halcyon/symbios_hud/main/
+    - assets/overlays/templates/halcyon/symbios_hud/main/sidemount/
+    - assets/overlays/templates/halcyon/symbios_hud/main/single_tank/
     - assets/overlays/templates/shearwater/perdix_2/
     - assets/overlays/templates/shearwater/perdix_2/cc/
     - assets/overlays/templates/shearwater/perdix_2/gauge/

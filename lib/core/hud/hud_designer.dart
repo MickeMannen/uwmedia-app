@@ -34,8 +34,8 @@ const elementKinds = [
   'notice', 'tank_switch_arrows', 'arc', 'segment_bar',
 ];
 
-/// The kinds that are this app's own (spec §10.164).
-const ownElementKinds = ['depth_meter'];
+/// The kinds that are this app's own (spec §10.164, §10.250).
+const ownElementKinds = ['depth_meter', 'compass'];
 
 /// The top-left corner of the skin, from its anchor and offset.
 (double, double) resolveAnchorPosition(
@@ -202,6 +202,13 @@ Map<String, dynamic> elementDefaults(String kind, String field) => {
       'marker_size': 14,
       'color': '#FFFFFF',
     },
+    // A compass tape with the heading now under its middle.
+    'compass' => {
+      'type': 'compass',
+      'field': 'heading',
+      ...compassDefaults,
+      'track_color': '#0018FF',
+    },
     // The device's own notification: the message fitted into `width`, a
     // caption line above it.
     'notice' => {
@@ -268,6 +275,7 @@ const Map<String, (String, Map<String, Object>)> _parseDefaults = {
   'arc': ('ndl', arcDefaults),
   'segment_bar': ('ascent_rate', segmentBarDefaults),
   'depth_meter': ('depth', depthMeterDefaults),
+  'compass': ('heading', compassDefaults),
   'text': ('', {'color': '#FFFFFF', 'font_size': 16, 'scale': 1.0}),
 };
 
@@ -398,6 +406,24 @@ class HudDesigner {
 
   HudFonts get _fonts => renderer.fonts;
 
+  /// [elem] with the width a stand-in name is fitted to: its own
+  /// `max_width`, else that of three digits at [size].
+  Map<String, dynamic> _standInFit(
+    Map<String, dynamic> elem,
+    int size,
+    Object? family,
+    Object? weight,
+  ) {
+    final own = elem['max_width'];
+    if (own is num && own > 0) {
+      return elem;
+    }
+    return {
+      ...elem,
+      'max_width': _fonts.get(size, family, weight).getlength('000'),
+    };
+  }
+
   /// About how wide and high an element is in design pixels: a graph by
   /// its own size, text measured as the renderer draws it, of [text] when
   /// given (the value now shown) else of the element's display name.
@@ -509,6 +535,9 @@ class HudDesigner {
         return (x0, y0, x1, y1);
       case 'segment_bar':
         final (w, h, _, _) = segmentBarGeometry(elem);
+        return (x, y, x + w, y + h);
+      case 'compass':
+        final (w, h, _) = compassGeometry(elem);
         return (x, y, x + w, y + h);
       case 'depth_meter':
         // The track, the marker on one side, and the ticks with room
@@ -635,6 +664,7 @@ class HudDesigner {
     var size = scaled < 1 ? 1 : scaled;
     final field = elem['field'] as String? ?? '';
     var value = text ?? '';
+    final standIn = value.isEmpty;
     if (value.isEmpty) {
       value = elementDisplayName(field);
     }
@@ -655,9 +685,16 @@ class HudDesigner {
     }
     final (main, suffix, suffixScale) = textParts(field, value, elem);
     final unit = unitSuffixText(elem, field, units);
-    // A `max_width` shrinks the font.
+    // A `max_width` shrinks the font. The name standing in for a value
+    // that is empty now (an NDL shown only after a stop clears, a tank
+    // pressure the log does not have) is fitted to the value's place: the
+    // element's `max_width`, else three digits (owner, 2026-12-22; spec
+    // §10.258). At its full size a long name ran far off the screen; Python's
+    // size with [HudRenderer.pythonCrowding].
     size = renderer.fittedFontSize(
-      elem,
+      standIn && !renderer.pythonCrowding
+          ? _standInFit(elem, size, family, weight)
+          : elem,
       size,
       main,
       suffixStr: suffix,

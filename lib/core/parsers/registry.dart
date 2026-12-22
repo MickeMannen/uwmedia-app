@@ -23,6 +23,7 @@ import 'package:uwmedia_app/core/parsers/shearwater.dart';
 import 'package:uwmedia_app/core/parsers/subsurface.dart';
 import 'package:uwmedia_app/core/parsers/subsurface_csv.dart';
 import 'package:uwmedia_app/core/parsers/suunto.dart';
+import 'package:uwmedia_app/core/parsers/symbios.dart';
 import 'package:uwmedia_app/core/parsers/uddf.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
 
@@ -33,6 +34,7 @@ const String subsurfaceCsvFormat = 'subsurface_csv';
 const String shearwaterXmlFormat = 'shearwater_xml';
 const String shearwaterCsvFormat = 'shearwater_csv';
 const String suuntoJsonFormat = 'suunto_json';
+const String symbiosCsvFormat = 'symbios_csv';
 
 /// The file suffixes a dive log can have.
 const Set<String> logExtensions = {
@@ -66,6 +68,8 @@ final Map<String, LogParser> logParsers = {
   shearwaterXmlFormat: (bytes, path, _) => parseShearwater(bytes, path),
   shearwaterCsvFormat: (bytes, path, _) => parseShearwater(bytes, path),
   suuntoJsonFormat: (bytes, path, _) => parseSuunto(bytes, path),
+  symbiosCsvFormat: (bytes, path, _) =>
+      parseSymbios(decodeUtf8Sig(bytes), path),
 };
 
 // What Python's str.splitlines() breaks a line at.
@@ -169,6 +173,9 @@ String? detectLogFormat(String path, Uint8List head) {
   final firstLine = text.isEmpty ? '' : text.split(_lineBreak).first;
   if (firstLine.startsWith('Dive Number,')) {
     return shearwaterCsvFormat;
+  }
+  if (isSymbiosLog(firstLine)) {
+    return symbiosCsvFormat;
   }
   if (isSubsurfaceProfileHeader(firstLine)) {
     return subsurfaceCsvFormat;

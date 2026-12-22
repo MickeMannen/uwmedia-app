@@ -358,6 +358,18 @@ List<Dive> parseGarminMessages(
     );
   }
 
+  // The watch's battery level, every minute or so (spec §10.254).
+  final batteryLevels = <(DateTime, double)>[];
+  for (final status in list('device_status_mesgs')) {
+    final time = _instant(status['timestamp']);
+    final level = _double(status['battery_level']);
+    if (time != null && level != null && level >= 0 && level <= 100) {
+      batteryLevels.add((local(time), level));
+    }
+  }
+  _sortByTime(batteryLevels, (pair) => pair.$1);
+  var batteryPtr = 0;
+
   // Dive-alert events: a more direct state signal than depth bands. A
   // value the profile does not name stays a number, as text.
   final alertEvents = <(DateTime, String)>[];
@@ -459,6 +471,11 @@ List<Dive> parseGarminMessages(
     }
     final tsLocal = local(time);
 
+    while (batteryPtr + 1 < batteryLevels.length &&
+        !batteryLevels[batteryPtr + 1].$1.isAfter(tsLocal)) {
+      batteryPtr += 1;
+    }
+
     // Catch the tanks and the breathed gas up to this record.
     var tanksChanged = false;
     while (tankPtr < sortedTankTimes.length &&
@@ -548,6 +565,8 @@ List<Dive> parseGarminMessages(
         rmv: _double(record['rmv']),
         heartRate: _int(record['heart_rate']),
         cns: _int(record['cns_load']),
+        // The first level counts from the start: the log has none before it.
+        battery: batteryLevels.isEmpty ? null : batteryLevels[batteryPtr].$2,
         po2: po2,
         divemode: divemode,
         setpoint: onLoop ? setpoint : null,

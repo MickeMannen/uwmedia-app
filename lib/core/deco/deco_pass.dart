@@ -47,6 +47,10 @@ GasDefinition decoGas(String name, double o2Percent, double hePercent) {
 /// the port's model it is `null` (spec §10.8, §10.17). The SAC fill takes
 /// it the same way.
 ///
+/// With [loopPo2FromLog] a sample on the loop without a setpoint is
+/// recomputed at the PO2 the log gives it (a computer that logs what its
+/// cells read, not the setpoint).
+///
 /// [unrecordableGas] is for the UDDF parser: Python cannot
 /// record a gas without a name as the one breathed, and gives the whole
 /// recompute up when that gas comes into use. If the gas with this name is
@@ -56,6 +60,7 @@ void applyDecoAndGas(
   List<GasDefinition> gases, {
   (double low, double high)? fileGf,
   bool fileLogsStops = false,
+  bool loopPo2FromLog = false,
   String? unrecordableGas,
 }) {
   if (waypoints.isEmpty) {
@@ -74,7 +79,9 @@ void applyDecoAndGas(
         divetime: wp.timeSinceStart,
         depth: wp.depth ?? 0.0,
         datetime: wp.timestamp,
-        setpoint: wp.setpoint,
+        setpoint:
+            wp.setpoint ??
+            (loopPo2FromLog && wp.divemode == 'closedcircuit' ? wp.po2 : null),
         diluentO2Percent: wp.diluentO2Percent,
         diluentHePercent: wp.diluentHePercent,
       ),

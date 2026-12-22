@@ -369,10 +369,11 @@ void main() {
         ((brand as List<dynamic>)[0] as String?, brand[1] as String?),
     ];
     // The port's sample dive has SAC, VSAC and the tank sizes; Python's has
-    // none (spec §10.54). Left out here; the rules are compared with them.
+    // none (spec §10.54), nor a heading (§10.250). Left out here; the rules are compared with them.
     Map<String, dynamic> withoutSac(Map<String, dynamic> wp) => wp
       ..remove('pressure_sac')
-      ..remove('volume_sac');
+      ..remove('volume_sac')
+      ..remove('heading');
     Object? dump(Waypoint wp) => withoutNulls(withoutSac(wp.toJson()));
     Object? dumpDive(Dive dive) {
       final json = dive.toJson()

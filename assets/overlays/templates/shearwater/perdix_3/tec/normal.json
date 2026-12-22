@@ -57,7 +57,8 @@
         "scale": 1.0,
         "value_format": "minutes",
         "font_family": "Roboto Condensed",
-        "valign": "bottom"
+        "valign": "bottom",
+        "max_width": 121
       },
       {
         "id": "state_badge",
@@ -164,6 +165,7 @@
         "scale": 1.0,
         "font_family": "Roboto Condensed",
         "valign": "bottom",
+        "max_width": 148,
         "value_format": "minutes"
       }
     ],

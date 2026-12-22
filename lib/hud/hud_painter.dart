@@ -173,6 +173,22 @@ class HudPainter {
           _draw(canvas, inner);
         }
         canvas.restore();
+      case ClippedOp():
+        canvas
+          ..save()
+          ..clipRect(
+            ui.Rect.fromLTRB(
+              op.x0.toDouble(),
+              op.y0.toDouble(),
+              op.x1.toDouble(),
+              op.y1.toDouble(),
+            ),
+            doAntiAlias: false,
+          );
+        for (final inner in op.ops) {
+          _draw(canvas, inner);
+        }
+        canvas.restore();
       case CvRoundedRectOp():
         final rect = ui.RRect.fromRectAndRadius(
           ui.Rect.fromLTRB(

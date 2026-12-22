@@ -1124,6 +1124,7 @@ const _addKinds = {
   'arc': 'Arc gauge',
   'segment_bar': 'Segment bar',
   'depth_meter': 'Depth meter',
+  'compass': 'Compass',
 };
 
 // The kinds the dialog's field picker is shown for.
@@ -1169,6 +1170,10 @@ class _AddElementDialogState extends State<_AddElementDialog> {
       "An upright depth scale from the surface to the dive's greatest "
           'depth and a tenth more, with a marker at the depth now; the '
           'dive time can stand under it.',
+    'compass' =>
+      'A compass tape that turns with the heading in the log. Only few '
+          "computers log one (Halcyon's Symbios does); without it the band "
+          'stays empty.',
     'segment_bar' =>
       'Vertical stack of segments lit from the bottom by the field over '
           "Range min - max (Suunto's ascent bar: 5 segments, 0-10 m/min, one "

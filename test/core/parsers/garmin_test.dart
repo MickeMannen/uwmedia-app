@@ -556,6 +556,62 @@ void main() {
       );
     });
 
+    test("the watch's battery level (spec §10.254)", () {
+      final start = DateTime.utc(2026, 1, 1, 10);
+      DateTime at(int seconds) => start.add(Duration(seconds: seconds));
+      List<double?> read(List<Map<String, Object?>> levels) => [
+        for (final wp in parseGarminMessages({
+          'activity_mesgs': [
+            {'total_timer_time': 60.0},
+          ],
+          'session_mesgs': [
+            {'start_time': start},
+          ],
+          'device_status_mesgs': levels,
+          'record_mesgs': [
+            for (final t in [0, 30, 60, 90]) {'timestamp': at(t), 'depth': 1.0},
+          ],
+        }, '/logs/x.fit').single.waypoints)
+          wp.battery,
+      ];
+      // The first one counts from the start, each until the next.
+      expect(
+        read([
+          {'timestamp': at(20), 'battery_level': 88},
+          {'timestamp': at(60), 'battery_level': 87},
+        ]),
+        [88, 88, 87, 87],
+      );
+      expect(read([]), [null, null, null, null]);
+      // Not a level, or not known when.
+      expect(
+        read([
+          {'timestamp': at(20), 'battery_level': 255},
+          {'battery_level': 80},
+        ]),
+        [null, null, null, null],
+      );
+
+      // From the bytes: message 104, field 2 of a file.
+      final stamp = at(20).difference(DateTime.utc(1989, 12, 31)).inSeconds;
+      final data = [
+        ...[0x40, 0, 0, 104, 0, 2, 253, 4, 0x86, 2, 1, 2], // the definition
+        0, stamp & 255, stamp >> 8 & 255, stamp >> 16 & 255, stamp >> 24, 88,
+      ];
+      final status = readFitMessages(
+        Uint8List.fromList([
+          ...[12, 0x20, 0, 0, data.length, 0, 0, 0],
+          ...'.FIT'.codeUnits,
+          ...data,
+          0,
+          0,
+        ]),
+      )['device_status_mesgs']!.single;
+      expect(status['battery_level'], 88);
+      // Seconds from FIT's own start, as every message has it.
+      expect(status['timestamp'], stamp);
+    });
+
     test('a file that is not FIT has no dive', () {
       expect(
         parseGarmin(utf8.encode('not a fit file at all'), '/logs/x.fit'),

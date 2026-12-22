@@ -50,6 +50,16 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    `pubspec.yaml` set `version: <version>+<build>` where build is the
    previous build number plus one. Show the changelog section to the
    owner before going on.
+   **The overlays, for the owner to look at** (owner, 2026-12-21), before
+   anything is committed:
+   ```
+   OVERLAY_SHEETS_VERSION=<version> flutter test tool/overlay_sheets.dart
+   ```
+   It writes one picture per dive computer, with every page in many
+   situations, and `check.txt` to `test_data/overlays/<version>/`. Give
+   the owner the folder and what `check.txt` has that the previous
+   release's did not, and wait for their word before step 3. Overlays
+   changed after that are drawn and shown again.
 3. **On `v0.1`**: commit those two files with the message
    `Release <version>` and push it: `git push gitea v0.1`.
 4. **On `main`**: one commit whose tree is `v0.1`'s without the

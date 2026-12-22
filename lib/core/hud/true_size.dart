@@ -33,6 +33,9 @@ const bundledPictureWidthsMm = <String, double>{
   'garmin/mk3i': 62,
   // The handset is 94.4 x 63 x 19.8 mm (owner, 2026-12-16).
   'halcyon/symbios': 94.4,
+  // An image seen at a distance, not a thing of a size: a little narrower
+  // than a Perdix, so that its text is as easy to read (assumed).
+  'halcyon/symbios_hud': 72,
   'shearwater/perdix_2': 81,
   'shearwater/perdix_3': 81,
   'shearwater/petrel': 83,

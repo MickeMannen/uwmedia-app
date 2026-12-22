@@ -1147,6 +1147,15 @@ String resolveBlinkColor(
   return phase < 0.5 ? blinkColor : baseColor;
 }
 
+/// Whether a dive was logged without a transmitter: no tank of it has a
+/// pressure at any time (spec §10.254).
+bool hasNoTankPressure(Dive? dive) =>
+    dive != null &&
+    dive.waypoints.isNotEmpty &&
+    dive.waypoints.every(
+      (wp) => wp.tanks.values.every((tank) => tank.pressureBar == null),
+    );
+
 /// 'single_tank' or 'sidemount' page variant for a whole dive, from its
 /// logged tank count (two or more tank keys: sidemount). A rebreather dive
 /// is never sidemount.

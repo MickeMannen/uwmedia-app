@@ -1,0 +1,539 @@
+{
+  "manufacturer": "Halcyon",
+  "model": "Symbios HUD",
+  "design_width": 1920,
+  "design_height": 1080,
+  "rules": {
+    "ndl": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ndl_zero": "#FFFFFF",
+    "tank_pressure": [],
+    "tank_reserve": {
+      "default_bar": 50,
+      "critical_default_bar": 50,
+      "reserve_color": "#FF0000",
+      "critical_color": "#FF0000",
+      "critical_blink": true,
+      "style": "text"
+    },
+    "ascent_rate": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ceiling_broken": {
+      "margin": 0.5,
+      "color": "#FF0000"
+    },
+    "deco_stop": {
+      "approach_m": 3.0,
+      "at_stop_m": 1.0,
+      "violation_above_m": 0.5
+    },
+    "safety_stop": {
+      "text": "SAFETY",
+      "color": "#0000FF",
+      "trigger_max_depth": 10.0,
+      "duration_sec": 180,
+      "stop_depth": 4.5,
+      "start_window": 1.5,
+      "pause_above": 1.5,
+      "min_depth": 0.5
+    },
+    "badge_states": {
+      "safety_stop": {
+        "label": "SAFETY",
+        "color": "#0000FF",
+        "value_color": "#FFFFFF",
+        "show_depth": false,
+        "timer_format": "m:ss"
+      },
+      "deco": null,
+      "clear": null
+    },
+    "display": {
+      "depth_decimals": {
+        "metric": 1,
+        "imperial": 0
+      },
+      "air_text": "NX21"
+    },
+    "_source": "Symbios HUD manual v2.1.26 (the pages printed on it), the same rules as the Symbios Handset's: white values and blue labels; air reads NX21 (p.20-21); the pressure flashes red and white below 50 bar (p.21); a 3 minute safety stop between 3 and 5 m (p.22), given as the Handset's 4.5 m and 1.5 m either way; the depth flashes red and white more than 0.5 m above the deco stop, where the HUD flashes the stop's depth (p.22). Assumed: the safety stop armed past 10 m. CCR (p.24-26): a pO2 sensor above 1.6 bar or below 0.3 flashes red and white (the HUD flashes the low one red and blue); one that disagrees with the other two is grey.",
+    "po2_cc": {
+      "min": 0.3,
+      "max": 1.6,
+      "color": "#FF0000",
+      "blink": true
+    },
+    "cells": {
+      "vote_fraction": 0.2,
+      "min": 0.3,
+      "max": 1.6,
+      "failed_color": "#808080",
+      "out_of_range_color": "#FF0000"
+    }
+  },
+  "hud_skin": {
+    "type": "image",
+    "anchor": "BOTTOM_LEFT",
+    "ref_offset_x": 16.0,
+    "ref_offset_y": -16.0,
+    "opacity": 1.0,
+    "path": "normal.png",
+    "scale": 0.4,
+    "screen": {
+      "x0": 0.0,
+      "y0": 0.0,
+      "x1": 1.0,
+      "y1": 1.0,
+      "shape": "rect"
+    },
+    "linked_elements": [
+      {
+        "id": "compass",
+        "field": "heading",
+        "type": "compass",
+        "rel_x": 0.15164,
+        "rel_y": 0.02869,
+        "width": 697,
+        "height": 180,
+        "degrees": 85,
+        "font_size": 132,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "color": "#FFFFFF",
+        "scale": 1.0,
+        "label": "The heading, on the skin's blue band (manual p.20-29 figures); empty when the log has none"
+      },
+      {
+        "id": "label_depth",
+        "field": "custom:DEPTH",
+        "rel_x": 0.232,
+        "rel_y": 0.29,
+        "color": "#0000FF",
+        "font_size": 80,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "depth",
+        "field": "depth",
+        "rel_x": 0.408,
+        "rel_y": 0.482,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline",
+        "max_width": 290
+      },
+      {
+        "id": "label_time",
+        "field": "custom:TIME",
+        "rel_x": 0.836,
+        "rel_y": 0.29,
+        "color": "#0000FF",
+        "font_size": 80,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "dive_time",
+        "field": "dive_time",
+        "rel_x": 0.836,
+        "rel_y": 0.482,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "m:ss",
+        "small_suffix": "seconds",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline",
+        "max_width": 360
+      },
+      {
+        "id": "po2_1",
+        "field": "po2_1",
+        "rel_x": 0.168,
+        "rel_y": 0.608,
+        "color": "#FFFFFF",
+        "font_size": 126,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 225,
+        "label": "pO2 sensor 1 (manual p.24-25)"
+      },
+      {
+        "id": "po2_2",
+        "field": "po2_2",
+        "rel_x": 0.514,
+        "rel_y": 0.608,
+        "color": "#FFFFFF",
+        "font_size": 126,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 225,
+        "label": "pO2 sensor 2 (manual p.24-25)"
+      },
+      {
+        "id": "po2_3",
+        "field": "po2_3",
+        "rel_x": 0.815,
+        "rel_y": 0.608,
+        "color": "#FFFFFF",
+        "font_size": 126,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "decimal2",
+        "max_width": 225,
+        "label": "pO2 sensor 3 (manual p.24-25)"
+      },
+      {
+        "id": "label_ndl",
+        "field": "custom:NDL",
+        "rel_x": 0.703,
+        "rel_y": 0.622,
+        "color": "#0000FF",
+        "font_size": 80,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0,
+        "hide_in_states": [
+          "deco",
+          "safety_stop"
+        ]
+      },
+      {
+        "id": "ndl",
+        "field": "ndl",
+        "rel_x": 0.703,
+        "rel_y": 0.838,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "minutes",
+        "hide_in_states": [
+          "deco",
+          "safety_stop"
+        ],
+        "max_width": 240
+      },
+      {
+        "id": "label_stop",
+        "field": "custom:STOP",
+        "rel_x": 0.52,
+        "rel_y": 0.622,
+        "color": "#0000FF",
+        "font_size": 80,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0,
+        "hide_in_states": [
+          "normal",
+          "safety_stop",
+          "clear"
+        ]
+      },
+      {
+        "id": "stop_depth",
+        "field": "deco_stop_depth",
+        "rel_x": 0.51,
+        "rel_y": 0.838,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "hide_in_states": [
+          "normal",
+          "safety_stop",
+          "clear"
+        ],
+        "max_width": 170
+      },
+      {
+        "id": "label_tts",
+        "field": "custom:TTS",
+        "rel_x": 0.8,
+        "rel_y": 0.622,
+        "color": "#0000FF",
+        "font_size": 80,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0,
+        "hide_in_states": [
+          "normal",
+          "safety_stop",
+          "clear"
+        ]
+      },
+      {
+        "id": "tts",
+        "field": "tts",
+        "rel_x": 0.775,
+        "rel_y": 0.838,
+        "color": "#FFFFFF",
+        "font_size": 150,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "minutes",
+        "hide_in_states": [
+          "normal",
+          "safety_stop",
+          "clear"
+        ],
+        "max_width": 190
+      },
+      {
+        "id": "safety",
+        "field": "state_badge",
+        "type": "badge",
+        "rel_x": 0.836,
+        "rel_y": 0.622,
+        "font_size": 80,
+        "value_font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "value_align": "right",
+        "timer_format": "m:ss",
+        "max_width": 300,
+        "line_spacing": 1.0,
+        "hide_in_states": [
+          "deco",
+          "clear"
+        ],
+        "scale": 1.0,
+        "label": "SAFETY over the safety stop's countdown (manual p.21-22)"
+      },
+      {
+        "id": "gasmix",
+        "field": "gasmix",
+        "rel_x": 0.156,
+        "rel_y": 0.734,
+        "color": "#FFFFFF",
+        "font_size": 115,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "bottom",
+        "scale": 1.0,
+        "uppercase": true,
+        "max_width": 250
+      },
+      {
+        "id": "label_dil",
+        "field": "custom:D.",
+        "rel_x": 0.139,
+        "rel_y": 0.772,
+        "color": "#FFFFFF",
+        "font_size": 72,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "label_dil_unit",
+        "field": "unit:pressure",
+        "rel_x": 0.196,
+        "rel_y": 0.772,
+        "color": "#FFFFFF",
+        "font_size": 72,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "dil_pressure",
+        "field": "primary_tank_pressure",
+        "rel_x": 0.156,
+        "rel_y": 0.978,
+        "color": "#FFFFFF",
+        "font_size": 108,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "max_width": 200,
+        "label": "The diluent's pressure: the first tank (manual p.24)"
+      },
+      {
+        "id": "circuit",
+        "field": "circuit",
+        "rel_x": 0.498,
+        "rel_y": 0.96,
+        "color": "#FFFFFF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "label": "The mode: CC on the loop, BO on bailout (manual p.24, p.27)"
+      },
+      {
+        "id": "gas_small",
+        "field": "gasmix",
+        "rel_x": 0.512,
+        "rel_y": 0.96,
+        "color": "#FFFFFF",
+        "font_size": 50,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "bottom",
+        "scale": 1.0,
+        "uppercase": true,
+        "max_width": 130,
+        "label": "The diluent on the loop, the gas breathed on bailout; written 21 over 00 on the HUD"
+      },
+      {
+        "id": "o2_pressure",
+        "field": "secondary_tank_pressure",
+        "rel_x": 0.836,
+        "rel_y": 0.978,
+        "color": "#FFFFFF",
+        "font_size": 108,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "bottom",
+        "scale": 1.0,
+        "value_format": "integer",
+        "max_width": 200,
+        "label": "The oxygen's pressure: the second tank (manual p.24)"
+      },
+      {
+        "id": "dil_bar",
+        "field": "primary_tank_pressure",
+        "type": "arc",
+        "rel_x": 0.02869,
+        "rel_y": -0.54918,
+        "width": 2123,
+        "height": 2123,
+        "thickness": 12,
+        "start_angle": 153,
+        "sweep": 55,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 300,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "The diluent's pressure, 0 to 300 bar, along the left scale (manual p.24-25)"
+      },
+      {
+        "id": "o2_bar",
+        "field": "secondary_tank_pressure",
+        "type": "arc",
+        "rel_x": -1.15164,
+        "rel_y": -0.54918,
+        "width": 2123,
+        "height": 2123,
+        "thickness": 12,
+        "start_angle": 332,
+        "sweep": 55,
+        "segments": 1,
+        "segment_gap": 0,
+        "range_min": 0,
+        "range_max": 300,
+        "color": "#FFFFFF",
+        "track_color": "#000000",
+        "scale": 1.0,
+        "label": "The oxygen's pressure, 0 to 300 bar, along the right scale (manual p.24)",
+        "fill_from": "end"
+      },
+      {
+        "id": "label_sp",
+        "field": "custom:SP",
+        "rel_x": 0.5,
+        "rel_y": 0.29,
+        "color": "#FFFFFF",
+        "font_size": 72,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "scale": 1.0,
+        "hide_in_circuits": [
+          "BO",
+          "OC"
+        ]
+      },
+      {
+        "id": "setpoint",
+        "field": "setpoint",
+        "rel_x": 0.505,
+        "rel_y": 0.29,
+        "color": "#FFFFFF",
+        "font_size": 72,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0,
+        "value_format": "decimal1",
+        "hide_in_circuits": [
+          "BO",
+          "OC"
+        ],
+        "label": "The setpoint (manual p.25: SP1.1, green, yellow or red by how far the pO2 is from it)"
+      }
+    ]
+  }
+}

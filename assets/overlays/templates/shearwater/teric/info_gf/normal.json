@@ -188,7 +188,8 @@
         "align": "right",
         "hide_when_notice": true,
         "font_family": "Roboto Condensed",
-        "valign": "bottom"
+        "valign": "bottom",
+        "max_width": 50
       },
       {
         "field": "custom:SurfGF",
@@ -224,7 +225,8 @@
         "align": "right",
         "hide_when_notice": true,
         "font_family": "Roboto Condensed",
-        "valign": "bottom"
+        "valign": "bottom",
+        "max_width": 50
       },
       {
         "field": "dive_time",

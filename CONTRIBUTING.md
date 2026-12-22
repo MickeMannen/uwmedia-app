@@ -112,6 +112,13 @@ The default run excludes `golden` and `release` (`tool/run_tests.sh`,
   `fit_edit.json` is what "Adjust time" and "Merge dives" write for the
   real FIT logs (`tool/python_reference/fit_edit_fixture.py --real`),
   compared by `test/core/parsers/real_fit_edit_test.dart`.
+- `test_data/overlays/<version>/` (local, never committed) holds one
+  picture per dive computer with every page of its overlay in the
+  situations that have gone wrong before, for the owner to look through
+  before a release. `OVERLAY_SHEETS_VERSION=<version> flutter test
+  tool/overlay_sheets.dart` makes them in about a minute; a cell with a red
+  frame has a text cut off or on another one, and `check.txt` lists those.
+  A new kind of fault gets a column of its own in the tool.
 - `test/fixtures/` holds the small files that are in git; its `README.md`
   lists each file and its review. `media/` has the three reviewed media
   files copied from the Python repo (the owner approved copying its test

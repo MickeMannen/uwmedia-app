@@ -235,6 +235,14 @@ abstract interface class RunPictureListener {
   void wrote(String path);
 }
 
+/// A listener that also hears of a step of a file after its render, one
+/// that can take a while with the bar already full, such as exiftool's
+/// copy of the tags into a large video (owner, 2026-12-22; spec §10.256):
+/// the page says what it is doing then.
+abstract interface class RunStepListener {
+  void step(String text);
+}
+
 /// The dives of a folder of logs, and a line for each log that could not
 /// be read.
 typedef LoadedDives = ({List<Dive> dives, List<String> messages});

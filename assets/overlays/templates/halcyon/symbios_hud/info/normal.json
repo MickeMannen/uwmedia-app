@@ -1,0 +1,251 @@
+{
+  "manufacturer": "Halcyon",
+  "model": "Symbios HUD",
+  "design_width": 1920,
+  "design_height": 1080,
+  "rules": {
+    "ndl": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ndl_zero": "#FFFFFF",
+    "tank_pressure": [],
+    "tank_reserve": {
+      "default_bar": 50,
+      "critical_default_bar": 50,
+      "reserve_color": "#FF0000",
+      "critical_color": "#FF0000",
+      "critical_blink": true,
+      "style": "text"
+    },
+    "ascent_rate": [
+      {
+        "min": 0,
+        "color": "#FFFFFF"
+      }
+    ],
+    "ceiling_broken": {
+      "margin": 0.5,
+      "color": "#FF0000"
+    },
+    "deco_stop": {
+      "approach_m": 3.0,
+      "at_stop_m": 1.0,
+      "violation_above_m": 0.5
+    },
+    "safety_stop": {
+      "text": "SAFETY",
+      "color": "#0000FF",
+      "trigger_max_depth": 10.0,
+      "duration_sec": 180,
+      "stop_depth": 4.5,
+      "start_window": 1.5,
+      "pause_above": 1.5,
+      "min_depth": 0.5
+    },
+    "badge_states": {
+      "safety_stop": {
+        "label": "SAFETY",
+        "color": "#0000FF",
+        "value_color": "#FFFFFF",
+        "show_depth": false,
+        "timer_format": "m:ss"
+      },
+      "deco": null,
+      "clear": null
+    },
+    "display": {
+      "depth_decimals": {
+        "metric": 1,
+        "imperial": 0
+      },
+      "air_text": "NX21"
+    },
+    "_source": "Symbios HUD manual v2.1.26 (the pages printed on it), the same rules as the Symbios Handset's: white values and blue labels; air reads NX21 (p.20-21); the pressure flashes red and white below 50 bar (p.21); a 3 minute safety stop between 3 and 5 m (p.22), given as the Handset's 4.5 m and 1.5 m either way; the depth flashes red and white more than 0.5 m above the deco stop, where the HUD flashes the stop's depth (p.22). Assumed: the safety stop armed past 10 m."
+  },
+  "hud_skin": {
+    "type": "image",
+    "anchor": "BOTTOM_LEFT",
+    "ref_offset_x": 16.0,
+    "ref_offset_y": -16.0,
+    "opacity": 1.0,
+    "path": "normal.png",
+    "scale": 0.4,
+    "screen": {
+      "x0": 0.0,
+      "y0": 0.0,
+      "x1": 1.0,
+      "y1": 1.0,
+      "shape": "rect"
+    },
+    "linked_elements": [
+      {
+        "id": "label_max",
+        "field": "custom:MAX",
+        "rel_x": 0.25,
+        "rel_y": 0.0451,
+        "color": "#0000FF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "max_depth",
+        "field": "max_depth",
+        "rel_x": 0.25,
+        "rel_y": 0.2705,
+        "color": "#FFFFFF",
+        "font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline"
+      },
+      {
+        "id": "date",
+        "field": "date",
+        "rel_x": 0.735,
+        "rel_y": 0.0451,
+        "color": "#0000FF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "time_of_day",
+        "field": "time_of_day",
+        "rel_x": 0.735,
+        "rel_y": 0.2705,
+        "color": "#FFFFFF",
+        "font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0
+      },
+      {
+        "id": "label_avg",
+        "field": "custom:AVG",
+        "rel_x": 0.25,
+        "rel_y": 0.2992,
+        "color": "#0000FF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "avg_depth",
+        "field": "avg_depth",
+        "rel_x": 0.25,
+        "rel_y": 0.5246,
+        "color": "#FFFFFF",
+        "font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline"
+      },
+      {
+        "id": "label_temp",
+        "field": "custom:TEMP",
+        "rel_x": 0.25,
+        "rel_y": 0.5533,
+        "color": "#0000FF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "temp",
+        "field": "temp",
+        "rel_x": 0.25,
+        "rel_y": 0.7787,
+        "color": "#FFFFFF",
+        "font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0,
+        "small_suffix": "decimals",
+        "small_suffix_scale": 0.7,
+        "small_suffix_align": "baseline"
+      },
+      {
+        "id": "label_cns",
+        "field": "custom:CNS %",
+        "rel_x": 0.735,
+        "rel_y": 0.5533,
+        "color": "#0000FF",
+        "font_size": 66,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "cns",
+        "field": "cns",
+        "rel_x": 0.735,
+        "rel_y": 0.7787,
+        "color": "#FFFFFF",
+        "font_size": 140,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "center",
+        "valign": "bottom",
+        "scale": 1.0
+      },
+      {
+        "id": "label_gf",
+        "field": "custom:GF",
+        "rel_x": 0.15,
+        "rel_y": 0.8361,
+        "color": "#FFFFFF",
+        "font_size": 120,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "right",
+        "valign": "top",
+        "scale": 1.0
+      },
+      {
+        "id": "gf_setting",
+        "field": "gf_setting",
+        "rel_x": 0.155,
+        "rel_y": 0.8361,
+        "color": "#FFFFFF",
+        "font_size": 120,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "top",
+        "scale": 1.0
+      }
+    ]
+  }
+}

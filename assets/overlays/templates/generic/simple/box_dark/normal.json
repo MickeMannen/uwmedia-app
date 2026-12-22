@@ -32,7 +32,8 @@
         "unit_suffix": true,
         "unit_scale": 0.55,
         "unit_dx": 0.0,
-        "unit_dy": 0.0
+        "unit_dy": 0.0,
+        "max_width": 243
       },
       {
         "id": "label_time",

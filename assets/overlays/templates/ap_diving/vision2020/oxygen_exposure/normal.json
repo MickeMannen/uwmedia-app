@@ -17,7 +17,8 @@
         "metric": 1,
         "imperial": 0
       },
-      "air_text": "Air"
+      "air_text": "Air",
+      "ndl_unbounded_text": "999"
     },
     "_source": "2020VISION Colour Display User Instructions, issue 6 (April 2018), p.17-19, p.25, p.28-29; AP Inspiration Rebreather User Manual (2026), p.104-107, p.130-134. The SMART colour theme (p.23): white values, grey for the setpoint and the greatest depth, the no stop time (NST) in green, the time to the surface (TTS) and the ceiling in yellow (p.18). The handset counts no safety stop and shows the ceiling itself, to a tenth of a metre, not a stop (Inspiration manual p.29: \"there are no artificial 3m stops\"); air reads Air (p.104)."
   },

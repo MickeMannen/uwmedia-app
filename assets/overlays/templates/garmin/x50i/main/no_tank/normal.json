@@ -1,0 +1,176 @@
+{
+  "base": "../normal.json",
+  "skin": "normal.png",
+  "remove": [
+    "label_vsac",
+    "label_atr",
+    "volume_sac",
+    "air_remaining"
+  ],
+  "overrides": {
+    "gasmix": {
+      "rel_x": 0.19083,
+      "rel_y": 0.678,
+      "max_width": 96,
+      "align": "left"
+    },
+    "label_tts": {
+      "rel_x": 0.49958,
+      "rel_y": 0.41502
+    },
+    "tts": {
+      "rel_x": 0.49958,
+      "rel_y": 0.45293
+    },
+    "label_max_depth": {
+      "rel_x": 0.7157,
+      "rel_y": 0.41502
+    },
+    "max_depth": {
+      "rel_x": 0.7172,
+      "rel_y": 0.45293
+    }
+  },
+  "linked_elements": [
+    {
+      "id": "label_po2",
+      "field": "custom:PO2",
+      "rel_x": 0.30015,
+      "rel_y": 0.65511,
+      "color": "#999999",
+      "font_size": 21,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold"
+    },
+    {
+      "id": "po2",
+      "field": "po2",
+      "rel_x": 0.30015,
+      "rel_y": 0.68569,
+      "color": "#FFFFFF",
+      "font_size": 35,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold",
+      "value_format": "decimal2"
+    },
+    {
+      "id": "label_current_gas",
+      "field": "custom:CURRENT GAS",
+      "align": "center",
+      "rel_x": 0.60891,
+      "rel_y": 0.22413,
+      "color": "#999999",
+      "font_size": 27,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold",
+      "hide_when_notice": true
+    },
+    {
+      "id": "gasmix_current",
+      "field": "gasmix",
+      "align": "center",
+      "rel_x": 0.60789,
+      "rel_y": 0.26351,
+      "color": "#FFFFFF",
+      "font_size": 76,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold",
+      "max_width": 383,
+      "hide_when_notice": true
+    },
+    {
+      "id": "label_battery",
+      "field": "custom:BATT.",
+      "align": "center",
+      "rel_x": 0.463,
+      "rel_y": 0.60592,
+      "color": "#999999",
+      "font_size": 27,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold"
+    },
+    {
+      "id": "battery",
+      "field": "battery",
+      "rel_x": 0.48100000000000004,
+      "rel_y": 0.664,
+      "color": "#FFFFFF",
+      "font_size": 46,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "align": "right",
+      "value_format": "integer",
+      "font_weight": "bold"
+    },
+    {
+      "id": "battery_unit",
+      "field": "custom:%",
+      "rel_x": 0.48200000000000004,
+      "rel_y": 0.664,
+      "color": "#FFFFFF",
+      "font_size": 46,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold"
+    },
+    {
+      "id": "label_time_of_day",
+      "field": "custom:TOD",
+      "align": "center",
+      "rel_x": 0.6082,
+      "rel_y": 0.60592,
+      "color": "#999999",
+      "font_size": 27,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold"
+    },
+    {
+      "id": "time_of_day",
+      "field": "time_of_day",
+      "rel_x": 0.6082,
+      "rel_y": 0.664,
+      "color": "#FFFFFF",
+      "font_size": 46,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "align": "center",
+      "font_weight": "bold"
+    },
+    {
+      "id": "label_temp",
+      "field": "custom:TEMP.",
+      "align": "center",
+      "rel_x": 0.7535,
+      "rel_y": 0.60592,
+      "color": "#999999",
+      "font_size": 27,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold"
+    },
+    {
+      "id": "temp",
+      "field": "temp",
+      "align": "center",
+      "rel_x": 0.7535,
+      "rel_y": 0.664,
+      "color": "#FFFFFF",
+      "font_size": 46,
+      "font_family": "Roboto Condensed",
+      "scale": 1.0,
+      "font_weight": "bold",
+      "unit_suffix": true,
+      "unit_scale": 0.5,
+      "unit_dx": -1.8,
+      "unit_dy": -1.8,
+      "unit_color": "#999999",
+      "value_format": "integer"
+    }
+  ]
+}

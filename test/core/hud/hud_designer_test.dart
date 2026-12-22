@@ -69,7 +69,7 @@ void main() {
         glyphs: reference['glyphs'] as Map<String, dynamic>? ?? const {},
       ),
       rules,
-    ),
+    )..pythonCrowding = true,
   );
   final own = HudDesigner(
     HudRenderer(
@@ -80,7 +80,7 @@ void main() {
         ),
       ),
       rules,
-    ),
+    )..pythonCrowding = true,
   );
 
   group('tests/test_hud_designer.py and test_hud_designer_math.py', () {
@@ -500,9 +500,7 @@ void main() {
           );
           layout = asPython(
             [brand, computer, id, ?variant].join('/'),
-            stripVariantMarkers(
-              loadLayoutFile(path, (file) => File(file).readAsStringSync()),
-            ),
+            stripVariantMarkers(loadLayoutFile(path, readAsPython)),
           );
         }
         final skin = layout['hud_skin'] as Map<String, dynamic>;

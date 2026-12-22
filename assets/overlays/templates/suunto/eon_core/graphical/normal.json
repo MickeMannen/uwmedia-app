@@ -215,7 +215,8 @@
         "valign": "bottom",
         "small_suffix": "decimals",
         "small_suffix_scale": 0.5,
-        "small_suffix_align": "baseline"
+        "small_suffix_align": "baseline",
+        "max_width": 108
       },
       {
         "id": "ndl_arc",

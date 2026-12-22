@@ -290,7 +290,7 @@ void main() {
       'a Descent X50i\'s tank icons stand on the pressure digits\' foot',
       () {
         final renderer = HudRenderer(_fonts, _rules);
-        for (final page in ['main/single_tank', 'main/sidemount', 'cc']) {
+        for (final page in ['main/single_tank', 'main/sidemount']) {
           final file = '$_templates/garmin/x50i/$page/normal.json';
           final layout = stripVariantMarkers(_layoutFile(file));
           final skin = layout['hud_skin'] as Map<String, dynamic>;

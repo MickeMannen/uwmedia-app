@@ -19,10 +19,12 @@ const _root = 'assets/overlays/templates';
 
 // As the Python app has the templates (spec §10.83), which the fixture
 // was made from.
-String _read(String path) => asPythonText(path, File(path).readAsStringSync());
+String _read(String path) =>
+    pythonLayoutOf(path)?.readAsStringSync() ??
+    asPythonText(path, File(path).readAsStringSync());
 
 (int, int)? _sizeOf(String path) {
-  final file = File(path);
+  final file = File(withoutParents(path));
   return file.existsSync() ? imageSize(file.readAsBytesSync()) : null;
 }
 

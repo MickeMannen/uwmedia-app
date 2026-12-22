@@ -31,6 +31,7 @@ import 'package:uwmedia_app/core/parsers/garmin.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/core/parsers/shearwater.dart';
 import 'package:uwmedia_app/core/parsers/suunto.dart';
+import 'package:uwmedia_app/core/parsers/symbios.dart';
 import 'package:uwmedia_app/core/parsers/xml_query.dart';
 import 'package:uwmedia_app/core/plan/dive_computers.dart';
 import 'package:uwmedia_app/core/plan/dive_plan.dart';
@@ -915,6 +916,47 @@ List<PlannedWaypoint> profileWaypoints(
   return out;
 }
 
+/// The gases breathed, in the order they came into use, and the gradient
+/// factors of a Halcyon Symbios log (spec §10.248).
+LoggedPlanParts _symbiosParts(Uint8List bytes) {
+  final (:header, :rows) = readSymbiosTables(decodeUtf8Sig(bytes));
+  final interval = symbiosNumber(header['LOG INTERVAL']) ?? 0.0;
+  final parts = LoggedPlanParts()
+    ..gfLow = symbiosNumber(header['GF LOW'])
+    ..gfHigh = symbiosNumber(header['GF HIGH'])
+    ..waterTempC = rows
+        .map((row) => pyFloat(row['TEMPERATURE']))
+        .nonNulls
+        .firstOrNull;
+  final seen = <String>{};
+  String? current;
+  for (final (i, row) in rows.indexed) {
+    final o2 = pyFloat(row['FO2']) ?? 21.0;
+    final he = pyFloat(row['FHe']) ?? 0.0;
+    final onLoop = row['MODE'] == '1';
+    if (onLoop) {
+      parts.diveType = 'ccr';
+    }
+    final name = mixName(o2, he);
+    if (seen.add(name)) {
+      parts.gases.add(
+        LoggedGas(
+          name: name,
+          o2Percent: o2,
+          hePercent: he,
+          tankRef: 'T${seen.length}',
+          diluent: onLoop,
+        ),
+      );
+    }
+    if (name != current) {
+      parts.switches.add((_whole(i * interval), name));
+      current = name;
+    }
+  }
+  return parts;
+}
+
 // --- Entry point ------------------------------------------------------------------
 
 /// What the log in [bytes] (a file at [path]) says about its plan. [dive]
@@ -927,6 +969,9 @@ LoggedPlanParts loggedPlanParts(String path, Uint8List bytes, [Dive? dive]) {
   final format = detectLogFormat(path, head);
   if (format == shearwaterXmlFormat || format == shearwaterCsvFormat) {
     return _shearwaterParts(bytes, path);
+  }
+  if (format == symbiosCsvFormat) {
+    return _symbiosParts(bytes);
   }
   if (format == suuntoJsonFormat) {
     return _suuntoParts(bytes, dive);
@@ -956,7 +1001,7 @@ LoggedPlanParts loggedPlanParts(String path, Uint8List bytes, [Dive? dive]) {
   }
   throw FormatException(
     "Unknown log format '${pySuffix(path)}' - use .uddf, .fit, .ssrf, a "
-    'Shearwater/Subsurface .xml/.csv or a Suunto app .json export',
+    'Shearwater/Subsurface .xml/.csv, a Symbios .csv or a Suunto app .json export',
   );
 }
 

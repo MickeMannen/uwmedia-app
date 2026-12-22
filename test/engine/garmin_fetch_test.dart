@@ -25,6 +25,8 @@ import 'package:uwmedia_app/engine/secret_store.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 import 'package:uwmedia_app/pages/shared/garmin_offer.dart';
 
+import '../helpers/wait.dart';
+
 final Map<String, dynamic> _sources =
     (jsonDecode(
           utf8.decode(
@@ -470,32 +472,36 @@ void main() {
       secrets: secrets,
       garmin: client,
     );
-    Future<void> wait([int ms = 400]) =>
-        tester.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
     await tester.pumpWidget(
       MaterialApp(
         theme: appTheme(),
         home: Scaffold(body: DiveLogsPage(services: services)),
       ),
     );
-    await wait();
-    await tester.pumpAndSettle();
+    bool still() => find.byType(LinearProgressIndicator).evaluate().isEmpty;
+    bool shown(Finder finder) => finder.evaluate().isNotEmpty;
+    await pumpUntil(
+      tester,
+      () => still() && shown(find.byKey(const ValueKey('garmin key'))),
+    );
     // No key yet: no fetch button, the field under "How to get your logs".
     expect(find.byKey(const ValueKey('garmin fetch')), findsNothing);
     expect(find.text('Garmin, fetched by the app'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('garmin key')), 'good');
     await tester.ensureVisible(find.byKey(const ValueKey('garmin save')));
     await tester.tap(find.byKey(const ValueKey('garmin save')));
-    await wait();
-    await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => still() && shown(find.byKey(const ValueKey('garmin forget'))),
+    );
     expect(secrets.held, {garminKeySecret: 'good'});
     // The key is not shown again, and the fetch is offered.
     expect(find.byKey(const ValueKey('garmin key')), findsNothing);
     expect(find.byKey(const ValueKey('garmin forget')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('garmin fetch')));
     await tester.tap(find.byKey(const ValueKey('garmin fetch')));
-    await wait(1500);
-    await tester.pumpAndSettle();
+    // The fetch, then the logs read for their names.
+    await pumpUntil(tester, () => still() && shown(find.text('House reef')));
     expect(
       find.text('Garmin lists 3 dives: 2 fetched, 1 logged by hand left out.'),
       findsOneWidget,

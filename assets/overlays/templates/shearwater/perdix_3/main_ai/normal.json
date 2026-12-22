@@ -76,7 +76,25 @@
         "align": "center",
         "value_align": "center",
         "line_spacing": 0.5,
-        "max_width": 240
+        "max_width": 240,
+        "hide_in_states": ["clear"]
+      },
+      {
+        "id": "clear_badge",
+        "field": "state_badge",
+        "type": "badge",
+        "rel_x": 0.6093,
+        "rel_y": 0.1765,
+        "font_size": 62,
+        "value_font_size": 108,
+        "scale": 1.0,
+        "depth_unit": "m",
+        "font_family": "Roboto Condensed",
+        "align": "center",
+        "value_align": "center",
+        "line_spacing": 0.68,
+        "max_width": 240,
+        "hide_in_states": ["normal", "deco", "safety_stop"]
       },
       {
         "id": "ndl",
@@ -221,8 +239,8 @@
         "font_family": "Roboto Condensed",
         "valign": "bottom",
         "rel_x": 0.6224,
-        "rel_y": 0.4471,
-        "font_size": 70,
+        "rel_y": 0.4603,
+        "font_size": 60,
         "align": "center",
         "color": "#00ADED",
         "field": "custom:T1",

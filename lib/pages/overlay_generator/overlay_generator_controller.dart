@@ -126,6 +126,7 @@ abstract interface class OverlayGeneratorEngine {
     bool hwAccel = true,
     void Function(double percent)? onProgress,
     void Function(String line)? onMessage,
+    void Function(String step)? onStep,
   });
 
   Future<void> stop();
@@ -139,7 +140,7 @@ typedef SelectedOverlay = ({String label, String layoutPath});
 typedef LogChoice = ({String path, String label});
 
 class OverlayGeneratorController extends ChangeNotifier
-    implements ColorBatchListener {
+    implements ColorBatchListener, RunStepListener {
   OverlayGeneratorController({
     required this.config,
     required this.gate,
@@ -668,6 +669,8 @@ class OverlayGeneratorController extends ChangeNotifier
   int _filesDone = 0;
   String _currentFile = '';
   double _filePct = 0;
+  // A step after the render ([step]), until the next file or overlay.
+  String _step = '';
   final List<String> _messages = [];
   Timer? _ticker;
 
@@ -696,6 +699,9 @@ class OverlayGeneratorController extends ChangeNotifier
   String get currentProgressText {
     if (!_running || _filesTotal <= 0) {
       return '';
+    }
+    if (_step.isNotEmpty) {
+      return _step;
     }
     if (_logMode || _filesTotal == 1) {
       final name = _currentFile.isNotEmpty
@@ -817,6 +823,7 @@ class OverlayGeneratorController extends ChangeNotifier
         _filesDone = 0;
         _currentFile = '';
         _filePct = 0;
+        _step = '';
         notifyListeners();
         try {
           if (_logMode) {
@@ -828,6 +835,7 @@ class OverlayGeneratorController extends ChangeNotifier
               hwAccel: _hwAccel,
               onProgress: (pct) => progress(p.basename(_logFile.trim()), pct),
               onMessage: message,
+              onStep: step,
             );
             _filesDone = 1;
             _status = 'Done: ${p.basename(written)}';
@@ -872,6 +880,7 @@ class OverlayGeneratorController extends ChangeNotifier
           : 'Done - ${failed.length} of $_runTotal overlays failed: '
                 '${failed.join('; ')}';
       _overlayProgress = '';
+      _step = '';
       _filesTotal = 0;
       _running = false;
       timer.stop(ok: !aborted && failed.isEmpty);
@@ -893,6 +902,7 @@ class OverlayGeneratorController extends ChangeNotifier
 
   @override
   void active(String file) {
+    _step = '';
     _currentFile = file;
     _filePct = 0;
     notifyListeners();
@@ -900,6 +910,7 @@ class OverlayGeneratorController extends ChangeNotifier
 
   @override
   void finished(int done, int total, FileResult result) {
+    _step = '';
     _filesDone = done;
     _filesTotal = total;
     _filePct = 0;
@@ -916,6 +927,13 @@ class OverlayGeneratorController extends ChangeNotifier
   @override
   void progress(String file, double percent) {
     _filePct = percent.clamp(0.0, 100.0);
+    notifyListeners();
+  }
+
+  @override
+  void step(String text) {
+    _step = text;
+    _status = text;
     notifyListeners();
   }
 

@@ -12,6 +12,7 @@ const Map<String, int> logFormatRank = {
   'fit': 5,
   'uddf': 5,
   'shearwater_xml': 5,
+  'symbios_csv': 5,
   'shearwater_csv': 4,
   'subsurface_xml': 3,
   'subsurface_csv': 1,

@@ -39,13 +39,14 @@ const _pages = ['dive', 'oxygen_exposure'];
 
 void main() {
   final tree = TemplateTree(bundled: bundledFolder());
-  final renderer = HudRenderer(
-    TtfFonts(
-      (file) => File('assets/fonts/$file').readAsBytesSync(),
-      inkTables: InkTables.parse(
-        File('assets/fonts/ink_tables.bin').readAsBytesSync(),
-      ),
+  final fonts = TtfFonts(
+    (file) => File('assets/fonts/$file').readAsBytesSync(),
+    inkTables: InkTables.parse(
+      File('assets/fonts/ink_tables.bin').readAsBytesSync(),
     ),
+  );
+  final renderer = HudRenderer(
+    fonts,
     HudRules(
       jsonDecode(File('assets/hud_rules.json').readAsStringSync())
           as Map<String, dynamic>,
@@ -122,6 +123,54 @@ void main() {
     final notShown = (notes['not_shown'] as List<dynamic>).join(' ');
     for (final missing in ['scrubber', 'battery', 'OTU', 'compass']) {
       expect(notShown, contains(missing));
+    }
+  });
+
+  test('a sample without an NST reads 999, as the handset starts', () {
+    // AP DiveSight's logs have none in their first samples, all at 0 s
+    // (owner, 2026-12-21: "it should start at 999").
+    final waypoint = Waypoint(
+      timestamp: dummyStart,
+      timeSinceStart: 0,
+      depth: 0,
+      divemode: 'closedcircuit',
+    );
+    final said = texts(draw('dive', waypoint, [waypoint]));
+    expect(said, containsAll(['999', 'NST']));
+    expect(said, isNot(contains('99+')));
+  });
+
+  test('three digits of NST and TTS fit on the screen at full size', () {
+    // NST starts at 999 minutes (Inspiration manual p.153); a rebreather's
+    // TTS can pass 99 (owner, 2026-12-21).
+    final skin = layoutOf('dive')['hud_skin'] as Map<String, dynamic>;
+    final screen = skin['screen'] as Map<String, dynamic>;
+    for (final (state, label) in [('normal', 'NST'), ('deco', 'TTS')]) {
+      final (waypoint, history) = forcedDive(
+        waypointAt(buildDummyDive(ccr: true), 600),
+        state,
+      );
+      TextOp shown(int minutes) {
+        waypoint!
+          ..ndl = state == 'normal' ? minutes * 60 : waypoint.ndl
+          ..tts = state == 'deco' ? minutes * 60 : waypoint.tts;
+        final ops = draw('dive', waypoint, history);
+        final op = all<TextOp>(ops).singleWhere((op) => op.text == '$minutes');
+        final (left, _, right, _) = fonts
+            .font(op.size, op.fontFile)
+            .getbbox(op.text);
+        final at = all<SkinOp>(ops).single;
+        expect(
+          op.x + left,
+          greaterThan(at.x + at.width * (screen['x0'] as num)),
+          reason: '$label $minutes',
+        );
+        final after = all<TextOp>(ops).singleWhere((op) => op.text == label);
+        expect(op.x + right, lessThanOrEqualTo(after.x + 4), reason: label);
+        return op;
+      }
+
+      expect(shown(999).size, shown(22).size, reason: label);
     }
   });
 

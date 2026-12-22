@@ -22,3 +22,28 @@ Future<void> pumpUntilFound(
     );
   }
 }
+
+/// The same for a page with a bar that moves while it reads, where
+/// `pumpAndSettle` never ends: frames and real time until [done], then
+/// the page is let settle. Without [done] in [timeout] it returns as it is,
+/// for the caller's `expect` to say what is missing.
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() done, {
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final clock = Stopwatch()..start();
+  while (true) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (done()) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    if (clock.elapsed >= timeout) {
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+  }
+}

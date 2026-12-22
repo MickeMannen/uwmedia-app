@@ -137,6 +137,7 @@ const _intSkinAttrs = {'width', 'height', 'corner_radius'};
 const addableKinds = [
   'text', 'badge', 'tank_icon', 'graph', 'tissue_bar', 'ascent_chevrons', //
   'notice', 'tank_switch_arrows', 'arc', 'segment_bar', 'depth_meter',
+  'compass',
 ];
 
 /// What the page needs of ffmpeg and exiftool for a background.
@@ -420,6 +421,13 @@ class DesignerController extends ChangeNotifier {
     await _refreshVariantChoices();
   }
 
+  // The tank setup of the loaded dive: one without a transmitter has none,
+  // where the page has that (spec §10.254).
+  String _tankVariantOf(List<String> variants) =>
+      variants.contains('no_tank') && hasNoTankPressure(currentDive)
+      ? 'no_tank'
+      : resolveTankVariant(currentDive);
+
   // A page's variants: picked from the loaded dive's tanks (two or more:
   // sidemount), else single tank; the user may pick another.
   Future<void> _refreshVariantChoices() async {
@@ -427,7 +435,7 @@ class DesignerController extends ChangeNotifier {
     if (variants.isEmpty) {
       _variant = null;
     } else {
-      final resolved = resolveTankVariant(currentDive);
+      final resolved = _tankVariantOf(variants);
       _variant = variants.contains(resolved) ? resolved : variants.first;
     }
     await _loadSelectedTemplate();
@@ -564,7 +572,7 @@ class DesignerController extends ChangeNotifier {
     } else if (variants.contains(ref.variant)) {
       _variant = ref.variant;
     } else {
-      final resolved = resolveTankVariant(currentDive);
+      final resolved = _tankVariantOf(variants);
       _variant = variants.contains(resolved) ? resolved : variants.first;
     }
     await _loadSelectedTemplate();
@@ -1281,7 +1289,9 @@ class DesignerController extends ChangeNotifier {
       'tick_step': get('tick_step', 0),
       'track_color': truthy(elem['track_color'])
           ? elem['track_color']
-          : '#303030',
+          : (kind == 'compass' ? '' : '#303030'),
+      // compass
+      'degrees': get('degrees', 85),
       'color_mode': elem['color_mode'] == 'position' ? 'position' : 'value',
       // a text element's own box behind it ("" = none)
       'box_color': truthy(elem['box_color']) ? elem['box_color'] : '',
@@ -1363,6 +1373,8 @@ class DesignerController extends ChangeNotifier {
             n = math.max(0, n);
           case 'segments' || 'full_bar':
             n = math.max(1, n);
+          case 'degrees':
+            n = n.clamp(20, 360);
           case 'scale':
             n = math.max(0.05, n);
           case 'range_max'
@@ -1591,6 +1603,7 @@ class DesignerController extends ChangeNotifier {
     ];
     for (final extra in const [
       'ndl_before_clear',
+      'heading',
       'depth_graph',
       'state_badge',
     ]) {
@@ -1880,6 +1893,7 @@ class DesignerController extends ChangeNotifier {
         'arc': (120, 120),
         'segment_bar': (12, 60),
         'depth_meter': (10, 300),
+        'compass': (170, 44),
       };
       final defaults = sized[kind];
       if (defaults != null) {
@@ -2529,19 +2543,50 @@ class DesignerController extends ChangeNotifier {
   // -- the canvas picture -----------------------------------------------------------
 
   ui.Image? canvasImage;
-  int _renderTicket = 0;
 
   /// A background picture for Frame preview (set by the background
   /// loader); `null` for the synthetic one.
   ui.Image? background;
 
   Future<void> _lastRender = Future.value();
+  bool _redrawWanted = false;
+  bool _drawing = false;
+  final _skinImage = SkinImageCache();
 
-  /// Done when the latest picture asked for is drawn (or given up for a
-  /// later one).
+  /// How many pictures were drawn, and how many skin images made for them.
+  @visibleForTesting
+  int picturesDrawn = 0;
+  @visibleForTesting
+  int get skinImagesMade => _skinImage.made;
+
+  /// Done when the latest picture asked for is drawn.
   Future<void> get rendered => _lastRender;
 
-  void _redraw() => unawaited(_lastRender = _render());
+  // One picture at a time, and after it only the latest one asked for:
+  // while playing, a tick can come before the picture of the last one is
+  // done, and pictures queued up leave the window no time (owner,
+  // 2026-12-21: "app hanged in overlay designer"; spec §10.252).
+  void _redraw() {
+    _redrawWanted = true;
+    if (!_drawing) {
+      unawaited(_lastRender = _drawWanted());
+    }
+  }
+
+  Future<void> _drawWanted() async {
+    _drawing = true;
+    try {
+      while (_redrawWanted && !_disposed) {
+        _redrawWanted = false;
+        await _render();
+      }
+    } finally {
+      _drawing = false;
+      if (_disposed) {
+        _skinImage.dispose();
+      }
+    }
+  }
 
   Future<HudSkinPixels?> _skinPixels(Map<String, dynamic> layout) async {
     final skin = layout['hud_skin'];
@@ -2568,7 +2613,7 @@ class DesignerController extends ChangeNotifier {
       return;
     }
     final doc = document;
-    final ticket = ++_renderTicket;
+    final mode = viewMode;
     if (doc == null) {
       _setCanvas(null);
       return;
@@ -2618,6 +2663,7 @@ class DesignerController extends ChangeNotifier {
           width,
           height,
           renderLog: true,
+          skinCache: _skinImage,
         );
         _screenEdge(canvas, layout, width, height);
       } else {
@@ -2651,11 +2697,12 @@ class DesignerController extends ChangeNotifier {
           waypoints,
           width,
           height,
+          skinCache: _skinImage,
         );
       }
     } on Object catch (e) {
       // A layout the renderer stumbles on: the picture as far as it got.
-      if (ticket == _renderTicket) {
+      if (identical(doc, document)) {
         status = 'Overlay Designer render error: $e';
       }
     }
@@ -2668,10 +2715,12 @@ class DesignerController extends ChangeNotifier {
     } finally {
       picture.dispose();
     }
-    if (ticket != _renderTicket || _disposed) {
+    // Of another layout or view by now: the next one is on its way.
+    if (_disposed || !identical(doc, document) || mode != viewMode) {
       image.dispose();
       return;
     }
+    picturesDrawn++;
     _setCanvas(image);
   }
 
@@ -3407,7 +3456,7 @@ class DesignerController extends ChangeNotifier {
       _afterBackgroundChanged();
       return;
     }
-    final resolved = resolveTankVariant(currentDive);
+    final resolved = _tankVariantOf(variants);
     final wanted = variants.contains(resolved) ? resolved : variants.first;
     if (wanted == _variant) {
       _afterBackgroundChanged();
@@ -3721,6 +3770,9 @@ class DesignerController extends ChangeNotifier {
     }
     _disposed = true;
     _stopPlaying();
+    if (!_drawing) {
+      _skinImage.dispose();
+    }
     canvasImage?.dispose();
     canvasImage = null;
     background?.dispose();

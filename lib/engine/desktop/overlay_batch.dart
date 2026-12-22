@@ -8,6 +8,7 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -16,6 +17,7 @@ import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/mp4_dates.dart' show Mp4Exception;
 import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
@@ -31,6 +33,7 @@ import 'package:uwmedia_app/engine/dive_library.dart';
 import 'package:uwmedia_app/engine/layout_package.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/mobile_engine.dart';
+import 'package:uwmedia_app/engine/mp4_file.dart';
 import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
@@ -412,6 +415,9 @@ class OverlayBatch {
     }
     // A PNG sequence is a folder: nothing to tag.
     if (!FileSystemEntity.isDirectorySync(targetPath)) {
+      if (listener case final RunStepListener steps) {
+        steps.step('Copying the tags of $name…');
+      }
       try {
         for (final line in await tools.exiftool.copyAll(source, targetPath)) {
           listener.message('$name: $line');
@@ -435,6 +441,7 @@ class OverlayBatch {
     bool hwAccel = true,
     void Function(double percent)? onProgress,
     void Function(String line)? onMessage,
+    void Function(String step)? onStep,
   }) async {
     _stopped = false;
     final dives = parseLogFile(
@@ -508,19 +515,40 @@ class OverlayBatch {
       // The dive's own time, in UTC as the log has no zone here (Python's
       // --tz-adjust, which the page never sends, is 0).
       final local = pyStrftime(dive.startTime, '%Y:%m:%d %H:%M:%S');
+      onStep?.call('Writing the dive\'s date into the video…');
       try {
-        await tools.exiftool.setTags(target, {
+        await writeVideoDates(target, {
           'QuickTime:CreateDate': local,
           'QuickTime:CreationDate': '$local+00:00',
           'QuickTime:TrackCreateDate': local,
           'QuickTime:MediaCreateDate': local,
-          'EXIF:DateTimeOriginal': local,
-          'EXIF:CreateDate': local,
-        });
+        }, exiftool: tools.exiftool);
       } on Exception catch (e) {
         onMessage?.call('Warning: Failed to write creation date metadata: $e');
       }
     }
     return target;
+  }
+}
+
+/// [tags] written to the new video at [target]: where they lie, as the
+/// app's own MP4 writer does it, in a few bytes and not by a copy of the
+/// whole file as exiftool makes (owner, 2026-12-22; spec §10.256: a long
+/// dive's ProRes overlay is tens of gigabytes, and the copy took minutes
+/// with nothing on the screen). Off the page's isolate, as a file the
+/// writer has to write anew is read and written whole. A file it cannot
+/// change goes to exiftool.
+Future<void> writeVideoDates(
+  String target,
+  Map<String, String> tags, {
+  Exiftool? exiftool,
+}) async {
+  try {
+    await Isolate.run(() => writeMp4Dates(target, tags));
+  } on Mp4Exception {
+    if (exiftool == null) {
+      rethrow;
+    }
+    await exiftool.setTags(target, tags);
   }
 }

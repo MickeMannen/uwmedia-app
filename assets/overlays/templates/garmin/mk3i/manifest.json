@@ -35,6 +35,7 @@
   ],
   "notes": {
     "verified": [
+      "Main, no tank: a watch without a transmitter - TIME OF DAY | BATTERY over the depth, as on a real watch's status screen (test_data/dive_computers/garmin/mk3i_status_page.BMP), with the maximum depth at the top (manual p.20); the standard page has the two in the tanks' place",
       "Big Numbers layout against real screenshots (test_data/dive_computers/garmin_mk3i)",
       "Colours and stop rules (manual p.7-8, p.10, p.13-14)",
       "CCR (Big Numbers) page: CC in an outlined box under the gas, OC after a bailout, PO2 at the bottom (manual p.21, p.24); 'Switched to high / low setpoint.' from the log's alerts (p.34-35)",
@@ -44,6 +45,7 @@
       "Gauge page: no deco colours (layout rules switch ceiling_broken off - a gauge-mode computer computes no deco)"
     ],
     "assumed": [
+      "CCR pages: no tank pressure, as a Descent takes no transmitter on a rebreather dive (owner, 2026-12-21; the manual's p.21 figure has two); CNS | TTS in its place - the manual's CCR screens add CNS and OTU (p.21), and no log holds the OTU during the dive",
       "NDL colour bands",
       "Reserve and critical pressure defaults",
       "Gases page: the same fields as the X50i's (CURRENT GAS, GAS PO2, SURF. GF, GF99, CNS), laid out for the round screen - a configured page, not pictured in the manual",

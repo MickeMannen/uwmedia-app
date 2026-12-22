@@ -437,6 +437,30 @@ double gaugeFraction(
   return ((value - low) / (high - low)).clamp(0.0, 1.0);
 }
 
+// --- compass (this app's own element, spec §10.250; not in the Python
+// app) ---
+
+/// A compass tape's defaults: 85 degrees across, as on the Symbios HUD.
+const Map<String, Object> compassDefaults = {
+  'width': 170,
+  'height': 44,
+  'degrees': 85,
+  'font_size': 32,
+  'color': '#FFFFFF',
+};
+
+/// (width, height, degrees across) of a compass in skin px.
+(double, double, double) compassGeometry(Map<String, dynamic> elem) => (
+  _float(elem, 'width', compassDefaults),
+  _float(elem, 'height', compassDefaults),
+  _float(elem, 'degrees', compassDefaults).clamp(20.0, 360.0),
+);
+
+/// How bright a mark of the tape is [share] of the way from its middle to
+/// its edge (0 to 1): full up to two fifths, a fifth at the edge.
+double compassBrightness(double share) =>
+    (1 - (share.abs() - 0.4) / 0.6 * 0.8).clamp(0.2, 1.0);
+
 // --- depth meter (this app's own element, spec §10.164; not in the
 // Python app) ---
 

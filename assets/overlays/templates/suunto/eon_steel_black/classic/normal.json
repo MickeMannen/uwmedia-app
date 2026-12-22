@@ -117,7 +117,8 @@
         "valign": "bottom",
         "small_suffix": "decimals",
         "small_suffix_scale": 0.5,
-        "small_suffix_align": "baseline"
+        "small_suffix_align": "baseline",
+        "max_width": 140
       },
       {
         "id": "label_dive_time",
@@ -142,7 +143,8 @@
         "font_weight": "bold",
         "align": "right",
         "valign": "bottom",
-        "value_format": "minutes_prime"
+        "value_format": "minutes_prime",
+        "max_width": 125
       },
       {
         "id": "label_max",
@@ -195,7 +197,8 @@
           "deco",
           "clear"
         ],
-        "hide_when_notice": true
+        "hide_when_notice": true,
+        "max_width": 140
       },
       {
         "id": "label_stop",
@@ -296,7 +299,8 @@
           "normal",
           "safety_stop"
         ],
-        "hide_when_notice": true
+        "hide_when_notice": true,
+        "max_width": 146
       },
       {
         "id": "label_stop_timer",
@@ -350,7 +354,8 @@
           "deco",
           "clear"
         ],
-        "hide_when_notice": true
+        "hide_when_notice": true,
+        "max_width": 125
       },
       {
         "id": "stop_timer",
@@ -406,7 +411,8 @@
           "normal",
           "safety_stop"
         ],
-        "hide_when_notice": true
+        "hide_when_notice": true,
+        "max_width": 125
       },
       {
         "id": "gasmix",

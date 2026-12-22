@@ -18,6 +18,8 @@ import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/engine/secret_store.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 
+import '../helpers/wait.dart';
+
 // A dive of [minutes] from [start] ("2026-11-09T10:00:00") as [computer]
 // of [maker] logged it.
 String uddf(String start, int minutes, String computer, String maker) =>
@@ -271,20 +273,22 @@ void main() {
     );
     final folder = p.join(tmp.path, logStoreFolder);
     Directory(p.join(tmp.path, 'kept')).renameSync(folder);
-    Future<void> wait() => tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
+    // The page has read its logs: no bar any more, and [shown] is there.
+    Future<void> read(bool Function() shown) => pumpUntil(
+      tester,
+      () => find.byType(LinearProgressIndicator).evaluate().isEmpty && shown(),
     );
+    final byHand = find.textContaining('(set by hand)');
     await tester.pumpWidget(
       MaterialApp(
         theme: appTheme(),
         home: Scaffold(body: DiveLogsPage(services: services)),
       ),
     );
-    await wait();
-    await tester.pumpAndSettle();
     final row = find.byKey(
       const ValueKey('dive alone.uddf 2026-11-10T09:00:00'),
     );
+    await read(() => row.evaluate().isNotEmpty);
     await tester.ensureVisible(row);
     await tester.tap(row);
     await tester.pumpAndSettle();
@@ -296,10 +300,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('dive start save')));
     await tester.pump();
     // The list read again (a bar that moves meanwhile).
-    await wait();
-    await tester.pump();
-    await wait();
-    await tester.pumpAndSettle();
+    await read(() => byHand.evaluate().isNotEmpty);
     expect(
       LogStore(Directory(folder))
           .diveTimes()
@@ -320,10 +321,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('dive start save')));
     await tester.pump();
     // The list read again (a bar that moves meanwhile).
-    await wait();
-    await tester.pump();
-    await wait();
-    await tester.pumpAndSettle();
+    await read(() => row.evaluate().isNotEmpty && byHand.evaluate().isEmpty);
     expect(LogStore(Directory(folder)).diveTimes().isEmpty, isTrue);
     expect(find.textContaining('(set by hand)'), findsNothing);
     expect(tester.takeException(), isNull);

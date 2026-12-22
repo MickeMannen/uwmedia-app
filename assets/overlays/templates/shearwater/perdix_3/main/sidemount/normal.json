@@ -98,7 +98,8 @@
       "scale": 1.0,
       "font_family": "Roboto Condensed",
       "valign": "bottom",
-      "align": "right"
+      "align": "right",
+      "max_width": 49
     },
     {
       "id": "label_sm",

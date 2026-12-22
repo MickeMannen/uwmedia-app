@@ -78,7 +78,8 @@
         "unit_scale": 0.33,
         "unit_dx": 4.0,
         "unit_dy": 0.0,
-        "align": "center"
+        "align": "center",
+        "max_width": 355
       },
       {
         "id": "ascent_rate",
@@ -102,7 +103,8 @@
         "scale": 1.0,
         "small_suffix": "seconds",
         "small_suffix_scale": 0.33,
-        "label": "Stopwatch (the dive time: a log records no stopwatch reset)"
+        "label": "Stopwatch (the dive time: a log records no stopwatch reset)",
+        "max_width": 172
       },
       {
         "id": "dive_time",
@@ -113,7 +115,8 @@
         "font_size": 104,
         "scale": 1.0,
         "small_suffix": "seconds",
-        "small_suffix_scale": 0.33
+        "small_suffix_scale": 0.33,
+        "max_width": 177
       },
       {
         "id": "temp",

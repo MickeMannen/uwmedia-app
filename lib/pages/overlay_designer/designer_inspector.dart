@@ -451,6 +451,7 @@ class DesignerInspector extends StatelessWidget {
           'notice',
           'tank_switch_arrows',
           'depth_meter',
+          'compass',
         }.contains(kind) ||
         (kind == 'badge' && sel['style'] == 'box');
     final style = '${sel['style']}';
@@ -781,6 +782,18 @@ class DesignerInspector extends StatelessWidget {
           ]),
         if (kind == 'tank_icon') _tankIcon(sel, style),
         if (gauge) _gauge(sel, arc: kind == 'arc'),
+        if (kind == 'compass')
+          _Section('Compass', [
+            _num('Number size', 'font_size', sel),
+            _color('Color', 'color', sel),
+            _color('Band', 'track_color', sel),
+            _num(
+              'Degrees',
+              'degrees',
+              sel,
+              tooltip: 'How many degrees the tape shows from edge to edge',
+            ),
+          ]),
         if (kind == 'depth_meter')
           _Section('Depth meter', [
             _num('Number size', 'font_size', sel),

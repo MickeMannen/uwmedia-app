@@ -67,7 +67,8 @@
         "value_format": "minutes",
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 133
       },
       {
         "field": "custom:STOP",
@@ -95,7 +96,8 @@
         ],
         "font_family": "Roboto Condensed",
         "valign": "bottom",
-        "align": "right"
+        "align": "right",
+        "max_width": 162
       },
       {
         "field": "custom:TIME",

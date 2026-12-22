@@ -98,7 +98,8 @@
       "hide_when_notice": true,
       "align": "right",
       "font_family": "Roboto Condensed",
-      "valign": "bottom"
+      "valign": "bottom",
+      "max_width": 137
     }
   ]
 }

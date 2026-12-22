@@ -230,7 +230,7 @@ const int _sidemountFirstSwitchS = 7 * 60;
 /// comment). [variant] only decides the number of tanks (two for
 /// "sidemount", else one). [ccr] gives the rebreather version, with an
 /// oxygen cylinder and the diluent as its tanks. [sac] false leaves out
-/// SAC, VSAC and the tank sizes, for the dive Python's sample dive is
+/// SAC, VSAC, the tank sizes and the heading, for the dive Python's sample dive is
 /// (what is compared with the Python app's renders and sweep).
 Dive buildDummyDive({
   String? variant = 'single_tank',
@@ -360,6 +360,8 @@ Dive buildDummyDive({
         1,
       ),
       battery: 87.0,
+      // Swimming about, through north (this app's own, spec §10.250).
+      heading: sac ? pyRound(60 + 100 * math.sin(t / 300.0)) % 360 : null,
       diveAlerts: alerts,
     );
     if (ccr) {
