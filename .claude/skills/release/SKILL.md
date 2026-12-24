@@ -103,7 +103,16 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
 5. **Release notes**: a brief overview, not the changelog: one sentence
    on what the release is about, then at most 8 bullets for what a user
    notices most, most noticeable first, one short line each, no headings,
-   sub-bullets or implementation detail. End with
+   sub-bullets or implementation detail. After the bullets, one line
+   naming the dive computers (owner, 2026-12-23: release pages are
+   indexed on their own, so they name what a diver searches for), made
+   each time from the README's overlay table ("Dive-computer overlays")
+   so that it is never out of date: the brands separated by " · ", each
+   with its models, then the logs read, e.g.
+   `Dive computers: Shearwater Perdix 2 and 3, Peregrine TX, Petrel,
+   Teric, Tern · Garmin Descent Mk3i, X50i · … Logs: FIT, UDDF,
+   Subsurface, Shearwater, Suunto, and those libdivecomputer reads.`
+   End with
    `Full notes: <repo URL>/blob/v<version>/CHANGELOG.md` (GitHub) or
    `<repo URL>/src/tag/v<version>/CHANGELOG.md` (Gitea). Write the notes
    file in the session scratchpad.

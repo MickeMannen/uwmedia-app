@@ -4,6 +4,13 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.3.8] - 2026-12-24
+
+### Fixed
+
+- Overlays: on the Halcyon Symbios HUD's rebreather screens the gas after CC or BO is written as the HUD writes it, the oxygen over the helium ("21" over "00"), not "21/00" on one line. Reported by [Deep Wreck Diver](https://www.youtube.com/@DeepWreckDiver), with a photo taken into the HUD.
+- Overlays: the Symbios HUD's rebreather screens show "SP" and the setpoint only when the log has a setpoint, as the HUD does; a dive from a Symbios log no longer shows "SP --" between DEPTH and TIME. Also reported by Deep Wreck Diver.
+
 ## [0.3.7] - 2026-12-22
 
 ### Added

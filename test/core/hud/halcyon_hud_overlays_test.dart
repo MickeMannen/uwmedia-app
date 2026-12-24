@@ -12,7 +12,9 @@ import 'package:uwmedia_app/core/hud/image_size.dart';
 import 'package:uwmedia_app/core/hud/layouts.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/hud/ttf_font.dart';
+import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/rules/hud_rules_engine.dart';
+import 'package:uwmedia_app/core/util/naive_time.dart';
 
 import 'template_tree_test.dart' show bundledFolder;
 
@@ -68,8 +70,14 @@ void main() {
     String? variant,
     bool ccr = false,
     int seconds = 600,
+    bool noSetpoint = false,
   }) {
     final dive = buildDummyDive(variant: variant ?? 'single_tank', ccr: ccr);
+    if (noSetpoint) {
+      for (final waypoint in dive.waypoints) {
+        waypoint.setpoint = null;
+      }
+    }
     final (waypoint, history) = forcedDive(waypointAt(dive, seconds), state);
     return renderer.drawHud(
       frameWidth: 3840,
@@ -149,6 +157,41 @@ void main() {
     final out = words(ops('ccr_main', 'normal', ccr: true, seconds: 1300));
     expect(out, contains('BO'));
     expect(out, isNot(contains('SP')));
+  });
+
+  test('CCR: no SP without a setpoint in the log, as on a HUD without its '
+      'own CCR (a user report, 2026-12-24)', () {
+    for (final page in ['ccr_main', 'ccr_simple']) {
+      final said = words(ops(page, 'normal', ccr: true, noSetpoint: true));
+      expect(said, containsAll(['DEPTH', 'TIME', 'CC']), reason: page);
+      expect(said, isNot(contains('SP')), reason: page);
+      expect(said, isNot(contains('--')), reason: page);
+    }
+  });
+
+  test('CCR: after the mode the O2 % over the He %, not 18/45 '
+      '(manual p.24-26; a user report, 2026-12-24)', () {
+    for (final page in ['ccr_main', 'ccr_simple']) {
+      final texts = all<TextOp>(ops(page, 'normal', ccr: true));
+      TextOp one(String text) => texts.singleWhere(
+        (op) => op.text == text,
+        orElse: () {
+          fail('$page: no $text');
+        },
+      );
+      final (mode, o2, he) = (one('CC'), one('18'), one('45'));
+      expect(o2.y, lessThan(he.y), reason: page);
+      expect(o2.x, greaterThan(mode.x), reason: page);
+      expect((o2.x - he.x).abs(), lessThan(1), reason: page);
+    }
+    // Air reads 21 over 00.
+    final air = Waypoint(
+      timestamp: naive(2000),
+      timeSinceStart: 0,
+      gasO2Percent: 21,
+    );
+    expect((air.gasO2, air.gasHe), ('21', '00'));
+    expect((Waypoint(timestamp: naive(2000), timeSinceStart: 0).gasO2), '--');
   });
 
   test('the bars fill along the curves from the foot up', () {

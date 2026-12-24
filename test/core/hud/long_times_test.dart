@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/hud/dummy_telemetry.dart';
 import 'package:uwmedia_app/core/hud/hud_ops.dart';
 import 'package:uwmedia_app/core/hud/hud_renderer.dart';
@@ -66,7 +67,13 @@ void main() {
   /// The overlay with [minutes] of [field]: "ndl", "tts" or "dive_time".
   List<HudOp> draw(File file, String state, String field, int minutes) {
     final layout = stripVariantMarkers(
-      loadLayoutFile(file.path, (path) => File(path).readAsStringSync()),
+      // The system's own paths: on Windows a listed file's are with
+      // backslashes, and a tank setup's "../normal.json" is found by them.
+      loadLayoutFile(
+        file.path,
+        (path) => File(path).readAsStringSync(),
+        context: p.context,
+      ),
     );
     final path = file.path;
     final dive = buildDummyDive(
@@ -114,6 +121,7 @@ void main() {
       final layout = loadLayoutFile(
         file.path,
         (path) => File(path).readAsStringSync(),
+        context: p.context,
       );
       final screen = (layout['hud_skin'] as Map<String, dynamic>)['screen'];
       for (final (state, field) in [

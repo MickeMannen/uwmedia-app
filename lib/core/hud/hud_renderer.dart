@@ -1073,6 +1073,12 @@ class _Pass {
           continue;
         }
       }
+      final without = elem['hide_without'];
+      if (without is String && waypointValue(waypoint, without) == null) {
+        // Left out where the log has no such value: the Symbios HUD's SP
+        // and setpoint, which a HUD without its own CCR does not show.
+        continue;
+      }
       if (notice != null && truthy(elem['hide_when_notice'])) {
         continue;
       }

@@ -184,6 +184,9 @@ Object? waypointValue(Waypoint? wp, String field) {
     'gasmix' => wp.gasmix,
     // the breathed gas as a Perdix 3 writes it: "32%", "18/50"
     'gas_percent' => wp.gasPercent,
+    // the same, its O2 and He apart: a Symbios's "21" over "00"
+    'gas_o2' => wp.gasO2,
+    'gas_he' => wp.gasHe,
     _ => null,
   };
 }

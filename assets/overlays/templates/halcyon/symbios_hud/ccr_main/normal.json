@@ -426,20 +426,34 @@
         "label": "The mode: CC on the loop, BO on bailout (manual p.24, p.27)"
       },
       {
-        "id": "gas_small",
-        "field": "gasmix",
+        "id": "gas_o2",
+        "field": "gas_o2",
         "rel_x": 0.512,
-        "rel_y": 0.96,
+        "rel_y": 0.92,
         "color": "#FFFFFF",
-        "font_size": 50,
+        "font_size": 46,
         "font_family": "Roboto Condensed",
         "font_weight": "regular",
         "align": "left",
         "valign": "bottom",
         "scale": 1.0,
-        "uppercase": true,
-        "max_width": 130,
-        "label": "The diluent on the loop, the gas breathed on bailout; written 21 over 00 on the HUD"
+        "max_width": 60,
+        "label": "The O2 % of the diluent on the loop, of the gas breathed on bailout, over its He % (manual p.24-26: CC 21 over 00)"
+      },
+      {
+        "id": "gas_he",
+        "field": "gas_he",
+        "rel_x": 0.512,
+        "rel_y": 0.96,
+        "color": "#FFFFFF",
+        "font_size": 46,
+        "font_family": "Roboto Condensed",
+        "font_weight": "regular",
+        "align": "left",
+        "valign": "bottom",
+        "scale": 1.0,
+        "max_width": 60,
+        "label": "The He % under the O2 %"
       },
       {
         "id": "o2_pressure",
@@ -513,7 +527,8 @@
         "hide_in_circuits": [
           "BO",
           "OC"
-        ]
+        ],
+        "hide_without": "setpoint"
       },
       {
         "id": "setpoint",
@@ -532,6 +547,7 @@
           "BO",
           "OC"
         ],
+        "hide_without": "setpoint",
         "label": "The setpoint (manual p.25: SP1.1, green, yellow or red by how far the pO2 is from it)"
       }
     ]

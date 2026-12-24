@@ -28,7 +28,7 @@
       "Main screen (Symbios HUD manual v2.1.26, p.20-23 figures): DEPTH and TIME with small decimals and seconds; the gas and NDL, in deco STOP and TTS, at the safety stop SAFETY and its countdown; BAR and ASC (the ascent speed)",
       "The bars along the curved scales (p.21): the tank pressure at the left over 0 to 300 bar, the ascent speed at the right over 0 to 18 m/min",
       "Sidemount (p.28): BAR with the left mark and GAS with the right mark over the two pressures; the left bar the left tank, the right bar the right tank",
-      "CCR main screen (p.24-26): the three pO2 sensors; the gas; NDL, in deco STOP and TTS; the diluent's pressure, the mode with the gas, the oxygen's pressure; the left bar the diluent, the right bar the oxygen",
+      "CCR main screen (p.24-26): the three pO2 sensors; the gas; NDL, in deco STOP and TTS; the diluent's pressure, the mode with the gas's O2 % over its He %, the oxygen's pressure; the left bar the diluent, the right bar the oxygen",
       "CCR simplified screen (p.25): PO2 over the average of the sensors in place of the three",
       "The compass tape: 85 degrees across, a tick every 5, a longer one every 10, a number every 30, the heading under the white mark (measured on the figures)",
       "Info screen (p.20): MAX, the date over the time of day, AVG, TEMP, CNS % and the gradient factors",

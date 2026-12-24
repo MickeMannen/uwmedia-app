@@ -318,6 +318,21 @@ class Waypoint {
 
   static String _two(int value) => value.toString().padLeft(2, '0');
 
+  /// The O2 % of the gas breathed in two digits, as a Halcyon Symbios
+  /// writes it over the helium after its mode ("21" over "00"); "--"
+  /// without a gas.
+  String get gasO2 => switch (_breathedMix()) {
+    (final o2, _) => _two(o2),
+    null => '--',
+  };
+
+  /// The He % of the gas breathed in two digits ("00" without helium);
+  /// "--" without a gas. See [gasO2].
+  String get gasHe => switch (_breathedMix()) {
+    (_, final he) => _two(he),
+    null => '--',
+  };
+
   /// The gas breathed (see [_breathedMix]) by its name: AIR, Nx32, 18/45.
   /// Trimix reads O2 first.
   String get gasmix {
