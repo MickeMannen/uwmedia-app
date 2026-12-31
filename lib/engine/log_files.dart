@@ -232,9 +232,10 @@ void writeDiveChoice(String folder, DiveChoice choice) {
 /// name whatever the case.
 List<String> logFilesIn(String folder) {
   final found = <String>[];
+  final away = mergedAwayIn(folder);
   for (final entry in Directory(folder).listSync()) {
     final name = p.basename(entry.path);
-    if (entry is! File || name.startsWith('.')) {
+    if (entry is! File || name.startsWith('.') || away.contains(name)) {
       continue;
     }
     if (isLogFileAt(entry.path)) {
@@ -242,6 +243,55 @@ List<String> logFilesIn(String folder) {
     }
   }
   return sortLogFiles(found);
+}
+
+/// The hidden file of a folder of logs that names, for each log merged
+/// there from two (spec §10.264), the two it was made of.
+const mergedLogsFile = '.merged_dives.json';
+
+/// The logs of [folder] that a merged log there stands for: kept, and
+/// left out of every list of the folder's logs while that log is there.
+/// Deleting the merged log lists them again.
+Set<String> mergedAwayIn(String folder) {
+  final file = File(p.join(folder, mergedLogsFile));
+  if (!file.existsSync()) {
+    return const {};
+  }
+  try {
+    final merged = jsonDecode(file.readAsStringSync());
+    if (merged is! Map<String, dynamic>) {
+      return const {};
+    }
+    return {
+      for (final MapEntry(:key, :value) in merged.entries)
+        if (value is List && File(p.join(folder, key)).existsSync())
+          ...value.whereType<String>(),
+    };
+  } on Object {
+    // A file that cannot be read hides nothing.
+    return const {};
+  }
+}
+
+/// Remembers in [folder] that its log [merged] was made of the logs
+/// [from], all three file names in the folder.
+void recordMerged(String folder, String merged, List<String> from) {
+  final file = File(p.join(folder, mergedLogsFile));
+  var known = <String, dynamic>{};
+  if (file.existsSync()) {
+    try {
+      known = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    } on Object {
+      known = {};
+    }
+  }
+  // Only what is still there is kept.
+  known.removeWhere((name, _) => !File(p.join(folder, name)).existsSync());
+  known[merged] = from;
+  file.writeAsStringSync(
+    const JsonEncoder.withIndent('  ').convert(known),
+    flush: true,
+  );
 }
 
 /// [paths] by their file names whatever the case, as [logFilesIn] gives

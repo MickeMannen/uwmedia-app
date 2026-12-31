@@ -73,10 +73,13 @@ void main() {
             0.5 + (random.nextDouble() - 0.5) * 0.02,
           ),
       ];
+      // Steadied over half a second (the Smoothness that gives it), as
+      // the follow was before §10.268.
       final keys = followedKeyframes(
         boxes,
         windowWidth: 0.4,
         windowHeight: 0.4,
+        smoothness: 0.24,
       );
       expect(keys.length, lessThan(20));
       // One near the turn.
@@ -92,6 +95,65 @@ void main() {
           reason: 'at ${i / 50}',
         );
       }
+      // At the Smoothness a follow starts with (0.8 s) the turn is
+      // rounded a little more: the price of a calmer way. Within 0.06 of
+      // the room at the turn, 0.05 elsewhere.
+      final calm = CropTrack(
+        followedKeyframes(boxes, windowWidth: 0.4, windowHeight: 0.4),
+      );
+      for (var i = 20; i <= 180; i += 10) {
+        final x = 0.3 + 0.3 * (i <= 100 ? i / 100 : (200 - i) / 100);
+        expect(
+          calm.placeAt(i / 50)!.$1,
+          closeTo((x - 0.2) / 0.6, (i - 100).abs() <= 10 ? 0.06 : 0.05),
+          reason: 'at ${i / 50}',
+        );
+      }
+    });
+
+    test('Smoothness sets how long the way is steadied (spec §10.268)', () {
+      expect(followSteadySeconds(0), closeTo(0.3, 1e-9));
+      expect(followSteadySeconds(), closeTo(0.8, 1e-9));
+      expect(followSteadySeconds(followSmoothness), closeTo(0.8, 1e-9));
+      expect(followSteadySeconds(1), closeTo(1.5, 1e-9));
+      expect(followSteadySeconds(0.3), closeTo(0.55, 1e-9));
+      expect(followSteadySeconds(2), closeTo(1.5, 1e-9));
+      expect(followSteadySeconds(double.nan), closeTo(0.8, 1e-9));
+      // A subject going steadily right with a tremble: the smoother, the
+      // calmer the window's way and the fewer keyframes.
+      final random = math.Random(3);
+      final boxes = [
+        for (var i = 0; i <= 300; i++)
+          at(
+            i / 50,
+            0.3 + 0.4 * i / 300 + (random.nextDouble() - 0.5) * 0.03,
+            0.5,
+          ),
+      ];
+      double restless(double smoothness) {
+        final track = CropTrack(
+          followedKeyframes(
+            boxes,
+            windowWidth: 0.3,
+            windowHeight: 1,
+            smoothness: smoothness,
+          ),
+        );
+        // How much the speed changes from one frame to the next.
+        var sum = 0.0;
+        double? speed;
+        for (var i = 51; i < 250; i++) {
+          final v = track.placeAt(i / 50)!.$1 - track.placeAt((i - 1) / 50)!.$1;
+          if (speed != null) {
+            sum += (v - speed).abs();
+          }
+          speed = v;
+        }
+        return sum;
+      }
+
+      expect(restless(1), lessThan(restless(followSmoothness)));
+      expect(restless(followSmoothness), lessThan(restless(0)));
     });
 
     test('at the picture\'s edge the window stops', () {

@@ -20,17 +20,25 @@ import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/color/auto_color.dart';
+import 'package:uwmedia_app/core/color/color_adjust.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/color_profiles.dart';
+import 'package:uwmedia_app/core/color/color_styles.dart';
+import 'package:uwmedia_app/core/color/video_sharpness.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
+import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
+import 'package:uwmedia_app/engine/desktop/desktop_tracker.dart';
 import 'package:uwmedia_app/engine/desktop/free_space.dart';
+import 'package:uwmedia_app/engine/desktop/onnx_runtime.dart';
+import 'package:uwmedia_app/engine/desktop/tool_finder.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/engine/keep_awake.dart';
 import 'package:uwmedia_app/engine/media_library.dart';
@@ -40,6 +48,7 @@ import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/result_folder.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
+import 'package:uwmedia_app/pages/color/review_page.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color/video_page.dart';
 import 'package:uwmedia_app/pages/shared/dive_match_button.dart';
@@ -51,6 +60,7 @@ import 'package:uwmedia_app/pages/shared/phone_files.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:uwmedia_app/pages/shared/subsurface_offer.dart';
 import 'package:uwmedia_app/widgets/player_bar.dart';
 import 'package:uwmedia_app/widgets/run_progress.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
@@ -478,10 +488,10 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     gate: services.batches,
     home: services.home,
     keptLogsDir: services.logStore.folder.path,
-    compareOffered: services.capabilities.desktop,
     partsJoined: services.capabilities.partsJoined,
     partsFaded: services.capabilities.partsFaded,
     videoFormatOffered: services.capabilities.desktop,
+    dehazeOffered: services.capabilities.desktop,
     playWidth: desktopPlayWidth,
     engine: () => engine ??= services
         .desktopTools()
@@ -499,7 +509,9 @@ Future<ColorController> defaultColorSetup(AppServices services) async {
     templateBytes: templateFileBytes,
     relistTemplates: list,
     watermarkStore: services.watermarks,
-    subjectTracker: services.capabilities.subjectTracker
+    subjectTracker: services.capabilities.onnxTracker
+        ? _onnxTracker(services)
+        : services.capabilities.subjectTracker
         ? const PlatformMediaEngine()
         : null,
     freeSpace: freeBytes,
@@ -533,6 +545,10 @@ bool phoneOnItsSide(BoxConstraints page) =>
 // What stands over and under the picture of a phone on its side: the
 // line with "Select media", the dive's line, the play button's line.
 const _phoneSideLines = 164.0;
+
+/// The Review button's words where it stands at the end of the files'
+/// line (a phone held upright).
+const reviewShortLabel = 'Review';
 
 /// From this width a phone's page (an iPad, a tablet) has the tools, and in
 /// a run the progress, beside the picture (spec §10.206 (b), §10.232).
@@ -1054,6 +1070,11 @@ class _ColorPageState extends State<ColorPage> {
         ask: _askGarmin,
         onAsked: () => setState(() => _askGarmin = false),
       ),
+      SubsurfaceMissingOffer(
+        services: widget.services,
+        matches: c.garminMatches,
+        enabled: !running,
+      ),
       // With logs kept, the way to the Dive Logs page is in the list.
       DiveLogsLink(
         services: widget.services,
@@ -1113,6 +1134,7 @@ class _ColorPageState extends State<ColorPage> {
           // A second finger: no overlay is moved, no original shown.
           _holdEnded();
           c.release();
+          _swipeFrom = null;
           return;
         }
         if (!c.isRunning) {
@@ -1122,6 +1144,15 @@ class _ColorPageState extends State<ColorPage> {
             _handleReach * toFrame,
           );
         }
+        // A finger off the overlays on a picture not cut may swipe to
+        // the next file (owner, 2026-12-23).
+        _swipeFrom =
+            e.kind == PointerDeviceKind.touch &&
+                !c.dragging &&
+                !c.outputCropped &&
+                c.stepsFiles
+            ? e.localPosition
+            : null;
         _holdStarted();
       },
       onPointerMove: c.isRunning
@@ -1156,6 +1187,11 @@ class _ColorPageState extends State<ColorPage> {
                 return;
               }
               _touches[e.pointer] = e.localPosition;
+              final from = _swipeFrom;
+              if (from != null && (e.localPosition - from).distance > 6) {
+                // A swipe, not a press held for the original.
+                _holdEnded();
+              }
               if (c.dragging) {
                 c.dragTo(
                   e.localPosition.dx * toFrame,
@@ -1187,6 +1223,17 @@ class _ColorPageState extends State<ColorPage> {
       onPointerUp: (e) {
         _touches.remove(e.pointer);
         _holdEnded();
+        final from = _swipeFrom;
+        _swipeFrom = null;
+        if (from != null && _touches.isEmpty && !c.isRunning) {
+          final by = e.localPosition - from;
+          if (by.dx.abs() >= swipeReach && by.dx.abs() > 2 * by.dy.abs()) {
+            final step = by.dx < 0 ? 1 : -1;
+            if (step > 0 ? c.canStepFileOn : c.canStepFileBack) {
+              unawaited(c.stepFile(step));
+            }
+          }
+        }
         if (!c.isRunning) {
           c.release();
         }
@@ -1226,6 +1273,8 @@ class _ColorPageState extends State<ColorPage> {
                 child: _PictureLabel('Corrected'),
               ),
             ],
+            if (image != null && _shownRaw(c))
+              const Positioned(right: 8, bottom: 8, child: RawBadge()),
             if (c.previewLoading) const Center(child: LoadingIcon()),
             if (image == null && !c.previewLoading)
               const Center(child: AppIconMark(key: ValueKey('preview empty'))),
@@ -1274,6 +1323,16 @@ class _ColorPageState extends State<ColorPage> {
     return Align(heightFactor: 1, child: sized);
   }
 
+  // Whether the photo shown is a RAW file (its badge, owner, 2026-12-23).
+  static bool _shownRaw(ColorController c) {
+    final path = c.shownPath;
+    return path != null && !c.showsVideo && isRawPath(path);
+  }
+
+  // Where a swipe to another file started; `null` when the finger is not
+  // one.
+  Offset? _swipeFrom;
+
   // The fingers on the preview and where each is; how far a single one
   // has gone since it came down; a trackpad pinch's last scale.
   final _touches = <int, Offset>{};
@@ -1295,17 +1354,25 @@ class _ColorPageState extends State<ColorPage> {
         c.previewImage != null;
   }
 
-  Widget _compareButton() => IconButton(
+  // Always there, off with the correction off: the line it stands on
+  // keeps its height, and the picture its size, when a profile is chosen
+  // or "Off" (owner on the Mac, 2026-12-26: "when i move from off to the
+  // other profiles the video size is changed").
+  Widget _compareButton({BoxConstraints? constraints}) => IconButton(
     key: const ValueKey('compare'),
+    padding: constraints == null ? null : EdgeInsets.zero,
+    constraints: constraints,
     icon: Icon(_compare ? Icons.compare : Icons.compare_outlined),
-    isSelected: _compare,
+    isSelected: _compare && controller!.colorChecked,
     tooltip: _compare
         ? 'Compare off'
         : 'Compare: the original on the left, corrected on the right',
-    onPressed: () => setState(() {
-      _compare = !_compare;
-      _compareAt = 0.5;
-    }),
+    onPressed: controller!.colorChecked
+        ? () => setState(() {
+            _compare = !_compare;
+            _compareAt = 0.5;
+          })
+        : null,
   );
   double _moved = 0;
   double _trackpadScale = 1;
@@ -1532,6 +1599,18 @@ class _ColorPageState extends State<ColorPage> {
     ];
   }
 
+  /// How the clock offset works, behind a mark beside its buttons.
+  static const clockOffsetHelp =
+      'The overlay shows the dive at the time the camera wrote into the '
+      'file. When the camera\'s clock and the dive computer\'s differ, the '
+      'readings are early or late: the clock offset corrects that.\n\n'
+      'The easy way: go to a frame where the dive computer can be read, '
+      'type the dive time it shows (mm:ss) at "Computer shows" and press '
+      'Set. That frame becomes that moment of the dive.\n\n'
+      'By hand: the buttons move the overlay a second, ten seconds or a '
+      'minute at a time until its depth follows the scene; 0 takes the '
+      'correction away. Hours is for a camera left on another time zone.';
+
   Widget _offsetControls({bool heading = true}) {
     final c = controller!;
     final enabled = c.canSync && !c.isRunning;
@@ -1572,6 +1651,7 @@ class _ColorPageState extends State<ColorPage> {
                 child: const Text('0'),
               ),
             ),
+            const InfoTip(key: ValueKey('clock offset tip'), clockOffsetHelp),
           ],
         ),
         Wrap(
@@ -1591,17 +1671,13 @@ class _ColorPageState extends State<ColorPage> {
                 onSubmitted: c.syncToDiveTime,
               ),
             ),
-            Tooltip(
-              message:
-                  'Scrub to a frame where the dive computer is readable, type '
-                  'the dive time it shows, and this frame becomes that moment '
-                  'of the dive',
-              child: OutlinedButton(
-                onPressed: enabled
-                    ? () => c.syncToDiveTime(_diveTime.text)
-                    : null,
-                child: const Text('Set'),
-              ),
+            // What Set does is said behind the mark above, with the rest
+            // (owner on the Mac, 2026-12-27; spec §10.278).
+            OutlinedButton(
+              onPressed: enabled
+                  ? () => c.syncToDiveTime(_diveTime.text)
+                  : null,
+              child: const Text('Set'),
             ),
             const Text('Hours'),
             Tooltip(
@@ -1711,7 +1787,20 @@ class _ColorPageState extends State<ColorPage> {
         // Several can be on at once (owner, 2026-11-16). The label
         // on a line of its own, so the first one starts under it
         // like the rest (owner, 2026-11-24).
-        const Text('Watermarks'),
+        // What the ticks do behind a mark, not as a text under them
+        // (owner on the Mac, 2026-12-26; spec §10.277).
+        Row(
+          children: [
+            const Text('Watermarks'),
+            if (c.watermarkList.isNotEmpty)
+              const InfoTip(
+                key: ValueKey('watermarks tip'),
+                'Those ticked go on every photo and video of the run, with '
+                'or without a dive. Drag one on the preview to move it for '
+                'this session.',
+              ),
+          ],
+        ),
         Wrap(
           spacing: 8,
           runSpacing: 4,
@@ -1726,15 +1815,12 @@ class _ColorPageState extends State<ColorPage> {
               ),
           ],
         ),
-        MutedText(
-          c.watermarkList.isEmpty
-              ? 'Your logo or name on every photo and video: add it '
-                    'under Settings → My watermarks.'
-              : 'Those ticked go on every photo and video of the run, '
-                    'with or without a dive. Drag one on the preview to '
-                    'move it for this session.',
-          size: 11,
-        ),
+        if (c.watermarkList.isEmpty)
+          const MutedText(
+            'Your logo or name on every photo and video: add it '
+            'under Settings → My watermarks.',
+            size: 11,
+          ),
         if (c.watermarksMoved)
           Row(
             children: [
@@ -1752,37 +1838,6 @@ class _ColorPageState extends State<ColorPage> {
             ],
           ),
       ],
-    ];
-  }
-
-  // The original and the corrected picture in one.
-  List<Widget> _compareControls() {
-    final c = controller!;
-    final running = c.isRunning;
-    return [
-      DropdownButton<String>(
-        key: const ValueKey('compare'),
-        isExpanded: true,
-        value: c.compare,
-        items: [
-          for (final label in c.compareList)
-            DropdownMenuItem(value: label, child: Text(label)),
-        ],
-        onChanged: running || !c.canCompare ? null : (v) => c.compare = v!,
-      ),
-      MutedText(
-        !c.canCompare
-            ? 'With one photo or one video and the color correction '
-                  'on: the original and the corrected picture in one.'
-            : c.compare == compareOffLabel
-            ? 'The original and the corrected picture in one, with '
-                  'the overlays on both.'
-            : 'Written as "… compare". A video is the part chosen '
-                  '${widget.phone ? 'under "Edit"' : 'under the preview'}, '
-                  'ten seconds at most; a wipe video of a photo is four '
-                  'seconds.',
-        size: 11,
-      ),
     ];
   }
 
@@ -1931,14 +1986,22 @@ class _ColorPageState extends State<ColorPage> {
   // Several files with a video first: the file shown and a step to the one
   // before and after (owner, 2026-12-18: "I can only view the first one in
   // the player"; spec §10.229).
-  Widget _fileSteps() {
+  // [low]: a phone held upright, where the line is lower and has the way
+  // to the Review page at its end (owner on the Galaxy S25, 2026-12-31:
+  // the line "takes up too much space", the Review button "a whole
+  // row"; spec §10.289).
+  Widget _fileSteps({bool low = false}) {
     final c = controller!;
+    const lowButton = BoxConstraints(minWidth: 40, minHeight: 36);
+    final own = c.ownChoiceCount;
     return Row(
       children: [
         IconButton(
           key: const ValueKey('preview file back'),
           tooltip: 'The file before',
           icon: const Icon(Icons.chevron_left),
+          padding: low ? EdgeInsets.zero : null,
+          constraints: low ? lowButton : null,
           onPressed: c.canStepFileBack ? () => c.stepFile(-1) : null,
         ),
         Expanded(
@@ -1948,14 +2011,35 @@ class _ColorPageState extends State<ColorPage> {
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            style: low ? const TextStyle(fontSize: 13) : null,
           ),
         ),
         IconButton(
           key: const ValueKey('preview file on'),
           tooltip: 'The file after',
           icon: const Icon(Icons.chevron_right),
+          padding: low ? EdgeInsets.zero : null,
+          constraints: low ? lowButton : null,
           onPressed: c.canStepFileOn ? () => c.stepFile(1) : null,
         ),
+        if (low && c.reviewOffered)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 4, end: 8),
+            child: OutlinedButton.icon(
+              key: const ValueKey('review photos'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 32),
+              ),
+              icon: const Icon(Icons.grid_view, size: 16),
+              // The number of photos is in the line beside it.
+              label: Text(
+                own == 0 ? reviewShortLabel : '$reviewShortLabel ($own)',
+              ),
+              onPressed: c.isRunning ? null : _openReviewPage,
+            ),
+          ),
       ],
     );
   }
@@ -2202,6 +2286,11 @@ class _ColorPageState extends State<ColorPage> {
                   enabled: !c.isRunning,
                   onKey: (set) => c.datesWithoutLogs = set,
                 ),
+                SubsurfaceMissingOffer(
+                  services: widget.services,
+                  matches: c.garminMatches,
+                  enabled: !c.isRunning,
+                ),
                 DiveLogsLink(
                   services: widget.services,
                   kept: widget.services.logStore.files().length,
@@ -2247,53 +2336,383 @@ class _ColorPageState extends State<ColorPage> {
     );
   }
 
+  // A phone held upright has little room under the picture: the tabs and
+  // the small pictures of the profiles and styles are lower there, so
+  // that both rows are seen without scrolling (owner on the Galaxy S25,
+  // 2026-12-31; spec §10.289). Set by [_phoneTools] before its panel.
+  var _lowTools = false;
+
+  /// A profile's or a style's small picture where the tools are low.
+  static const lowTileWidth = 60.0;
+  static const lowTileHeight = 40.0;
+
+  // The height of a row of tiles: the picture, the gap and the name's
+  // line at the size the system's text setting gives it.
+  double _tileRowHeight() => _lowTools
+      ? lowTileHeight + 4 + MediaQuery.textScalerOf(context).scale(12) * 1.5
+      : 92;
+
   // One look: the frame shown as the profile makes it, and its name.
   Widget _lookTile(String name) {
     final c = controller!;
-    final picked = c.look == name;
-    final image = c.lookImage(name);
-    return InkWell(
+    return colorChoiceTile(
+      side: _lowTools ? lowTileWidth : 68,
+      height: _lowTools ? lowTileHeight : null,
       key: ValueKey('look $name'),
-      borderRadius: BorderRadius.circular(10),
+      label: profileLabel(name),
+      image: c.lookImage(name),
+      picked: c.look == name,
       onTap: c.isRunning ? null : () => c.look = name,
-      child: SizedBox(
-        width: 68,
-        child: Column(
-          spacing: 4,
-          children: [
-            Container(
-              width: 68,
-              height: 68,
-              clipBehavior: Clip.antiAlias,
-              foregroundDecoration: BoxDecoration(
-                border: Border.all(
-                  color: picked ? accent : Colors.transparent,
-                  width: 2.5,
+    );
+  }
+
+  // A video's profiles, each as three of its frames (a second in, the
+  // middle, a second before the end) as the profile corrects them (spec §10.261): a
+  // profile follows the light through the clip.
+  List<Widget> _videoProfileRows(List<String> looks) {
+    return [
+      Column(
+        key: const ValueKey('looks'),
+        spacing: 6,
+        children: [for (final name in looks) _videoProfileRow(name)],
+      ),
+    ];
+  }
+
+  // One of a video's profiles: three of its frames, and its name.
+  Widget _videoProfileRow(String name) {
+    final c = controller!;
+    return Material(
+      key: ValueKey('look $name'),
+      color: c.look == name ? const Color(0xFF2B3A4A) : const Color(0xFF22272D),
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: c.isRunning ? null : () => c.look = name,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          // The frames 64 by 40 where there is room, smaller on a narrow
+          // phone; the name takes what is left.
+          child: Row(
+            spacing: 6,
+            children: [
+              for (var i = 0; i < ColorController.stripFrames; i++)
+                Flexible(
+                  flex: 2,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 64),
+                    child: AspectRatio(
+                      aspectRatio: 64 / 40,
+                      child: _stripFrame(name, i),
+                    ),
+                  ),
                 ),
-                borderRadius: BorderRadius.circular(10),
+              const SizedBox(width: 4),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  profileLabel(name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: c.look == name ? FontWeight.w600 : null,
+                  ),
+                ),
               ),
-              decoration: BoxDecoration(
-                color: const Color(0xFF3A3A3A),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: image == null
-                  ? const Center(child: AppIconMark(size: 36))
-                  : RawImage(image: image, fit: BoxFit.cover),
-            ),
-            Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: picked ? FontWeight.w600 : null,
-                color: picked ? null : mutedText,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  // The [i]th frame of the profile [name]'s row.
+  Widget _stripFrame(String name, int i) {
+    final c = controller!;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: const Color(0xFF3A3A3A),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: switch (c.videoStrip(name)) {
+        final strip? when i < strip.length => RawImage(
+          image: strip[i],
+          fit: BoxFit.cover,
+        ),
+        _ => null,
+      },
+    );
+  }
+
+  // Warmth, red, brightness and contrast by hand on top of the profile of
+  // the picture shown, kept with that profile (spec §10.275).
+  List<Widget> _adjustControls() {
+    final c = controller!;
+    if (!c.colorAdjustOffered) {
+      return const [];
+    }
+    final on = c.colorAdjustProfile != null && !c.isRunning;
+    final adjust = c.colorAdjust;
+    return [
+      // As high with "Reset" as without: nothing under it moves when a
+      // slider is first moved.
+      SizedBox(
+        height: 32,
+        child: Row(
+          children: [
+            Expanded(child: _heading('Adjust')),
+            if (!adjust.isNone)
+              TextButton(
+                key: const ValueKey('reset adjustments'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: on ? c.resetColorAdjust : null,
+                child: const Text('Reset'),
+              ),
+          ],
+        ),
+      ),
+      // A low line each (owner, 2026-12-26: "can we compress to save
+      // some space?"): a thin track and a small thumb.
+      SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 2,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+          showValueIndicator: ShowValueIndicator.never,
+        ),
+        child: Column(
+          children: [
+            // Sharpness is a photo's: a video has its own choice under
+            // the sliders (owner, 2026-12-27; spec §10.279); Dehaze a
+            // photo's on a computer (spec §10.286).
+            for (final slider in c.colorAdjustSliders)
+              SizedBox(
+                height: 26,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 72,
+                      child: Text(
+                        slider.label,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        key: ValueKey('adjust ${slider.id}'),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        value: adjust.valueOf(slider),
+                        min: slider.least,
+                        max: 1,
+                        divisions: slider.divisions,
+                        onChanged: on
+                            ? (v) => c.setColorAdjust(slider, v, settled: false)
+                            : null,
+                        onChangeEnd: on
+                            ? (v) => c.setColorAdjust(slider, v)
+                            : null,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        colorAdjustText(adjust.valueOf(slider)),
+                        key: ValueKey('adjust ${slider.id} value'),
+                        textAlign: TextAlign.end,
+                        style: const TextStyle(fontSize: 13, color: mutedText),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  // How much a video is sharpened after its colour (spec §10.273).
+  List<Widget> _sharpnessControls() {
+    final c = controller!;
+    if (!c.videoSharpnessOffered) {
+      return const [];
+    }
+    final on = c.colorChecked && !c.isRunning;
+    return [
+      _heading('Sharpness'),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: SegmentedButton<VideoSharpness>(
+          key: const ValueKey('video sharpness'),
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: [
+            for (final level in VideoSharpness.values)
+              ButtonSegment(value: level, label: Text(level.label)),
+          ],
+          selected: {c.videoSharpness},
+          onSelectionChanged: on
+              ? (picked) => c.videoSharpness = picked.first
+              : null,
+        ),
+      ),
+    ];
+  }
+
+  // A photo's style over its correction, and how strongly (spec
+  // §10.261); and where the photo shown has a colour of its own, that.
+  List<Widget> _styleControls({required bool row}) {
+    final c = controller!;
+    if (!c.stylesOffered) {
+      return const [];
+    }
+    final on = c.colorChecked;
+    final tiles = [
+      for (final name in c.styleList)
+        colorChoiceTile(
+          side: _lowTools ? lowTileWidth : 68,
+          height: _lowTools ? lowTileHeight : null,
+          key: ValueKey('style $name'),
+          label: name,
+          image: name == colorStyleNone
+              ? c.lookImage(c.shownChoice.look)
+              : c.styleImage(name),
+          picked: (c.colorStyle ?? colorStyleNone) == name,
+          onTap: c.isRunning || !on
+              ? null
+              : () => c.colorStyle = name == colorStyleNone ? null : name,
+        ),
+    ];
+    final own = c.shownOwnChoice;
+    return [
+      _heading('Style'),
+      if (!on)
+        const MutedText('A style goes over the correction: choose a profile.')
+      else if (row)
+        SizedBox(
+          height: _tileRowHeight(),
+          child: ListView.separated(
+            key: const ValueKey('styles'),
+            scrollDirection: Axis.horizontal,
+            itemCount: tiles.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => tiles[i],
+          ),
+        )
+      else
+        Wrap(
+          key: const ValueKey('styles'),
+          spacing: 8,
+          runSpacing: 8,
+          children: tiles,
+        ),
+      if (on && c.colorStyle != null)
+        StyleStrengthSlider(
+          key: const ValueKey('style strength'),
+          value: c.colorStyleStrength,
+          onChanged: (v) => c.colorStyleStrength = v,
+        ),
+      if (c.shownHasOwn)
+        Row(
+          children: [
+            Expanded(
+              child: MutedText(
+                own != null
+                    ? 'This photo has a colour of its own: ${own.look}'
+                          '${own.style == null ? '' : ' · ${own.style}'}. '
+                          'The choices here are for the others.'
+                    // Adjustments or a crop from the Review page (spec
+                    // §10.281).
+                    : 'This photo has settings of its own from Review '
+                          'photos. The choices here are for the others.',
+                size: 13,
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('shown as the others'),
+              onPressed: () => c.clearOwnChoice(c.shownPath!),
+              child: const Text('As the others'),
+            ),
+          ],
+        ),
+    ];
+  }
+
+  // The way to the Review page, with two photos or more. Where the
+  // tools are low it is at the end of the files' line ([_fileSteps]).
+  List<Widget> _reviewButton() {
+    final c = controller!;
+    if (!c.reviewOffered || (_lowTools && c.stepsFiles)) {
+      return const [];
+    }
+    final own = c.ownChoiceCount;
+    return [
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton.icon(
+          key: const ValueKey('review photos'),
+          icon: const Icon(Icons.grid_view, size: 18),
+          label: Text(
+            'Review ${c.reviewPhotos.length} photos'
+            '${own == 0 ? '' : ' ($own with their own)'}…',
+          ),
+          onPressed: c.isRunning ? null : _openReviewPage,
+        ),
+      ),
+    ];
+  }
+
+  bool _reviewOpen = false;
+
+  Future<void> _openReviewPage() async {
+    final c = controller!;
+    if (_reviewOpen) {
+      return;
+    }
+    _reviewOpen = true;
+    try {
+      await c.pausePlay();
+      if (!mounted) {
+        return;
+      }
+      // The window's close button closes this page, not the app (as the
+      // Video page's, spec §10.178).
+      final closing = widget.services.closing;
+      var taken = false;
+      bool back() {
+        if (taken) {
+          return true;
+        }
+        if (!mounted || !_reviewOpen) {
+          return false;
+        }
+        taken = true;
+        Navigator.of(context, rootNavigator: true).pop();
+        return true;
+      }
+
+      closing?.back = back;
+      try {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => Dialog.fullscreen(
+            child: ColorReviewPage(controller: c, phone: widget.phone),
+          ),
+        );
+      } finally {
+        if (closing?.back == back) {
+          closing?.back = null;
+        }
+      }
+    } finally {
+      _reviewOpen = false;
+    }
   }
 
   // The controls of the tool chosen.
@@ -2304,30 +2723,29 @@ class _ColorPageState extends State<ColorPage> {
       case _ColorTool.color:
         final looks = c.lookList;
         return [
-          SizedBox(
-            height: 92,
-            child: ListView.separated(
-              key: const ValueKey('looks'),
-              scrollDirection: Axis.horizontal,
-              itemCount: looks.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) => _lookTile(looks[i]),
+          // On a phone the way to the Review page comes first: under the
+          // styles it took scrolling to find (owner on the iPhone,
+          // 2026-12-26; spec §10.277 (a)).
+          ..._reviewButton(),
+          if (c.showsVideo)
+            ..._videoProfileRows(looks)
+          else
+            SizedBox(
+              height: _tileRowHeight(),
+              child: ListView.separated(
+                key: const ValueKey('looks'),
+                scrollDirection: Axis.horizontal,
+                itemCount: looks.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, i) => _lookTile(looks[i]),
+              ),
             ),
-          ),
-          if (c.autoColor && c.colorChecked)
-            MutedText(
-              c.autoColorSummary == null
-                  ? 'Auto works out a profile for each photo from the '
-                        'picture; a video takes $autoBaseProfileName.'
-                  : 'Auto, for the frame shown: ${c.autoColorSummary}. '
-                        'Each photo gets its own; a video takes '
-                        '$autoBaseProfileName.',
-              size: 13,
-            ),
-          if (c.compareOffered) ...[
-            const Text('Before and after'),
-            ..._compareControls(),
-          ],
+          // The style and the way to the Review page before the sliders
+          // (owner on the Mac, 2026-12-26; spec §10.277); no text under
+          // Auto.
+          ..._styleControls(row: true),
+          ..._adjustControls(),
+          ..._sharpnessControls(),
         ];
       case _ColorTool.overlays:
         return [
@@ -2421,6 +2839,9 @@ class _ColorPageState extends State<ColorPage> {
     }
   }
 
+  /// The height of the tools' tabs where the tools are low.
+  static const lowTabsHeight = 44.0;
+
   // The tools, one chosen.
   Widget _toolTabs(List<_ColorTool> tools, _ColorTool tool) => Material(
     color: cardBackground,
@@ -2436,22 +2857,22 @@ class _ColorPageState extends State<ColorPage> {
                   ? (controller!.isRunning ? null : _openVideoPage)
                   : () => _chooseTool(t),
               child: Container(
-                height: 64,
+                height: _lowTools ? lowTabsHeight : 64,
                 decoration: BoxDecoration(
                   border: Border(
                     bottom: BorderSide(
                       color: t == tool ? accent : Colors.transparent,
-                      width: 3,
+                      width: _lowTools ? 2 : 3,
                     ),
                   ),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  spacing: 2,
+                  spacing: _lowTools ? 0 : 2,
                   children: [
                     Icon(
                       t.icon,
-                      size: 22,
+                      size: _lowTools ? 18 : 22,
                       color: t == tool ? accent : mutedText,
                     ),
                     // One line, made smaller where the tab is narrow
@@ -2466,7 +2887,7 @@ class _ColorPageState extends State<ColorPage> {
                           maxLines: 1,
                           softWrap: false,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: _lowTools ? 11 : 12,
                             fontWeight: FontWeight.w500,
                             color: t == tool ? accent : mutedText,
                           ),
@@ -2504,9 +2925,15 @@ class _ColorPageState extends State<ColorPage> {
     // page scrolls there.
     final fixed = page.maxHeight >= 520;
     final wide = page.maxWidth >= phoneToolsBesideWidth || save != null;
+    // Upright, with the panel under the picture.
+    final low = _lowTools = !wide;
+    // The marks of the dive's line, lower where the tools are.
+    const lowMark = BoxConstraints(minWidth: 40, minHeight: 36);
     final top = [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        padding: low
+            ? const EdgeInsets.fromLTRB(16, 0, 8, 2)
+            : const EdgeInsets.fromLTRB(16, 4, 8, 4),
         child: Row(
           spacing: 8,
           children: [
@@ -2522,6 +2949,7 @@ class _ColorPageState extends State<ColorPage> {
             PickMediaButton(
               label: 'Select media',
               filled: false,
+              low: low,
               onPick: _pickMedia,
             ),
           ],
@@ -2553,6 +2981,12 @@ class _ColorPageState extends State<ColorPage> {
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
                   key: const ValueKey('dive chip'),
+                  style: low
+                      ? TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          minimumSize: const Size(0, 36),
+                        )
+                      : null,
                   onPressed: _diveSheet,
                   icon: Icon(
                     c.matchedDive != null ? Icons.check : Icons.schedule,
@@ -2567,13 +3001,13 @@ class _ColorPageState extends State<ColorPage> {
               ),
             ),
             if (c.previewImage != null) ...[
-              if (c.colorChecked) _compareButton(),
+              _compareButton(constraints: low ? lowMark : null),
               const InfoTip('Press and hold the picture to see the original.'),
             ],
           ],
         ),
       ),
-      if (c.stepsFiles) _fileSteps(),
+      if (c.stepsFiles) _fileSteps(low: low),
       if (video)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -2610,10 +3044,12 @@ class _ColorPageState extends State<ColorPage> {
     ];
     final tabs = _toolTabs(tools, tool);
     final panel = Padding(
-      padding: const EdgeInsets.all(16),
+      padding: _lowTools
+          ? const EdgeInsets.fromLTRB(16, 10, 16, 12)
+          : const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
+        spacing: _lowTools ? 8 : 12,
         children: _toolPanel(tool),
       ),
     );
@@ -2715,6 +3151,7 @@ class _ColorPageState extends State<ColorPage> {
         }
       });
     }
+    _lowTools = false;
     final tabs = _toolTabs(tools, tool);
     final foot = _desktopFoot();
     // The tab Edit: the Video page inside this one, with this page's top,
@@ -2817,7 +3254,7 @@ class _ColorPageState extends State<ColorPage> {
                 ),
               ),
               if (c.previewImage != null) ...[
-                if (c.colorChecked) _compareButton(),
+                _compareButton(),
                 const InfoTip(
                   'Press and hold the picture to see the original.',
                 ),
@@ -2916,21 +3353,18 @@ class _ColorPageState extends State<ColorPage> {
 
   // A tab chosen. On a computer the tab Edit is the Video page inside
   // this one (owner, 2026-12-18: "skip the edit window"; spec §10.226):
-  // there the mark goes through the whole video, as on that page, and
-  // playing stops when one comes or goes.
+  // there the mark goes through the whole video, as on that page, and a
+  // video that plays plays on when one comes or goes (owner, 2026-12-25).
   void _chooseTool(_ColorTool tool) {
     final c = controller!;
     if (tool == _tool) {
       return;
     }
-    if (tool == _ColorTool.video || _tool == _ColorTool.video) {
-      unawaited(c.pausePlay());
-    }
     setState(() {
       _tool = tool;
       _askGarmin = false;
     });
-    c.markFree = !widget.phone && tool == _ColorTool.video;
+    unawaited(c.switchMarkFree(!widget.phone && tool == _ColorTool.video));
   }
 
   // The controls of a computer's tab.
@@ -2942,26 +3376,22 @@ class _ColorPageState extends State<ColorPage> {
         return [
           // Every profile, as a small picture of the frame shown: a
           // computer lists them all (spec §10.211).
-          Wrap(
-            key: const ValueKey('looks'),
-            spacing: 8,
-            runSpacing: 8,
-            children: [for (final name in c.everyLook) _lookTile(name)],
-          ),
-          if (c.autoColor && c.colorChecked)
-            MutedText(
-              c.autoColorSummary == null
-                  ? 'Auto works out a profile for each photo from the '
-                        'picture; a video takes $autoBaseProfileName.'
-                  : 'Auto, for the frame shown: ${c.autoColorSummary}. '
-                        'Each photo gets its own; a video takes '
-                        '$autoBaseProfileName.',
-              size: 13,
+          if (c.showsVideo)
+            ..._videoProfileRows(c.everyLook)
+          else
+            Wrap(
+              key: const ValueKey('looks'),
+              spacing: 8,
+              runSpacing: 8,
+              children: [for (final name in c.everyLook) _lookTile(name)],
             ),
-          if (c.compareOffered) ...[
-            _heading('Before and after'),
-            ..._compareControls(),
-          ],
+          // The style and the way to the Review page before the sliders
+          // (owner on the Mac, 2026-12-26; spec §10.277); no text under
+          // Auto.
+          ..._styleControls(row: false),
+          ..._reviewButton(),
+          ..._adjustControls(),
+          ..._sharpnessControls(),
         ];
       case _ColorTool.overlays:
         return [..._overlayControls(), ..._diveLines()];
@@ -3543,6 +3973,10 @@ const pictureShapeLabels = [
 
 // Takes every touch on the preview at once; what the fingers do is read
 // by the preview's own listener.
+/// How far a finger goes sideways on the preview to step to the next or
+/// the last file.
+const swipeReach = 60.0;
+
 class _PreviewTouch extends ScaleGestureRecognizer {
   @override
   void addAllowedPointer(PointerDownEvent event) {
@@ -3587,5 +4021,47 @@ class _PictureLabel extends StatelessWidget {
         child: Text(text),
       ),
     ),
+  );
+}
+
+// Windows' and Linux's tracker (spec §10.283): ffmpeg reads the frames,
+// VitTrack on ONNX Runtime follows through them.
+SubjectTracker _onnxTracker(AppServices services) {
+  final os = currentEngineOs();
+  final files = desktopTrackerFiles(
+    bundledToolsDir(os, Platform.resolvedExecutable),
+    os,
+  );
+  return DesktopSubjectTracker(
+    probe: (path) async {
+      final ffmpeg = (await services.desktopTools()).ffmpeg;
+      final (width, height) = await ffmpeg.displayDimensions(path);
+      return (
+        width: width,
+        height: height,
+        fps: await ffmpeg.fps(path),
+        duration: await ffmpeg.duration(path),
+      );
+    },
+    frames: (path, seconds, fps, width, height) async* {
+      final ffmpeg = (await services.desktopTools()).ffmpeg;
+      yield* ffmpeg.playFrames(
+        path,
+        seconds,
+        fps: fps,
+        width: width,
+        height: height,
+        hwAccel: await ffmpeg.isHwDecodable(path),
+      );
+    },
+    follower: () async {
+      if (files == null) {
+        throw OnnxException('the tracker is not in this build');
+      }
+      return IsolateBoxFollower.start(
+        files.library,
+        await File(files.model).readAsBytes(),
+      );
+    },
   );
 }

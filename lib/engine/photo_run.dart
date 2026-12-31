@@ -17,6 +17,7 @@ import 'dart:ui' as ui;
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/color_styles.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/overlay_canvas.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
@@ -106,6 +107,8 @@ class PhotoRun {
     this.units = UnitSystem.metric,
     this.autoColor = false,
     this.onAutoColor,
+    this.style,
+    this.styleStrength = 1.0,
   });
 
   final HudRenderer renderer;
@@ -122,6 +125,11 @@ class PhotoRun {
   final bool autoColor;
   final void Function(AutoColor choice)? onAutoColor;
 
+  /// The style laid over the corrected picture, by [styleStrength] (spec
+  /// §10.261); `null` for none. Only with the [engine]'s correction.
+  final ColorStyle? style;
+  final double styleStrength;
+
   // The colour correction on another isolate, with the loops that turn
   // the pixels into the engine's three bytes and back (a large photo
   // takes seconds, and four are worked on at once: on the app's own
@@ -133,12 +141,17 @@ class PhotoRun {
     int width,
     int height,
     bool auto,
+    ColorStyle? style,
+    double strength,
   ) => Isolate.run(() {
     final frame = RgbImage(width, height, _rgbOf(rgba));
     final choice = auto ? autoColorFor(frame, given.profile) : null;
-    final corrected = choice == null
+    var corrected = choice == null
         ? given.applyFilter(frame, given.analyze(frame).filter).rgb
         : choice.correct(frame).rgb;
+    if (style != null) {
+      corrected = applyColorStyle(corrected, style, strength: strength);
+    }
     final out = Uint8List(rgba.length);
     var o = 0;
     for (var i = 0; i < out.length; i += 4) {
@@ -319,6 +332,8 @@ class PhotoRun {
       width,
       height,
       autoColor,
+      style,
+      styleStrength,
     );
     if (choice != null) {
       onAutoColor?.call(choice);
@@ -418,6 +433,8 @@ class PhotoRun {
         : deep.cropped(crop.x, crop.y, crop.width, crop.height);
     final (width, height) = (kept.width, kept.height);
     final auto = autoColor;
+    final style = this.style;
+    final strength = styleStrength;
     final (original, corrected, choice) = await Isolate.run(() {
       final frame = RgbImage(width, height, kept.bytes);
       final picked = auto ? autoColorFor(frame, colour.profile) : null;
@@ -429,10 +446,11 @@ class PhotoRun {
           kept.rgb,
           colour.analyze(frame).filter,
         );
-        made = colour.profile.sharpness > 0.0
-            ? unsharp(plain, width, height, colour.profile.sharpness)
-            : plain;
+        made = colour.profile.finished(plain, width, height);
       }
+      final styled = style == null
+          ? made
+          : applyColorStyle(made, style, strength: strength);
       Uint8List rgba(Uint8List rgb) {
         final out = Uint8List(width * height * 4);
         var o = 0;
@@ -445,7 +463,7 @@ class PhotoRun {
         return out;
       }
 
-      return (rgba(frame.rgb), rgba(made), picked);
+      return (rgba(frame.rgb), rgba(styled), picked);
     });
     if (choice != null) {
       onAutoColor?.call(choice);

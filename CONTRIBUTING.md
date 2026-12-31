@@ -82,6 +82,8 @@ The default run excludes `golden` and `release` (`tool/run_tests.sh`,
 
 ### Test data
 
+- `docs/test-data.md` lists every folder of media and logs, the work it
+  belongs to and what reads it, and says where new media goes.
 - `test_data/` holds the owner's private media and dive logs. It is not in
   git, so on a fresh clone the tests that need it skip themselves rather
   than fail. To use a copy stored somewhere else, set

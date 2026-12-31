@@ -48,6 +48,10 @@ jobs:
       sha: ${{ steps.draft.outputs.sha }}
       stamp: ${{ steps.draft.outputs.stamp }}
       id: ${{ steps.draft.outputs.id }}
+      # The build's own version (spec §10.274): "0.4.0-dev.72 (1ca5f5e)",
+      # and its first part alone.
+      dev: ${{ steps.draft.outputs.dev }}
+      next: ${{ steps.draft.outputs.next }}
     steps:
       - name: Checkout the branch
         uses: actions/checkout@v4
@@ -67,6 +71,8 @@ jobs:
           stamp=$(date +%Y%m%d-%H%M)
           title=$(date '+%Y-%m-%d %H:%M')
           tag="dev-$stamp"
+          dev=$(tool/dev_version.sh)
+          echo "Version: $dev"
           git fetch --tags --quiet
           # What is new since the last build (the newest dev tag), or the
           # last 20 commits for the first.
@@ -92,6 +98,8 @@ jobs:
             echo "sha=$sha"
             echo "stamp=$stamp"
             echo "id=$id"
+            echo "dev=$dev"
+            echo "next=${dev%% *}"
           } >> "$GITHUB_OUTPUT"
 
   windows:
@@ -108,7 +116,7 @@ jobs:
         run: |
           flutter pub get
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          flutter build windows --release --build-number "${{ github.run_number }}"
+          flutter build windows --release --build-number "${{ github.run_number }}" "--dart-define=UWMEDIA_DEV=${{ needs.prepare.outputs.dev }}"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Bundle ffmpeg, ffprobe and exiftool
@@ -126,10 +134,13 @@ jobs:
         run: |
           $base = "UWMedia-windows-x64-${{ needs.prepare.outputs.stamp }}-setup"
           $name = "$base.exe"
-          $version = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value)
+          # "0.4.0-dev.72" and its numbers: the build's own version, not
+          # pubspec's (spec §10.274).
+          $next = "${{ needs.prepare.outputs.next }}"
+          $version = ($next -split '-')[0]
           $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
-          & $iscc /Q "/DAppVersion=$version-dev.${{ needs.prepare.outputs.stamp }}" "/DFileVersion=$version.${{ github.run_number }}" `
+          & $iscc /Q "/DAppVersion=$next" "/DFileVersion=$version.${{ github.run_number }}" `
             "/DSourceDir=$PWD\build\windows\x64\runner\Release" "/DOutputDir=$PWD\dist" "/DOutputName=$base" windows\installer\uwmedia.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           curl.exe -fsS -o NUL -X POST "$env:API/releases/${{ needs.prepare.outputs.id }}/assets?name=$name" `
@@ -150,7 +161,7 @@ jobs:
       - name: Build
         run: |
           flutter pub get
-          flutter build macos --release --build-number "${{ github.run_number }}"
+          flutter build macos --release --build-number "${{ github.run_number }}" "--dart-define=UWMEDIA_DEV=${{ needs.prepare.outputs.dev }}"
 
       - name: Bundle ffmpeg, ffprobe and exiftool
         run: tool/bundle_tools.sh macos
@@ -215,7 +226,7 @@ jobs:
       - name: Build
         run: |
           flutter pub get
-          flutter build linux --release --build-number "${{ github.run_number }}"
+          flutter build linux --release --build-number "${{ github.run_number }}" "--dart-define=UWMEDIA_DEV=${{ needs.prepare.outputs.dev }}"
 
       - name: Bundle ffmpeg, ffprobe and exiftool
         run: tool/bundle_tools.sh linux

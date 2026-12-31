@@ -126,7 +126,7 @@ void main() {
     await tester.pump();
     if (fine) {
       // The fine-tuning by hand, by way of the steps: the shape, then
-      // "Fine-tune by hand" on the step that places the window, or
+      // "Advanced" on the step that places the window, or
       // "Place the window by hand instead" on the one that marks the
       // subject where a tracker follows it (that stage has no shape
       // yet: the portrait one).
@@ -430,6 +430,23 @@ void main() {
     expect(s.track.keyframes.where((k) => k.byHand), hasLength(1));
     await tester.tap(key('guided right 0'));
     await tester.pump();
+    // The Smoothness is here too (spec §10.268): the followed keyframes
+    // are made again at once, the one set by hand stays.
+    expect(s.smoothness, subjectSmoothness);
+    final followedKeys = s.track.keyframes.where((k) => !k.byHand).toList();
+    tester.widget<Slider>(key('guided smoothness')).onChanged!(1);
+    await tester.pump();
+    expect(s.smoothness, 1);
+    expect(
+      s.track.keyframes.where((k) => !k.byHand).toList(),
+      isNot(followedKeys),
+    );
+    expect(s.track.keyframes.where((k) => k.byHand), hasLength(1));
+    tester.widget<Slider>(key('guided smoothness')).onChanged!(
+      subjectSmoothness,
+    );
+    await tester.pump();
+    expect(s.track.keyframes.where((k) => !k.byHand).toList(), followedKeys);
     await tester.tap(key('guided next'));
     await tester.pump();
 

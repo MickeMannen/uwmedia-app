@@ -69,7 +69,14 @@ baseline is not changed. From v0.2.0 on the rule above holds again.
    try-outs stay on Gitea), then the tag, then the push to the target
    only. These are the commits the no-commit rule allows for a release.
    Check before the commit that `git ls-files docs` lists `docs/images`
-   alone and that `git ls-files spike` lists nothing.
+   alone and that `git ls-files spike` lists nothing. And, before
+   leaving the work branch (`docs/` is gone on `main`), that no word of
+   `docs/never_public.txt` is in what is released (owner, 2026-12-25):
+   ```
+   git grep -n -i -I -f <(grep -v '^#' docs/never_public.txt) HEAD -- . ':!docs' ':!spike'
+   ```
+   must find nothing; nor may the release notes (step 5) or the commit
+   message hold one.
    - A later release:
      ```
      git checkout main

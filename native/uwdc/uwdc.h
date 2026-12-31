@@ -2,7 +2,7 @@
  * UWMedia's layer over libdivecomputer (roadmap v0.2.0 B1, spec §10.130):
  * the computers the library knows, a transport whose bytes the app's own
  * Bluetooth code carries, and a download that hands each dive over as
- * JSON. This file and uwdc.c are UWMedia's (MIT); the library they use is
+ * JSON. This file and uwdc.c are UWMedia's (Apache 2.0); the library they use is
  * libdivecomputer (LGPL 2.1 or later, third_party/libdivecomputer).
  *
  * Threads: uwdc_download blocks and is run on a thread of its own; every

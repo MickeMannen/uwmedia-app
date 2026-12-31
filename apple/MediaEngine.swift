@@ -5,6 +5,7 @@
 import Accelerate
 import AVFoundation
 import CoreImage
+import ImageIO
 import VideoToolbox
 import Vision
 
@@ -143,6 +144,14 @@ final class MediaEngine {
           try? FileManager.default.removeItem(atPath: output)
           fail(error)
         }
+      }
+    case "photoThumb":
+      guard let path = args["path"] as? String, let side = args["side"] as? Int else {
+        result(FlutterError(code: "engine", message: "No path or size", details: nil))
+        return
+      }
+      Task.detached {
+        do { reply(try self.photoThumb(path, side: side)) } catch { fail(error) }
       }
     case "rawDevelop":
       guard let path = args["path"] as? String else {
@@ -816,6 +825,46 @@ final class MediaEngine {
     ]
   }
 
+  // A photo small, its longer side [side] at most, upright, as sRGB RGBA
+  // (the Review page's pictures, spec §10.261): ImageIO makes it from the
+  // file without decoding it whole, where the app's own decoder read
+  // every pixel of a 48-megapixel HEIC; `nil` when it cannot be read.
+  private func photoThumb(_ path: String, side: Int) throws -> [String: Any]? {
+    guard
+      let source = CGImageSourceCreateWithURL(
+        URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+    else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: side,
+      kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+      let space = CGColorSpace(name: CGColorSpace.sRGB)
+    else { return nil }
+    let width = image.width
+    let height = image.height
+    var rgba = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = rgba.withUnsafeMutableBytes { bytes -> Bool in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: space,
+          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+      else { return false }
+      context.interpolationQuality = .high
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return nil }
+    return [
+      "width": width,
+      "height": height,
+      "rgba": FlutterStandardTypedData(bytes: Data(rgba)),
+    ]
+  }
+
   // Core Image without colour management: the YUV of a frame turned into
   // RGB by its buffer's matrix and nothing else.
   private let rawContext = CIContext(options: [
@@ -980,6 +1029,9 @@ final class MediaEngine {
     let luts: [(seconds: Double, bytes: Data)]
     // How long before a LUT's time the one before starts turning into it.
     let lutFade: Double
+    // How much the picture is sharpened after the LUT (spec §10.273): an
+    // unsharp mask's amount with a blur of radius 1; 0 for none.
+    let sharpen: Double
     let layers: [(x: Double, y: Double, pictures: [(seconds: Double, path: String)])]
     let fit: CGSize?
     let crop: CGRect?
@@ -1017,6 +1069,7 @@ final class MediaEngine {
         return (seconds: $0["seconds"] as? Double ?? 0, bytes: lut.data)
       }
       lutFade = (args["lutFade"] as? NSNumber)?.doubleValue ?? 0
+      sharpen = (args["sharpen"] as? NSNumber)?.doubleValue ?? 0
       layers = (args["layers"] as? [[String: Any]] ?? []).map { layer in
         (
           x: (layer["x"] as? NSNumber)?.doubleValue ?? 0,
@@ -1169,6 +1222,15 @@ final class MediaEngine {
       if !luts.isEmpty, let filter = filter(at: seconds, space) {
         filter.setValue(image, forKey: kCIInputImageKey)
         image = filter.outputImage ?? image
+      }
+      if !luts.isEmpty, sharpen > 0, let unsharp = CIFilter(name: "CIUnsharpMask") {
+        // The edges taken as they are beyond the picture, so that its
+        // border is not darkened, and cut back to it.
+        let extent = image.extent
+        unsharp.setValue(image.clampedToExtent(), forKey: kCIInputImageKey)
+        unsharp.setValue(1.0, forKey: kCIInputRadiusKey)
+        unsharp.setValue(sharpen, forKey: kCIInputIntensityKey)
+        image = unsharp.outputImage?.cropped(to: extent) ?? image
       }
       if !luts.isEmpty, let maskPath = compareMaskPath {
         // The original where the mask is black, the corrected picture

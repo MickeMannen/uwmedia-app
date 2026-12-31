@@ -294,6 +294,55 @@ void main() {
     expect(const OutputSize.resolution('720p').frameFor(1280, 720), isNull);
   });
 
+  test('a cut zoomed and dragged, as the Review page does it (spec '
+      '§10.281)', () {
+    const whole = PictureCut();
+    expect(whole.zoom, 1);
+    expect(cutShare(whole, 4000, 3000), (x: 0, y: 0, width: 1, height: 1));
+    // Twice: half the picture in its own shape, around the middle.
+    final twice = cutZoomed(whole, 4000, 3000, 2);
+    expect(twice.size, 0.5);
+    expect(twice.zoom, 2);
+    expect((twice.at, twice.atY), (0.5, 0.5));
+    expect(twice.cropOf(4000, 3000), (
+      x: 1000,
+      y: 750,
+      width: 2000,
+      height: 1500,
+    ));
+    // The picture dragged half a window to the right: the window goes
+    // half its width (1000) to the left; too far stops at the edge.
+    final left = cutDragged(twice, 4000, 3000, dx: 0.5, dy: 0);
+    expect(left.cropOf(4000, 3000)!.x, 0);
+    expect(left.cropOf(4000, 3000)!.y, 750);
+    final down = cutDragged(twice, 4000, 3000, dx: -0.25, dy: -9);
+    expect(down.cropOf(4000, 3000)!.x, 1500);
+    expect(down.cropOf(4000, 3000)!.y, 1500);
+    // Zoomed further where it stands: the middle stays where it was.
+    final corner = cutZoomed(down, 4000, 3000, 2.5);
+    final part = corner.cropOf(4000, 3000)!;
+    expect(part.x + part.width / 2, closeTo(2500, 2));
+    // The whole picture has nothing to drag, and no zoom past the most
+    // or under 1.
+    expect(cutDragged(whole, 4000, 3000, dx: 1, dy: 1), whole);
+    expect(cutZoomed(whole, 4000, 3000, 99).size, minCropSize);
+    expect(cutZoomed(twice, 4000, 3000, 0.2).whole, isTrue);
+    expect(cutZoomed(twice, 4000, 3000, double.nan).whole, isTrue);
+    // A square out of a landscape photo: room to the sides at once.
+    const square = PictureCut(shape: ShareShape.squareCropped);
+    final right = cutDragged(square, 4000, 3000, dx: -1, dy: 0.5);
+    expect(right.cropOf(4000, 3000), (
+      x: 1000,
+      y: 0,
+      width: 3000,
+      height: 3000,
+    ));
+    expect(
+      right == const PictureCut(shape: ShareShape.squareCropped, at: 1),
+      isTrue,
+    );
+  });
+
   test('a landscape or a square window out of a picture', () {
     // 16:9 out of an upright video: its full width.
     expect(shapeCrop(ShareShape.landscapeCropped, 1080, 1920, atY: 0), (

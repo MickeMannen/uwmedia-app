@@ -73,10 +73,14 @@ class SaveToPlace extends StatelessWidget {
     required this.location,
     required this.places,
     this.enabled = true,
+    this.none = noOutputText,
   });
 
   final String? location;
   final List<PlaceEntry> places;
+
+  /// What stands under the button while no place is chosen.
+  final String none;
 
   /// Off during a run.
   final bool enabled;
@@ -95,7 +99,7 @@ class SaveToPlace extends StatelessWidget {
       if (location case final place?)
         SelectableText(place, style: const TextStyle(fontSize: 12))
       else
-        const MutedText(noOutputText),
+        MutedText(none),
     ],
   );
 }

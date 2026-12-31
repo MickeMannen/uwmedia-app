@@ -30,6 +30,11 @@ RawDeveloper? rawDeveloper;
 /// where it is `null` (spec §10.221: LibRaw's at half the size).
 RawDeveloper? rawPreviewDeveloper;
 
+/// The quickest developer, for the small pictures of a page of many
+/// (the Review page, spec §10.261); [rawPreviewDeveloper] where it is
+/// `null` ([systemRawThumb] on Apple systems).
+RawDeveloper? rawThumbDeveloper;
+
 /// A picture of more than 8 bits: three 16-bit values a pixel (red,
 /// green, blue; sRGB, the whole range), upright.
 class DeepImage {
@@ -149,6 +154,79 @@ Future<Uint8List?> systemRawDeveloper(String path) async {
   }
 }
 
+/// A reader of a photo, small: its longer side [side] at most, upright;
+/// `null` when it cannot read the file.
+typedef PhotoThumbReader = Future<RgbImage?> Function(String path, int side);
+
+/// The system's quick reader of small pictures of photos that are not
+/// RAW files ([systemPhotoThumb] on Apple systems); `null` elsewhere,
+/// where the picture reader decodes the file.
+PhotoThumbReader? photoThumbReader;
+
+/// Apple's ImageIO's small picture of the photo at [path], made without
+/// decoding the photo whole (owner, 2026-12-23: "the review grid loads
+/// slowly on the iphone").
+Future<RgbImage?> systemPhotoThumb(String path, int side) async {
+  final Map<Object?, Object?>? map;
+  try {
+    map = await _channel.invokeMapMethod<Object?, Object?>('photoThumb', {
+      'path': path,
+      'side': side,
+    });
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
+  if (map == null) {
+    return null;
+  }
+  final width = map['width']! as int;
+  final height = map['height']! as int;
+  final rgba = map['rgba']! as Uint8List;
+  final rgb = Uint8List(width * height * 3);
+  for (var i = 0, o = 0; i < rgba.length; i += 4, o += 3) {
+    rgb[o] = rgba[i];
+    rgb[o + 1] = rgba[i + 1];
+    rgb[o + 2] = rgba[i + 2];
+  }
+  return RgbImage(width, height, rgb);
+}
+
+/// The scale of [systemRawThumb]'s development: a camera's 6000 pixels
+/// become 750, more than a small picture of 480 needs.
+const rawThumbScale = 0.125;
+
+/// [systemRawDeveloper] at [rawThumbScale]: the same colours (its white
+/// balance looked at in the same small development, which is the
+/// picture itself when the camera's balance is kept), in a part of the
+/// time a whole development and its PNG take.
+Future<Uint8List?> systemRawThumb(String path) async {
+  try {
+    final looked = await _channel.invokeMethod<Uint8List>('rawDevelop', {
+      'path': path,
+      'scale': rawThumbScale,
+    });
+    if (looked == null) {
+      return null;
+    }
+    final gains = rawBalance ? await balanceGainsOfPicture(looked) : null;
+    if (gains == null && !rawExposure) {
+      return looked;
+    }
+    return await _channel.invokeMethod<Uint8List>('rawDevelop', {
+      'path': path,
+      'scale': rawThumbScale,
+      'gains': ?gains,
+      'exposure': rawExposure,
+    });
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
+}
+
 /// [files] with one picture of each RAW + JPEG pair ([rawPairsSettled]):
 /// the RAW file where this system develops RAW data, the JPEG elsewhere.
 ({List<String> files, List<(String, String)> left}) settledPairs(
@@ -258,16 +336,21 @@ List<double>? balanceGainsOf((double, double, double) gw) {
 /// RAW file how it was read. Throws an [EngineException] for a RAW file
 /// that neither the system develops nor carries a JPEG. With [preview]
 /// a RAW file may be developed smaller ([rawPreviewDeveloper]).
+///
+/// With [thumb] it may be developed smaller still ([rawThumbDeveloper]).
 Future<(Uint8List bytes, RawSource? raw)> readPhoto(
   String path, {
   bool preview = false,
+  bool thumb = false,
 }) async {
   if (!isRawPath(path)) {
     return (await File(path).readAsBytes(), null);
   }
   final developer = rawDeveloper == null
       ? null
-      : (preview ? rawPreviewDeveloper : null) ?? rawDeveloper;
+      : (thumb ? rawThumbDeveloper : null) ??
+            (preview || thumb ? rawPreviewDeveloper : null) ??
+            rawDeveloper;
   final developed = await developer?.call(path);
   if (developed != null) {
     return (developed, RawSource.developed);
@@ -282,8 +365,11 @@ Future<(Uint8List bytes, RawSource? raw)> readPhoto(
 }
 
 /// [readPhoto]'s bytes alone.
-Future<Uint8List> photoBytes(String path, {bool preview = false}) async =>
-    (await readPhoto(path, preview: preview)).$1;
+Future<Uint8List> photoBytes(
+  String path, {
+  bool preview = false,
+  bool thumb = false,
+}) async => (await readPhoto(path, preview: preview, thumb: thumb)).$1;
 
 /// What a run says of a RAW file read as the camera's JPEG.
 const cameraJpegNote =

@@ -10,12 +10,15 @@ import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/divecomputer/downloaded_dive.dart';
 import 'package:uwmedia_app/core/model/dive_manager.dart';
+import 'package:uwmedia_app/core/model/log_source.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/desktop/color_batch.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/engine/secret_store.dart';
+import 'package:uwmedia_app/engine/subsurface_cloud.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 
 import '../helpers/wait.dart';
@@ -123,6 +126,61 @@ void main() {
     },
   );
 
+  test('the sources of the kept logs and their order, on the page and in '
+      'a run (spec §10.280)', () async {
+    final c = DiveLogsController(store: store, tanks: TankConfig.new);
+    await c.load();
+    // Every log was imported: one source, nothing to order.
+    expect(c.sources, [LogSource.imported]);
+    c.moveSource(LogSource.imported, 1);
+    expect(c.choice.sources, isEmpty);
+
+    // The names the app keeps its fetched and downloaded logs under are
+    // the ones the sources are told by.
+    expect(logSourceOf(garminLogName(123)), LogSource.garmin);
+    expect(logSourceOf(subsurfaceCloudLogName), LogSource.subsurfaceCloud);
+    expect(subsurfaceCloudLogFile, subsurfaceCloudLogName);
+    expect(
+      logSourceOf(
+        downloadedDiveFileName(
+          (vendor: 'Shearwater', product: 'Perdix 2', serial: 7, firmware: 1),
+          {'datetime': '2026-11-09T10:15:00'},
+        ),
+      ),
+      LogSource.computer,
+    );
+
+    // The Mk3i's dive also as a download from the computer: two sources.
+    File(
+      p.join(store.folder.path, 'Garmin_Descent_Mk3i_2026-11-09_100000.uddf'),
+    ).writeAsStringSync(
+      uddf('2026-11-09T10:00:00', 50, 'Descent Mk3i', 'Garmin'),
+    );
+    await c.load();
+    expect(c.sources, [LogSource.computer, LogSource.imported]);
+    expect(c.choices.lost, isEmpty);
+    int at(String file) => c.dives.indexWhere((d) => d.file == file);
+    const downloaded = 'Garmin_Descent_Mk3i_2026-11-09_100000.uddf';
+
+    // The imported files first: the download is put aside for that dive.
+    c.moveSource(LogSource.imported, -1);
+    expect(c.sources, [LogSource.imported, LogSource.computer]);
+    expect(c.status, contains('Imported files counts first'));
+    expect(c.choices.lost.keys, [at(downloaded)]);
+    expect(diveChoiceIn(store.folder.path).sources, ['imported', 'computer']);
+    expect(await taken(), isNot(contains(downloaded)));
+    // The download first: it counts alone for that dive.
+    c.moveSource(LogSource.computer, -1);
+    expect(await taken(), {downloaded, 'alone.uddf'});
+    // A page opened anew has the order; dropped, all count again.
+    final again = DiveLogsController(store: store, tanks: TankConfig.new);
+    await again.load();
+    expect(again.sources.first, LogSource.computer);
+    c.clearSourceOrder();
+    expect(c.choice.isEmpty, isTrue);
+    expect(c.choices.lost, isEmpty);
+  });
+
   test('a fetched dive\'s title: Garmin\'s name, without a number', () {
     const names = {'7_ACTIVITY.fit': 'Koh Bida Nok'};
     expect(logTitle('7_ACTIVITY.fit', names), 'Koh Bida Nok');
@@ -154,6 +212,7 @@ void main() {
     );
     await wait();
     await tester.pumpAndSettle();
+    await _shown(tester, find.text('Two computers on one dive'));
     expect(find.text('Two computers on one dive'), findsOneWidget);
     expect(find.text('1. Descent Mk3i'), findsOneWidget);
     // With no order the Shearwater's log is a dive of its own and can be
@@ -213,6 +272,7 @@ void main() {
         .renameSync(p.join(tmp.path, logStoreFolder));
     services.keptLogsRevision.value++;
     await settle();
+    await _shown(tester, find.byKey(const ValueKey('use petrel.uddf')));
     expect(find.byKey(const ValueKey('use petrel.uddf')), findsOneWidget);
     expect(find.text('Two computers on one dive'), findsOneWidget);
     expect(find.text('1. Descent Mk3i'), findsOneWidget);
@@ -249,6 +309,10 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 600)),
     );
     await tester.pumpAndSettle();
+    await _shown(
+      tester,
+      find.byKey(const ValueKey('dive twice.uddf 2026-12-09T08:54:20')),
+    );
     expect(tester.takeException(), isNull);
     expect(
       find.byKey(const ValueKey('dive twice.uddf 2026-12-09T08:54:20')),
@@ -326,4 +390,19 @@ void main() {
     expect(find.textContaining('(set by hand)'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+/// Waits, in real time, until [finder] finds something: the page reads
+/// its logs on other isolates, which a loaded computer takes its time
+/// over (the Windows runner took more than the 0.6 s once waited here).
+Future<void> _shown(WidgetTester tester, Finder finder) async {
+  for (var i = 0; i < 100; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pumpAndSettle();
+    if (finder.evaluate().isNotEmpty) {
+      return;
+    }
+  }
 }

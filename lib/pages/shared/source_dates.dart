@@ -14,7 +14,11 @@ const sourceDateReads = 4;
 typedef TagReader = Future<MediaTags?> Function(String path);
 
 class SourceDates {
-  SourceDates({required this.reader, required this.onRead});
+  SourceDates({required this.reader, required this.onRead, this.after});
+
+  /// What each file's reading waits for first, when the page has more
+  /// pressing work (the Review page's pictures, spec §10.261).
+  final Future<void> Function()? after;
 
   /// The reader of a file's tags, asked for once for each [load]. When
   /// there is none to be had (it throws: the tools are missing), nothing
@@ -69,6 +73,10 @@ class SourceDates {
     var next = 0;
     Future<void> worker() async {
       while (next < missing.length && ticket == _ticket) {
+        await after?.call();
+        if (next >= missing.length || ticket != _ticket) {
+          break;
+        }
         final file = missing[next++];
         try {
           dates[file] = localCreationDate(

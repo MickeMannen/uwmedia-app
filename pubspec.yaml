@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.3.8+27
+version: 0.4.1+28
 
 environment:
   sdk: ^3.13.5
@@ -116,6 +116,7 @@ flutter:
     - assets/licenses/
     # The app's own licence, shown on the About page.
     - LICENSE
+    - NOTICE
     # The app's icon, shown while a picture is being read.
     - assets/icon/
     # The font files as data too (the renderer measures text from them),
@@ -336,6 +337,7 @@ flutter:
   shaders:
     - shaders/color_correct.frag
     - shaders/unsharp.frag
+    - shaders/color_style.frag
 
   # One family per font file, named after the file: the renderer picks the
   # file itself (lib/core/hud/hud_fonts.dart), never a weight of a family.

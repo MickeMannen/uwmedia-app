@@ -93,7 +93,7 @@ esac
 # The app once, for its folder to put the clip in; the test's own build
 # then goes over it, the folder kept.
 flutter build apk --debug --target-platform "$target"
-"$adb" -s "$serial" install -r build/app/outputs/flutter-apk/app-debug.apk
+"$adb" -s "$serial" install -r -d build/app/outputs/flutter-apk/app-debug.apk
 "$adb" -s "$serial" push "$clip" /data/local/tmp/perf_clip.mp4
 "$adb" -s "$serial" shell "run-as $package sh -c \
   'mkdir -p files && cp /data/local/tmp/perf_clip.mp4 files/'"

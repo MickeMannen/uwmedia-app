@@ -44,6 +44,10 @@ const _floatFields = [
 /// where Python has its 0.0 default, and a tank without a reading; and
 /// (spec §10.198) a SAC where Python has a gap after its first SAC. Returns
 /// how many of each there were.
+///
+/// A dive whose log has no no-deco limit gets one worked out in the port
+/// and none in Python (spec §10.265): its `ndl` is left out here, and
+/// `test/core/deco/ndl_and_gf_test.dart` checks it.
 ({
   int depthless,
   int templess,
@@ -71,6 +75,7 @@ expectDiveMatchesPython(
   }
   final wantWaypoints = jsonObjects(expected.remove('waypoints'));
   final gotWaypoints = jsonObjects(got.remove('waypoints'));
+  final workedOutNdl = !wantWaypoints.any((wp) => wp['ndl'] != null);
   expect(got, expected, reason: reason);
   expect(gotWaypoints, hasLength(wantWaypoints.length), reason: reason);
 
@@ -87,6 +92,9 @@ expectDiveMatchesPython(
     for (final field in ignoreWaypointFields) {
       gotWp.remove(field);
       wantWp.remove(field);
+    }
+    if (workedOutNdl) {
+      gotWp.remove('ndl');
     }
     for (final field in portOnlyWaypointFields) {
       expect(wantWp.containsKey(field), isFalse, reason: '$at $field');

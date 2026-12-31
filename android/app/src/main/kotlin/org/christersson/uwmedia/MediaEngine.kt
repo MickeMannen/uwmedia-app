@@ -105,6 +105,36 @@ class MediaEngine(private val context: Context) {
                 }
                 null
             }
+            "track" -> {
+                trackStopped = false
+                trackFraction = 0.0
+                tracking.execute {
+                    try {
+                        val box = call.argument<Map<String, Double>>("box")!!
+                        val start = call.argument<Double>("start") ?: 0.0
+                        val end = call.argument<Double>("end")
+                        val region = doubleArrayOf(
+                            box["x"]!!, box["y"]!!, box["width"]!!, box["height"]!!,
+                        )
+                        val path = call.argument<String>("path")!!
+                        val value = if (call.argument<Boolean>("backward") == true) {
+                            trackBackward(path, start, end ?: 0.0, region)
+                        } else {
+                            track(path, start, end, region)
+                        }
+                        main.post { result.success(value) }
+                    } catch (e: Exception) {
+                        main.post {
+                            result.error("engine", e.message ?: "The subject could not be followed", null)
+                        }
+                    }
+                }
+            }
+            "trackProgress" -> result.success(trackFraction)
+            "trackStop" -> {
+                trackStopped = true
+                result.success(null)
+            }
             "encode" -> encode(call, result)
             "join" -> join(call, result)
             "progress" -> result.success(currentProgress())
@@ -369,6 +399,199 @@ class MediaEngine(private val context: Context) {
             } catch (_: Exception) {
             }
         }
+    }
+
+    // Following a subject (spec §10.123, §10.137, §10.267): OpenCV's
+    // VitTrack on ONNX Runtime (VitTracker.kt) over the frames of the
+    // reader above, 960 on the longer side, every frame. One follow at a
+    // time, on a thread of its own.
+    private val tracking = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var trackStopped = false
+
+    @Volatile
+    private var trackFraction = 0.0
+
+    // The model, read once from the app's assets (0.7 MB).
+    private val trackModel: ByteArray by lazy {
+        context.assets.open("vittrack.onnx").use { it.readBytes() }
+    }
+
+    // The frame size the tracker reads: the upright picture, 960 on its
+    // longer side (never larger than the video), even numbers.
+    private fun trackSize(path: String): Triple<Int, Int, Double> {
+        val probed = probe(path)
+        val width = probed["width"] as Int
+        val height = probed["height"] as Int
+        if (width <= 0 || height <= 0) throw IllegalStateException("The video cannot be read")
+        val scale = minOf(1.0, 960.0 / maxOf(width, height))
+        fun even(v: Double) = maxOf(2, (Math.round(v / 2) * 2).toInt())
+        return Triple(even(width * scale), even(height * scale), (probed["fps"] as Double?) ?: 30.0)
+    }
+
+    private fun pixels(region: DoubleArray, width: Int, height: Int) = intArrayOf(
+        Math.round(region[0] * width).toInt(),
+        Math.round(region[1] * height).toInt(),
+        maxOf(1, Math.round(region[2] * width).toInt()),
+        maxOf(1, Math.round(region[3] * height).toInt()),
+    )
+
+    private fun boxOf(seconds: Double, box: IntArray, width: Int, height: Int, score: Float) =
+        mapOf(
+            "seconds" to seconds,
+            "x" to box[0].toDouble() / width,
+            "y" to box[1].toDouble() / height,
+            "width" to box[2].toDouble() / width,
+            "height" to box[3].toDouble() / height,
+            "confidence" to score.toDouble().coerceIn(0.0, 1.0),
+        )
+
+    // The subject in [region] (fractions of the upright picture, from its
+    // top left) at [from] seconds, followed to [to] or the video's end: the
+    // box at each frame with the tracker's score as its confidence. Under
+    // a score of 0.2 the tracker keeps the box where it was; a whole
+    // second of that is "lost" (a single dark or hidden frame is not).
+    private fun track(path: String, from: Double, to: Double?, region: DoubleArray): Map<String, Any> {
+        val (width, height, _) = trackSize(path)
+        val duration = (probe(path)["durationMs"] as Long) / 1000.0
+        val until = minOf(to ?: duration, duration)
+        val boxes = mutableListOf<Map<String, Any>>()
+        var lost: Double? = null
+        var stopped = false
+        val reader = PlaySession(path, from, 100_000.0, width, height)
+        val began = System.nanoTime()
+        var reading = 0L
+        try {
+            VitTracker(trackModel).use { tracker ->
+                var low: Double? = null
+                var first = true
+                while (true) {
+                    if (trackStopped) {
+                        stopped = true
+                        break
+                    }
+                    val asked = System.nanoTime()
+                    val frame = reader.next() ?: break
+                    reading += System.nanoTime() - asked
+                    val seconds = frame["seconds"] as Double
+                    if (to != null && seconds > to) break
+                    val rgb = frame["rgb"] as ByteArray
+                    if (first) {
+                        tracker.init(rgb, width, height, pixels(region, width, height))
+                        first = false
+                    } else if (tracker.update(rgb, width, height)) {
+                        low = null
+                    } else {
+                        if (low == null) low = seconds
+                        if (seconds - low >= 1.0) {
+                            lost = low
+                            break
+                        }
+                    }
+                    boxes.add(boxOf(seconds, tracker.box, width, height, tracker.score))
+                    if (until > from) {
+                        trackFraction = ((seconds - from) / (until - from)).coerceIn(0.0, 1.0)
+                    }
+                }
+            }
+        } finally {
+            reader.close()
+        }
+        logTrack("forward", boxes.size, began, reading, width, height)
+        val reply = mutableMapOf<String, Any>("boxes" to boxes, "stopped" to stopped)
+        lost?.let { reply["lost"] = it }
+        return reply
+    }
+
+    // The subject followed back from [from] seconds to [to] (spec
+    // §10.137): the video read forward a piece at a time, each piece's
+    // frames given to the tracker from its last to its first, the pieces
+    // from the latest to the earliest. A piece holds at most 60 frames
+    // (some 90 MB at 960 by 540). The boxes come in order of time.
+    private fun trackBackward(path: String, from: Double, to: Double, region: DoubleArray): Map<String, Any> {
+        val (width, height, fps) = trackSize(path)
+        val piece = 60.0 / maxOf(1.0, fps)
+        val earliest = maxOf(0.0, minOf(to, from))
+        val boxes = mutableListOf<Map<String, Any>>()
+        var lost: Double? = null
+        var stopped = false
+        // The earliest time a box was found for: the next piece ends before it.
+        var before = from + 0.0005
+        var pieceEnd = from
+        val began = System.nanoTime()
+        var reading = 0L
+        VitTracker(trackModel).use { tracker ->
+            var low: Double? = null
+            var first = true
+            outer@ while (pieceEnd > earliest || first) {
+                val pieceStart = maxOf(earliest, pieceEnd - piece)
+                val frames = mutableListOf<Pair<Double, ByteArray>>()
+                val asked = System.nanoTime()
+                val reader = PlaySession(path, pieceStart, 100_000.0, width, height)
+                try {
+                    while (true) {
+                        if (trackStopped) {
+                            stopped = true
+                            break@outer
+                        }
+                        val frame = reader.next() ?: break
+                        val seconds = frame["seconds"] as Double
+                        if (seconds >= before) break
+                        if (seconds >= earliest - 0.0005) {
+                            frames.add(seconds to (frame["rgb"] as ByteArray))
+                        }
+                    }
+                } finally {
+                    reader.close()
+                    reading += System.nanoTime() - asked
+                }
+                for ((seconds, rgb) in frames.asReversed()) {
+                    if (trackStopped) {
+                        stopped = true
+                        break@outer
+                    }
+                    if (first) {
+                        tracker.init(rgb, width, height, pixels(region, width, height))
+                        first = false
+                    } else if (tracker.update(rgb, width, height)) {
+                        low = null
+                    } else {
+                        if (low == null) low = seconds
+                        if (low - seconds >= 1.0) {
+                            lost = low
+                            break@outer
+                        }
+                    }
+                    before = seconds
+                    boxes.add(boxOf(seconds, tracker.box, width, height, tracker.score))
+                    if (from > earliest) {
+                        trackFraction = ((from - seconds) / (from - earliest)).coerceIn(0.0, 1.0)
+                    }
+                }
+                if (frames.isEmpty() && pieceStart <= earliest) break
+                if (first) break // nothing at or before the start
+                pieceEnd = pieceStart
+            }
+        }
+        logTrack("backward", boxes.size, began, reading, width, height)
+        val reply = mutableMapOf<String, Any>("boxes" to boxes.asReversed(), "stopped" to stopped)
+        lost?.let { reply["lost"] = it }
+        return reply
+    }
+
+    // One line in the system log a follow: how long reading the frames
+    // and the tracker took, a frame (roadmap v0.4.0 L6c's measures).
+    private fun logTrack(way: String, frames: Int, began: Long, reading: Long, width: Int, height: Int) {
+        val all = (System.nanoTime() - began) / 1e6
+        val read = reading / 1e6
+        val each = if (frames > 0) frames.toDouble() else 1.0
+        android.util.Log.i(
+            "UWMediaTrack",
+            "%s %d frames at %dx%d in %.1f s: reading %.1f ms, tracking %.1f ms a frame".format(
+                way, frames, width, height, all / 1000, read / each, (all - read) / each,
+            ),
+        )
     }
 
     private fun background(result: MethodChannel.Result, work: () -> Any?) {
@@ -1148,6 +1371,9 @@ class MediaEngine(private val context: Context) {
                     ((call.argument<Number>("lutFade")?.toDouble() ?: 0.0) * 1e6).toLong(),
                 ),
             )
+            // Sharpened after the colour, before the layers (spec §10.273).
+            val sharpen = call.argument<Number>("sharpen")?.toFloat() ?: 0f
+            if (sharpen > 0f) effects.add(UnsharpEffect(sharpen))
         }
         val layers = call.argument<List<Map<String, Any>>>("layers").orEmpty()
         if (layers.isNotEmpty()) {

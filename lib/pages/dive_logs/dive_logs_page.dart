@@ -17,6 +17,7 @@ import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/garmin/garmin_personal.dart';
 import 'package:uwmedia_app/core/model/dive_choice.dart';
+import 'package:uwmedia_app/core/model/log_source.dart';
 import 'package:uwmedia_app/core/pages/display_paths.dart';
 import 'package:uwmedia_app/core/pages/log_reading.dart';
 import 'package:uwmedia_app/core/units/units.dart' as u;
@@ -150,14 +151,58 @@ class DiveLogsController extends ChangeNotifier {
       ..removeAt(at)
       ..insert(to, device);
     _keepChoice(
-      DiveChoice(prefer: order, use: choice.use),
+      choice.withOrder(prefer: order),
       'Where two computers logged a dive, ${order.first} counts first.',
     );
   }
 
   /// The order dropped: the richer log counts again.
-  void clearComputerOrder() =>
-      _keepChoice(DiveChoice(use: choice.use), 'No order among the computers.');
+  void clearComputerOrder() => _keepChoice(
+    choice.withOrder(prefer: const []),
+    'No order among the computers.',
+  );
+
+  /// The sources of the kept logs in the user's order, those outside it
+  /// after it in [LogSource]'s own order (spec §10.280).
+  List<LogSource> get sources {
+    final here = {for (final dive in dives) logSourceOf(dive.file)};
+    final ordered = <LogSource>[];
+    for (final id in choice.sources) {
+      final source = LogSource.byId(id);
+      if (source != null && here.remove(source)) {
+        ordered.add(source);
+      }
+    }
+    return [
+      ...ordered,
+      for (final source in LogSource.values)
+        if (here.contains(source)) source,
+    ];
+  }
+
+  /// [source] moved [by] places in the order, which is then in force.
+  void moveSource(LogSource source, int by) {
+    final order = sources;
+    final at = order.indexOf(source);
+    final to = at + by;
+    if (at < 0 || to < 0 || to >= order.length) {
+      return;
+    }
+    order
+      ..removeAt(at)
+      ..insert(to, source);
+    _keepChoice(
+      choice.withOrder(sources: [for (final s in order) s.id]),
+      'Where a dive came more than one way, ${order.first.label} counts '
+      'first.',
+    );
+  }
+
+  /// The order of the sources dropped.
+  void clearSourceOrder() => _keepChoice(
+    choice.withOrder(sources: const []),
+    'No order among the sources.',
+  );
 
   /// The dive at [index] of [dives] counts, whatever the order says, and
   /// not the same dive's other logs.
@@ -170,7 +215,7 @@ class DiveLogsController extends ChangeNotifier {
       ])
       ..add(diveChoiceKey(dive.file, dive.start));
     _keepChoice(
-      DiveChoice(prefer: choice.prefer, use: use),
+      choice.withUse(use),
       'This dive is taken from ${logTitle(dive.file, garminNames)}.',
     );
   }
@@ -193,9 +238,8 @@ class DiveLogsController extends ChangeNotifier {
   void unuseDive(int index) {
     final dive = dives[index];
     _keepChoice(
-      DiveChoice(
-        prefer: choice.prefer,
-        use: {...choice.use}..remove(diveChoiceKey(dive.file, dive.start)),
+      choice.withUse(
+        {...choice.use}..remove(diveChoiceKey(dive.file, dive.start)),
       ),
       'The choice by hand is dropped.',
     );
@@ -544,6 +588,10 @@ class DiveLogsController extends ChangeNotifier {
   /// What the card says of the last thing asked of the cloud.
   String cloudStatus = '';
 
+  /// The fetch that goes on is the cloud's, which cannot be stopped: the
+  /// Garmin button does not turn into Stop for it.
+  bool cloudFetching = false;
+
   /// Whether an account is kept, asked of the system's store.
   Future<void> loadCloudAccount() async {
     try {
@@ -566,6 +614,7 @@ class DiveLogsController extends ChangeNotifier {
       return;
     }
     fetching = true;
+    cloudFetching = true;
     cloudStatus = "Asking Subsurface's cloud…";
     notifyListeners();
     var changed = false;
@@ -608,6 +657,7 @@ class DiveLogsController extends ChangeNotifier {
       cloudStatus = 'The log could not be kept (${e.message}).';
     }
     fetching = false;
+    cloudFetching = false;
     if (changed) {
       onChanged?.call();
       await load();
@@ -1213,26 +1263,18 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
     children: [
       if (c.cloudMail case final mail?) ...[
         Text(
-          'The account $mail is kept: "Fetch" brings the log as it is in '
-          "Subsurface's cloud now, in place of the one fetched before. "
-          'The app only reads from the cloud.',
+          'The account $mail is kept: "Fetch from Subsurface" at the top '
+          "brings the log as it is in Subsurface's cloud now, in place of "
+          'the one fetched before. The app only reads from the cloud.',
           style: const TextStyle(fontSize: 13),
         ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton(
-              key: const ValueKey('subsurface fetch'),
-              onPressed: c.fetching ? null : c.fetchCloud,
-              child: const Text("Fetch from Subsurface's cloud"),
-            ),
-            TextButton(
-              key: const ValueKey('subsurface forget'),
-              onPressed: c.fetching ? null : c.forgetCloudAccount,
-              child: const Text('Forget the account'),
-            ),
-          ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const ValueKey('subsurface forget'),
+            onPressed: c.fetching ? null : c.forgetCloudAccount,
+            child: const Text('Forget the account'),
+          ),
         ),
       ] else ...[
         const Text(
@@ -1285,7 +1327,8 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
           ),
         ),
       ],
-      if (c.cloudStatus.isNotEmpty)
+      // With an account kept it is said at the top, by the button.
+      if (c.cloudMail == null && c.cloudStatus.isNotEmpty)
         MutedText(
           c.cloudStatus,
           key: const ValueKey('subsurface status'),
@@ -1342,6 +1385,67 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
             child: TextButton(
               key: const ValueKey('computer order clear'),
               onPressed: c.clearComputerOrder,
+              child: const Text('No order'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // The order among the ways the logs came (owner, 2026-12-27; spec
+  // §10.280): grey while every kept log came one way.
+  Widget _sources(DiveLogsController c) {
+    final order = c.sources;
+    final several = order.length > 1;
+    final inForce = several && c.choice.sources.isNotEmpty;
+    final style = TextStyle(fontSize: 13, color: several ? null : mutedText);
+    return SectionCard(
+      key: const ValueKey('log sources'),
+      title: 'Priority of log sources',
+      children: [
+        Text(
+          !several
+              ? 'Every log here comes from one source, so there is '
+                    'nothing to order. With logs from more than one (Garmin, '
+                    "Subsurface's cloud, a dive computer, imported files), "
+                    'set here which counts where they hold the same dive.'
+              : inForce
+              ? 'Where the same dive came from more than one source, the '
+                    'one highest here counts. An order among the computers '
+                    'and "Use this one" on a dive go before it.'
+              : 'No order yet: where the same dive came from more than '
+                    'one source, the log with more in it counts. Move a '
+                    'source to set an order.',
+          style: style,
+        ),
+        for (final (i, source) in order.indexed)
+          Row(
+            children: [
+              Expanded(child: Text('${i + 1}. ${source.label}', style: style)),
+              IconButton(
+                key: ValueKey('source up ${source.id}'),
+                icon: const Icon(Icons.arrow_upward, size: 18),
+                tooltip: 'Higher',
+                onPressed: !several || i == 0
+                    ? null
+                    : () => c.moveSource(source, -1),
+              ),
+              IconButton(
+                key: ValueKey('source down ${source.id}'),
+                icon: const Icon(Icons.arrow_downward, size: 18),
+                tooltip: 'Lower',
+                onPressed: !several || i == order.length - 1
+                    ? null
+                    : () => c.moveSource(source, 1),
+              ),
+            ],
+          ),
+        if (inForce)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('source order clear'),
+              onPressed: c.clearSourceOrder,
               child: const Text('No order'),
             ),
           ),
@@ -1475,7 +1579,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
                 child: const Text('Import logs…'),
               ),
               if (c.garminKeySet ?? false)
-                c.fetching
+                c.fetching && !c.cloudFetching
                     ? OutlinedButton(
                         key: const ValueKey('garmin stop'),
                         onPressed: c.stopGarminFetch,
@@ -1483,7 +1587,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
                       )
                     : OutlinedButton(
                         key: const ValueKey('garmin fetch'),
-                        onPressed: c.fetchGarmin,
+                        onPressed: c.fetching ? null : c.fetchGarmin,
                         child: const Text('Fetch from Garmin'),
                       ),
               // How far back: a diver's thousands of logs are a lot to
@@ -1507,6 +1611,14 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
                       ),
                   ],
                 ),
+              // Beside them where an account is kept (owner on the Mac,
+              // 2026-12-27; spec §10.278).
+              if (c.cloudMail != null)
+                OutlinedButton(
+                  key: const ValueKey('subsurface fetch'),
+                  onPressed: c.fetching ? null : c.fetchCloud,
+                  child: const Text('Fetch from Subsurface'),
+                ),
             ],
           ),
           MutedText(
@@ -1528,6 +1640,12 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
             ),
           if ((c.garminKeySet ?? false) && c.garminStatus.isNotEmpty)
             MutedText(c.garminStatus, size: 13),
+          if (c.cloudMail != null && c.cloudStatus.isNotEmpty)
+            MutedText(
+              c.cloudStatus,
+              key: const ValueKey('subsurface status'),
+              size: 13,
+            ),
           if (c.status.isNotEmpty) MutedText(c.status, size: 13),
           if (c.dives.isEmpty && !c.busy)
             const MutedText('No dive logs yet.', size: 13),
@@ -1576,6 +1694,7 @@ class _DiveLogsPageState extends State<DiveLogsPage> {
             ),
           for (final warning in c.warnings) MutedText(warning, size: 12),
           if (c.computers.length > 1) _computers(c),
+          if (c.dives.isNotEmpty) _sources(c),
           _tankSensors(),
           if (c.dives.isNotEmpty || c.warnings.isNotEmpty)
             Align(

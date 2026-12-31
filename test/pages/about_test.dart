@@ -36,7 +36,37 @@ void main() {
       'A new version is available: v1.1.0 (you have 1.0.0)',
     );
     expect(updateNote('v1.0.0', '1.0.0').text, "You're up to date (1.0.0).");
+    // A development build: an older release is not news, its own
+    // release is (spec §10.274).
+    const dev = '0.4.0-dev.58 (1ca5f5e)';
+    expect(versionParts(dev), [0, 4, 0]);
+    expect(updateNote('v0.3.8', dev).text, "You're up to date ($dev).");
+    expect(
+      updateNote('v0.4.0', dev).text,
+      'A new version is available: v0.4.0 (you have $dev)',
+    );
+    expect(
+      updateNote('v0.4.1', dev).text,
+      'A new version is available: v0.4.1 (you have $dev)',
+    );
   });
+
+  test('a development build\'s version, from git (spec §10.274)', () {
+    final result = Process.runSync('bash', ['tool/dev_version.sh']);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    final version = (result.stdout as String).trim();
+    expect(
+      version,
+      matches(RegExp(r'^\d+\.\d+\.\d+-dev\.\d+ \([0-9a-f]{7}(, changed)?\)$')),
+    );
+    // Later than the pubspec version it was branched at, by the update
+    // check's reading.
+    final pubspec = RegExp(
+      r'^version: ([\d.]+)',
+      multiLine: true,
+    ).firstMatch(File('pubspec.yaml').readAsStringSync())!.group(1)!;
+    expect(isNewer(versionParts(version), versionParts(pubspec)), isTrue);
+  }, skip: Platform.isWindows ? 'needs bash' : null);
 
   test('a tool: the shipped one with its version, else where it is', () {
     final manifest = File(toolManifest).readAsStringSync();
@@ -58,7 +88,12 @@ void main() {
       expect(File('assets/licenses/$file').existsSync(), isTrue);
     }
     // And the app's own, as an asset.
-    expect(File(appLicense).readAsStringSync(), contains('MIT License'));
+    expect(File(appLicense).readAsStringSync(), contains('Apache License'));
+    expect(File(appNotice).readAsStringSync(), contains('MIT License'));
+    expect(
+      File('pubspec.yaml').readAsStringSync(),
+      contains('    - $appNotice\n'),
+    );
     expect(
       File('pubspec.yaml').readAsStringSync(),
       contains('    - $appLicense\n'),

@@ -66,6 +66,9 @@ void applyDecoAndGas(
   if (waypoints.isEmpty) {
     return;
   }
+  // A log with a no-deco limit keeps its own; one without gets it worked
+  // out at its gradient factors (owner, 2026-12-25; spec §10.265).
+  final withNdl = !waypoints.any((wp) => wp.ndl != null);
   final decompressor = fileGf == null
       ? DiveDecompressor(simulationInterval: 10)
       : DiveDecompressor(
@@ -73,19 +76,25 @@ void applyDecoAndGas(
           gfHigh: fileGf.$2,
           simulationInterval: 10,
         );
-  final results = decompressor.processWaypoints([
-    for (final wp in waypoints)
-      DecoWaypoint(
-        divetime: wp.timeSinceStart,
-        depth: wp.depth ?? 0.0,
-        datetime: wp.timestamp,
-        setpoint:
-            wp.setpoint ??
-            (loopPo2FromLog && wp.divemode == 'closedcircuit' ? wp.po2 : null),
-        diluentO2Percent: wp.diluentO2Percent,
-        diluentHePercent: wp.diluentHePercent,
-      ),
-  ], gases.isEmpty ? const [GasDefinition('AIR', 0.21, 0.0, 56.0)] : gases);
+  final results = decompressor.processWaypoints(
+    [
+      for (final wp in waypoints)
+        DecoWaypoint(
+          divetime: wp.timeSinceStart,
+          depth: wp.depth ?? 0.0,
+          datetime: wp.timestamp,
+          setpoint:
+              wp.setpoint ??
+              (loopPo2FromLog && wp.divemode == 'closedcircuit'
+                  ? wp.po2
+                  : null),
+          diluentO2Percent: wp.diluentO2Percent,
+          diluentHePercent: wp.diluentHePercent,
+        ),
+    ],
+    gases.isEmpty ? const [GasDefinition('AIR', 0.21, 0.0, 56.0)] : gases,
+    withNdl: withNdl,
+  );
 
   if (unrecordableGas != null &&
       results.values.any((result) => result.activeGas == unrecordableGas)) {
@@ -115,6 +124,9 @@ void applyDecoAndGas(
       }
     }
     wp.ceiling = res.ceilingMeters;
+    if (withNdl) {
+      wp.ndl = res.ndlSeconds;
+    }
     wp.decoStopDepth ??= res.ceilingMeters;
     wp.gf ??= res.gfCurrent;
     // No log records SurfGF: always the recompute.

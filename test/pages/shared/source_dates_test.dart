@@ -115,4 +115,27 @@ void main() {
     expect(d.reading, isFalse);
     expect(said, 0);
   });
+
+  test('each reading waits for [after] first (the Review page\'s '
+      'pictures, spec §10.261)', () async {
+    var held = Completer<void>();
+    final sources = SourceDates(
+      reader: () async => metadata,
+      onRead: () => said++,
+      after: () => held.future,
+    );
+    addTearDown(sources.dispose);
+    final load = sources.load(['/a.jpg', '/b.jpg']);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(asked, isEmpty);
+    held.complete();
+    held = Completer<void>()..complete();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(asked.keys, unorderedEquals(['/a.jpg', '/b.jpg']));
+    asked['/a.jpg']!.complete(taken(1));
+    asked['/b.jpg']!.complete(taken(2));
+    await load;
+    expect(said, 1);
+    expect(sources.dates!.length, 2);
+  });
 }

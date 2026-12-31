@@ -19,8 +19,11 @@ import 'package:uwmedia_app/app/hud_kit.dart';
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/color/auto_color.dart';
+import 'package:uwmedia_app/core/color/color_adjust.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_profiles.dart';
+import 'package:uwmedia_app/core/color/color_styles.dart';
+import 'package:uwmedia_app/core/color/video_sharpness.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/crop/crop_track.dart'
     show CropKeyframe, CropTrack;
@@ -30,6 +33,7 @@ import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
 import 'package:uwmedia_app/core/engine/video_parts.dart';
 import 'package:uwmedia_app/core/hud/template_tree.dart';
+import 'package:uwmedia_app/core/image/jpeg_encoder.dart';
 import 'package:uwmedia_app/core/metadata/media_dates.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/pages/dive_matches.dart';
@@ -51,6 +55,8 @@ import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
 import 'package:uwmedia_app/pages/color/color_controller.dart';
 import 'package:uwmedia_app/pages/color/color_page.dart';
+import 'package:uwmedia_app/pages/color/photo_choices.dart';
+import 'package:uwmedia_app/pages/color/review_page.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart'
     show grabbedFrames, playedOrGrabbed, subjectSmoothness, switchingFrames;
 import 'package:uwmedia_app/pages/color/subject_stage_page.dart'
@@ -318,10 +324,14 @@ void main() {
     WatermarkStore? watermarks,
     bool compareOffered = false,
     bool partsJoined = false,
+    bool dehazeOffered = false,
     Future<int?> Function(String dir)? freeSpace,
     SubjectTracker? tracker,
     String? firstProfile,
+    Future<RgbImage?> Function(String path)? readSmall,
   }) => ColorController(
+    dehazeOffered: dehazeOffered,
+    readSmall: readSmall,
     subjectTracker: tracker,
     firstProfile: firstProfile,
     partsJoined: partsJoined,
@@ -1686,6 +1696,57 @@ void main() {
     });
   });
 
+  testWidgets('the tab Edit coming or going: a video that plays plays on, '
+      'and stops outside the part (owner, 2026-12-25; spec §10.226 (c))', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final c = controller(correct: (job) async => job.$2);
+      await c.setSource(clip);
+      c.markFree = true;
+      await c.scrubToSeconds(1);
+      c
+        ..addPartHere()
+        ..setPart(1, 6);
+      await pumpEventQueue();
+      c.markFree = false;
+      await c.scrubToSeconds(1.2);
+
+      // Into Edit: on from the frame shown, the mark free.
+      final going = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(c.playing, isTrue);
+      final before = c.scrubValue;
+      final into = c.switchMarkFree(true);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(c.markFree, isTrue);
+      expect(c.playing, isTrue);
+      expect(c.scrubValue, greaterThanOrEqualTo(before));
+      await going;
+
+      // Out of it inside the part: on, the mark held to the part.
+      final out = c.switchMarkFree(false);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(c.markFree, isFalse);
+      expect(c.playing, isTrue);
+      await into;
+      await c.pausePlay();
+      await out;
+
+      // Out of it outside the part: stopped, the mark back in the part.
+      c.markFree = true;
+      await c.scrubToSeconds(8);
+      final outside = c.play();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(c.playing, isTrue);
+      await c.switchMarkFree(false);
+      await outside;
+      expect(c.playing, isFalse);
+      expect(c.scrubSeconds, closeTo(6, 0.05));
+      c.dispose();
+    });
+  });
+
   testWidgets('the stage opened while the preview plays: the playing '
       'stops', (tester) async {
     await tester.runAsync(() async {
@@ -1774,9 +1835,12 @@ void main() {
       // A video takes the profile Auto starts from (spec §10.119 (b)):
       // the preview is corrected with it, and says so.
       expect(c.autoColorSummary, 'a video is corrected with punchy');
-      final punchy = ColorProfile.fromMap(
-        profiles[autoBaseProfileName]!.cast<String, dynamic>(),
-      );
+      // Sharpened as the video will be (Normal: not at all), not by the
+      // profile's photo sharpness (spec §10.273).
+      final punchy = ColorProfile.fromMap({
+        ...profiles[autoBaseProfileName]!.cast<String, dynamic>(),
+        'sharpness': 0.0,
+      });
       expect(asked.last.toMap(), punchy.toMap());
       c.dispose();
     });
@@ -2185,6 +2249,118 @@ void main() {
     expect(c.canCompare, isFalse);
     expect(c.compareChoice, isNull);
     c.dispose();
+  });
+
+  test('a video\'s sharpness: offered for a video, shown on its frame, '
+      'given to the run and kept (spec §10.273)', () async {
+    final looked = <ColorProfile>[];
+    final c = controller(
+      correct: (job) async {
+        looked.add(job.$1);
+        return job.$2;
+      },
+    );
+    await c.setSource(clip);
+    expect(c.videoSharpnessOffered, isTrue);
+    expect(c.stylesOffered, isFalse);
+    expect(c.videoSharpness, VideoSharpness.normal);
+    // The frame and the profiles' pictures are not sharpened by the
+    // profile's photo sharpness, but as the video will be.
+    expect(looked, isNotEmpty);
+    expect(looked.map((p) => p.sharpness).toSet(), {0.0});
+    looked.clear();
+    c.videoSharpness = VideoSharpness.crisp;
+    for (var i = 0; i < 100 && looked.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(looked, isNotEmpty);
+    expect(looked.map((p) => p.sharpness).toSet(), {0.25});
+    expect(config.fields()[videoSharpnessKey], 'crisp');
+    c.setOutput('/out');
+    await c.startOrStop();
+    expect(engine.ran!.colorProfile!.videoSharpness, 0.25);
+    c.dispose();
+    // Kept for the next time.
+    final again = controller(correct: (job) async => job.$2);
+    expect(again.videoSharpness, VideoSharpness.crisp);
+    again.dispose();
+  });
+
+  test('adjustments by hand: on the picture shown, kept with their '
+      'profile, given to the run (spec §10.275)', () async {
+    final looked = <ColorProfile>[];
+    final c = controller(
+      correct: (job) async {
+        looked.add(job.$1);
+        return job.$2;
+      },
+    );
+    await c.setSource(clip);
+    c.look = 'punchy';
+    await pumpEventQueue();
+    expect(c.colorAdjustOffered, isTrue);
+    expect(c.colorAdjustProfile, 'punchy');
+    expect(c.colorAdjust, ColorAdjust.none);
+    // A slider held: the picture follows, nothing is kept yet.
+    looked.clear();
+    c.setColorAdjust(ColorAdjustSlider.warmth, 0.5, settled: false);
+    expect(c.colorAdjust.warmth, 0.5);
+    expect(config.fields()[colorAdjustKey], isNull);
+    for (var i = 0; i < 100 && looked.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(looked, isNotEmpty);
+    expect(looked.last.adjustWarmth, 0.5);
+    // Let go: kept under the profile's name.
+    c.setColorAdjust(ColorAdjustSlider.warmth, 0.5);
+    expect(config.fields()[colorAdjustKey], {
+      'punchy': {
+        'warmth': 0.5,
+        'red': 0.0,
+        'brightness': 0.0,
+        'contrast': 0.0,
+        'sharpness': 0.0,
+        'dehaze': 0.0,
+      },
+    });
+    // Another profile has its own.
+    c.look = 'default';
+    expect(c.colorAdjust, ColorAdjust.none);
+    c.setColorAdjust(ColorAdjustSlider.brightness, -0.2);
+    expect(c.colorAdjust, const ColorAdjust(brightness: -0.2));
+    c.look = 'punchy';
+    expect(c.colorAdjust, const ColorAdjust(warmth: 0.5));
+    // With the correction off there is nothing to adjust.
+    c.look = ColorController.lookOff;
+    expect(c.colorAdjustProfile, isNull);
+    c.setColorAdjust(ColorAdjustSlider.red, 1);
+    expect(c.colorAdjust, ColorAdjust.none);
+    c.look = 'punchy';
+    // The run takes the profile with them.
+    c.setOutput('/out');
+    await c.startOrStop();
+    expect(engine.ran!.colorProfile!.adjustWarmth, 0.5);
+    expect(engine.ran!.colorProfile!.adjustBrightness, 0.0);
+    c.dispose();
+    // Kept for the next time, each with its profile; Reset takes one's
+    // away.
+    final again = controller(correct: (job) async => job.$2);
+    expect(again.colorAdjustOf('punchy'), const ColorAdjust(warmth: 0.5));
+    expect(again.colorAdjustOf('default'), const ColorAdjust(brightness: -0.2));
+    again.look = 'punchy';
+    again.resetColorAdjust();
+    expect(again.colorAdjust, ColorAdjust.none);
+    expect(config.fields()[colorAdjustKey], {
+      'default': {
+        'warmth': 0.0,
+        'red': 0.0,
+        'brightness': -0.2,
+        'contrast': 0.0,
+        'sharpness': 0.0,
+        'dehaze': 0.0,
+      },
+    });
+    again.dispose();
   });
 
   test('an output size: the preview shows the crop, the run gets it', () async {
@@ -4205,18 +4381,22 @@ void main() {
     expect(find.text('Clock offset'), findsNothing);
     expect(find.text('Saved to /out'), findsOneWidget);
     expect(find.text('Save 1 file'), findsOneWidget);
-    // Every profile is a look on a computer, the two a phone leaves out
-    // too (spec §10.211).
-    for (final name in made.colorProfileList) {
+    // Natural, Strong and Warm, by those names; vivid, now the same as
+    // Strong, is left out (spec §10.270).
+    for (final name in ColorController.bundledLooks) {
       expect(key('look $name'), findsOneWidget, reason: name);
+    }
+    expect(key('look vivid'), findsNothing);
+    for (final label in ['Natural', 'Strong', 'Warm']) {
+      expect(find.text(label), findsWidgets, reason: label);
     }
     await tester.tap(key('look ${ColorController.lookOff}'));
     await tester.pump();
     expect(made.colorChecked, isFalse);
-    await tester.tap(key('look ${ColorController.lookStronger}'));
+    await tester.tap(key('look warm'));
     await tester.pump();
     expect(made.colorChecked, isTrue);
-    expect(made.colorProfile, ColorController.lookStronger);
+    expect(made.colorProfile, 'warm');
     // The picture: wider than the page's old column (760), at its own
     // shape, left of the panel.
     final picture = tester.getRect(key('preview'));
@@ -4499,6 +4679,22 @@ void main() {
     expect(find.text('Reef.MP4 · 2 of 2'), findsOneWidget);
     expect(made.videoName, 'Reef.MP4');
     expect(find.byKey(const ValueKey('preview play')), findsOneWidget);
+    // A finger swiped across the picture steps too, back and on (owner,
+    // 2026-12-23); a short or upward one does not.
+    final preview = find.byKey(const ValueKey('preview'));
+    await tester.ensureVisible(preview);
+    await tester.drag(preview, const Offset(30, 0));
+    await _settleReal(tester);
+    expect(find.text('Reef.MP4 · 2 of 2'), findsOneWidget);
+    await tester.drag(preview, const Offset(40, 120));
+    await _settleReal(tester);
+    expect(find.text('Reef.MP4 · 2 of 2'), findsOneWidget);
+    await tester.drag(preview, const Offset(150, 10));
+    await _settleReal(tester);
+    expect(find.text('Abyss.MP4 · 1 of 2'), findsOneWidget);
+    await tester.drag(preview, const Offset(-150, 0));
+    await _settleReal(tester);
+    expect(find.text('Reef.MP4 · 2 of 2'), findsOneWidget);
   });
 
   test('no log kept, a Garmin key: the files\' times are read for the '
@@ -4552,21 +4748,20 @@ void main() {
     made.look = made.colorProfileList.first;
     expect(made.colorChecked, isTrue);
     expect(made.colorProfile, made.colorProfileList.first);
-    // Few on purpose: "Auto" and the stronger profile; the two bundled
-    // ones close to "Auto" are left out unless one is the profile chosen
-    // (owner, 2026-12-17; spec §10.211).
+    // "Auto", Natural, Strong and Warm; vivid, now Strong, is left out
+    // unless it is the profile chosen (owner, 2026-12-26; spec §10.270).
     made.colorProfile = autoProfileName;
     expect(made.lookList, [
       ColorController.lookOff,
       autoProfileName,
-      ColorController.lookStronger,
+      ...ColorController.bundledLooks,
     ]);
-    made.colorProfile = 'punchy';
+    made.colorProfile = 'vivid';
     expect(made.lookList, [
       ColorController.lookOff,
       autoProfileName,
-      ColorController.lookStronger,
-      'punchy',
+      ...ColorController.bundledLooks,
+      'vivid',
     ]);
     made.colorProfile = autoProfileName;
   });
@@ -4580,11 +4775,11 @@ void main() {
     final phone = controller(firstProfile: autoProfileName);
     addTearDown(phone.dispose);
     expect(phone.colorProfile, autoProfileName);
-    // Off, Auto and vivid from the start: nothing to fall out later.
+    // Off, Auto, Natural, Strong and Warm from the start.
     expect(phone.lookList, [
       ColorController.lookOff,
       autoProfileName,
-      ColorController.lookStronger,
+      ...ColorController.bundledLooks,
     ]);
     config.updateSettings({
       'fields': {colorProfileField: 'punchy'},
@@ -4648,7 +4843,24 @@ void main() {
       ),
       findsWidgets,
     );
+    // Upright, the tools under the picture are low: the tabs, and the
+    // profiles' pictures wider than high (owner on the Galaxy S25,
+    // 2026-12-31; spec §10.289).
+    expect(tester.getSize(find.byKey(const ValueKey('tool color'))).height, 44);
+    expect(tester.getSize(find.byKey(const ValueKey('looks'))).height, 62);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('look default'))),
+      const Size(60, 62),
+    );
     expect(find.text('Save'), findsOneWidget);
+
+    // An iPad's width: the tools beside the picture, at their full size.
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pump();
+    await _settleReal(tester);
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byKey(const ValueKey('tool color'))).height, 64);
+    expect(tester.getSize(find.byKey(const ValueKey('looks'))).height, 92);
   });
 
   testWidgets('on a phone: picked from the library, no folders', (
@@ -5005,7 +5217,13 @@ void main() {
     expect(find.text('1 photo found'), findsOneWidget);
     expect(find.byKey(const ValueKey('preview')), findsOneWidget);
     expect(find.byKey(const ValueKey('scrub')), findsNothing);
-    expect(find.byType(Slider), findsNothing);
+    // The only sliders are the four of "Adjust" in the panel (spec
+    // §10.275): none under the picture.
+    expect(tester.widgetList<Slider>(find.byType(Slider)).map((s) => s.key), [
+      for (final slider in ColorAdjustSlider.values)
+        // Dehaze is offered by the app's own controller (spec §10.286).
+        if (slider != ColorAdjustSlider.dehaze) ValueKey('adjust ${slider.id}'),
+    ]);
     expect(find.text('Photo'), findsNothing);
   });
 
@@ -5081,6 +5299,718 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _settleReal(tester);
+  });
+
+  // A photo with a blue-green cast, as a JPEG file.
+  String photoFile(String name, {int seed = 0}) {
+    const width = 96;
+    const height = 64;
+    final rgb = Uint8List(width * height * 3);
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        final i = (y * width + x) * 3;
+        rgb[i] = (20 + x ~/ 4 + seed).clamp(0, 255);
+        rgb[i + 1] = (90 + y + seed).clamp(0, 255);
+        rgb[i + 2] = (120 + x ~/ 2).clamp(0, 255);
+      }
+    }
+    final path = p.join(media, name);
+    File(path).writeAsBytesSync(
+      encodeJpeg(rgb, width, height, quantTables: jpegFinestTables),
+    );
+    return path;
+  }
+
+  testWidgets('on a phone held upright, several photos: the files\' line is '
+      'low and ends with the way to the Review page (owner on the Galaxy '
+      'S25, 2026-12-31; spec §10.289)', (tester) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = [
+      photoFile('One.jpg'),
+      photoFile('Two.jpg', seed: 20),
+      photoFile('Three.jpg', seed: 40),
+    ];
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: AppServices(
+                capabilities: const Capabilities(desktop: false),
+                config: config,
+                home: '/Users/diver',
+                tempDir: (prefix) => tmp.createTempSync(prefix),
+                dataDir: () => Directory(p.join(tmp.path, 'data')),
+              ),
+              setup: (_) async =>
+                  made = controller(correct: (job) async => job.$2),
+              phone: true,
+              pickMedia: () async => const [],
+              pickFiles: () async => const [],
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    await tester.runAsync(() => made.setSourceFiles(photos));
+    await _settleReal(tester);
+    expect(tester.takeException(), isNull);
+    // One button to the Review page, in the files' line, not a row of its
+    // own under the tabs.
+    final review = find.byKey(const ValueKey('review photos'));
+    expect(review, findsOneWidget);
+    expect(
+      find.descendant(of: review, matching: find.text(reviewShortLabel)),
+      findsOneWidget,
+    );
+    final name = tester.getRect(find.byKey(const ValueKey('preview file')));
+    final button = tester.getRect(review);
+    expect(button.center.dy, closeTo(name.center.dy, 2));
+    expect(button.left, greaterThan(name.right - 1));
+    final tabs = tester.getRect(find.byKey(const ValueKey('tool color')));
+    expect(button.bottom, lessThanOrEqualTo(tabs.top));
+    // The profiles come right under the tabs.
+    final looks = tester.getRect(find.byKey(const ValueKey('looks')));
+    expect(looks.top - tabs.bottom, lessThanOrEqualTo(12));
+    await tester.tap(review);
+    await _settleReal(tester);
+    expect(find.byType(ColorReviewPage), findsOneWidget);
+  });
+
+  test('a photo\'s style and a colour of its own, for the run (spec '
+      '§10.261)', () async {
+    final photos = [
+      photoFile('One.jpg'),
+      photoFile('Two.jpg', seed: 20),
+      photoFile('Three.jpg', seed: 40),
+    ];
+    final c = controller(correct: (job) async => job.$2);
+    addTearDown(c.dispose);
+    await c.setSourceFiles([clip, ...photos]);
+    await pumpEventQueue();
+    // The photos picked, without the video.
+    expect(c.reviewPhotos, photos);
+    expect(c.reviewOffered, isTrue);
+    // A RAW + JPEG pair is one photo, the file the run takes (owner,
+    // 2026-12-23: "count each pair as one photo").
+    final raw = p.join(media, 'Three.ARW');
+    File(raw).writeAsBytesSync([0]);
+    await c.setSourceFiles([clip, ...photos, raw]);
+    expect(c.reviewPhotos, hasLength(3));
+    expect(c.reviewPhotos.take(2), photos.take(2));
+    expect(c.reviewPhotos.last, anyOf(photos[2], raw));
+    await c.setSourceFiles([clip, ...photos]);
+    c.look = 'punchy';
+    // No style at a start: not kept between starts.
+    expect(c.runChoice, (look: 'punchy', style: null, strength: 1.0));
+    expect(c.styleList, [colorStyleNone, ...colorStyleNames]);
+    c.colorStyle = 'Golden';
+    c.colorStyleStrength = 0.6;
+    expect(c.runChoice, (look: 'punchy', style: 'Golden', strength: 0.6));
+    c.colorStyle = colorStyleNone;
+    expect(c.colorStyle, isNull);
+    c.colorStyle = 'Sepia';
+    expect(c.colorStyle, isNull);
+    c.colorStyle = 'Golden';
+
+    // One photo gets its own; one given the run's has none.
+    const own = (look: 'vivid', style: 'Black & white', strength: 0.5);
+    c.setOwnChoice([photos[1]], own);
+    c.setOwnChoice([photos[2]], c.runChoice);
+    expect(c.hasOwnChoice(photos[1]), isTrue);
+    expect(c.hasOwnChoice(photos[2]), isFalse);
+    expect(c.ownChoiceCount, 1);
+    expect(c.choiceFor(photos[0]), c.runChoice);
+    expect(c.choiceFor(photos[1]), own);
+
+    // The run: the style for all, the photo's own for it.
+    c.setOutput('/out');
+    await c.startOrStop();
+    final ran = engine.ran!;
+    expect(ran.colorStyle, 'Golden');
+    expect(ran.colorStyleStrength, 0.6);
+    expect(ran.photoColors.keys, [photos[1]]);
+    final two = ran.forFile(photos[1]);
+    expect(two.colorProfileName, 'vivid');
+    expect(two.colorStyle, 'Black & white');
+    expect(two.colorStyleStrength, 0.5);
+    expect(two.photoStyle?.name, 'Black & white');
+    expect(identical(ran.forFile(photos[0]), ran), isTrue);
+    expect(ran.photoStyle?.name, 'Golden');
+
+    // Adjustments and a part kept of its own for one photo (spec
+    // §10.281): the run corrects it with them and cuts it, the others
+    // as before.
+    expect(c.adjustFor(photos[0]), ColorAdjust.none);
+    c.setOwnAdjust([photos[0]], const ColorAdjust(warmth: 0.5));
+    expect(c.hasOwnAdjust(photos[0]), isTrue);
+    expect(c.hasOwnChoice(photos[0]), isTrue);
+    expect(c.colorAdjustOf('punchy'), ColorAdjust.none);
+    expect(c.adjustFor(photos[2]), ColorAdjust.none);
+    final cut = cutZoomed(const PictureCut(), 400, 300, 2);
+    c.setOwnCut([photos[2]], cut);
+    expect(c.cutFor(photos[2]), cut);
+    expect(c.cutFor(photos[0]).whole, isTrue);
+    expect(c.ownChoiceCount, 3);
+    await c.startOrStop();
+    final own2 = engine.ran!;
+    expect(own2.photoColors.keys, unorderedEquals([photos[0], photos[1]]));
+    expect(own2.photoCuts, {photos[2]: cut});
+    expect(own2.photoCutOf(photos[2]), cut);
+    expect(own2.photoCutOf(photos[0]), isNull);
+    final warmed = own2.forFile(photos[0]);
+    expect(warmed.colorProfileName, 'punchy');
+    expect(warmed.colorStyle, 'Golden');
+    expect(
+      warmed.colorProfile!.toMap(),
+      ColorProfile.fromMap(
+        const ColorAdjust(warmth: 0.5)
+            .onto(c.profiles['punchy']!)
+            .cast<String, dynamic>(),
+      ).toMap(),
+    );
+    expect(
+      warmed.colorProfile!.toMap(),
+      isNot(own2.colorProfile!.toMap()..remove('video_sharpness')),
+    );
+    // The profile's adjustments given to a photo are none of its own,
+    // and the whole photo is no part.
+    c
+      ..setOwnAdjust([photos[0]], ColorAdjust.none)
+      ..setOwnCut([photos[2]], const PictureCut());
+    expect(c.hasOwnAdjust(photos[0]), isFalse);
+    expect(c.ownChoiceCount, 1);
+    // "Apply to All" with a photo's adjustments: the profile's from then
+    // on, kept in the settings; a photo's part stays its own.
+    c
+      ..setOwnAdjust([photos[0]], const ColorAdjust(contrast: -0.4))
+      ..setOwnCut([photos[2]], cut)
+      ..useForAll(c.choiceFor(photos[0]), adjust: c.adjustFor(photos[0]));
+    expect(c.hasOwnAdjust(photos[0]), isFalse);
+    expect(c.colorAdjustOf('punchy'), const ColorAdjust(contrast: -0.4));
+    expect(colorAdjustsIn(config.fields()), {
+      'punchy': const ColorAdjust(contrast: -0.4),
+    });
+    expect(c.cutFor(photos[2]), cut);
+    expect(c.ownChoiceCount, 1);
+    // "Reset All" takes the parts too.
+    c.clearOwnChoices();
+    expect(c.ownChoiceCount, 0);
+    expect(c.cutFor(photos[2]).whole, isTrue);
+    c.useForAll(c.runChoice, adjust: ColorAdjust.none);
+    expect(c.colorAdjustOf('punchy'), ColorAdjust.none);
+    c.setOwnChoice([photos[1]], own);
+
+    // "Use for all": the run takes it, and no photo keeps its own.
+    c.useForAll(own);
+    expect(c.ownChoiceCount, 0);
+    expect(c.runChoice, own);
+    expect(c.look, 'vivid');
+    // Off for one photo: written without correction or style.
+    c.setOwnChoice(
+      [photos[0]],
+      (look: ColorController.lookOff, style: null, strength: 1.0),
+    );
+    c.clearOwnChoice(photos[1]);
+    await c.startOrStop();
+    final off = engine.ran!.forFile(photos[0]);
+    expect(off.colorCorrect, isFalse);
+    expect(off.photoStyle, isNull);
+    // Other files picked: the photos' own colours go with the old ones.
+    await c.setSourceFiles([photos[1], photos[2]]);
+    expect(c.hasOwnChoice(photos[0]), isFalse);
+    // A folder as the source: its photos, as a phone's picks are
+    // (owner, 2026-12-23).
+    await c.setSource(media);
+    expect(c.reviewPhotos, containsAll(photos.take(2)));
+    expect(
+      c.reviewPhotos.where((file) => file == raw || file == photos[2]),
+      hasLength(1),
+    );
+    expect(c.reviewPhotos, isNot(contains(clip)));
+    expect(c.reviewOffered, isTrue);
+  });
+
+  test('the Review page\'s pictures: each photo as its colour makes it, '
+      'made on request (spec §10.261)', () async {
+    final photos = [photoFile('One.jpg'), photoFile('Two.jpg', seed: 30)];
+    final c = controller(correct: (job) async => job.$2);
+    addTearDown(c.dispose);
+    await c.setSourceFiles(photos);
+    await pumpEventQueue();
+    c.look = 'punchy';
+    const bw = (look: 'punchy', style: 'Black & white', strength: 1.0);
+    expect(c.review.picture(photos[0], bw), isNull);
+    var told = 0;
+    void tell() => told++;
+    c.review.addListener(tell);
+    addTearDown(() => c.review.removeListener(tell));
+    for (var i = 0; i < 50 && c.review.picture(photos[0], bw) == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    final image = c.review.picture(photos[0], bw)!;
+    expect(told, greaterThan(0));
+    expect(image.width, ColorController.reviewSide);
+    final data = (await image.toByteData(
+      format: ui.ImageByteFormat.rawStraightRgba,
+    ))!.buffer.asUint8List();
+    // Black and white: no colour left.
+    for (var i = 0; i < data.length; i += 4 * 97) {
+      expect((data[i] - data[i + 1]).abs(), lessThanOrEqualTo(1));
+      expect((data[i + 1] - data[i + 2]).abs(), lessThanOrEqualTo(1));
+    }
+    // A file that is no picture is said to be so.
+    final broken = p.join(media, 'Broken.jpg');
+    File(broken).writeAsStringSync('x');
+    expect(c.review.picture(broken, bw), isNull);
+    for (var i = 0; i < 50 && !c.review.failed(broken); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(c.review.failed(broken), isTrue);
+    const off = ColorController.lookOff;
+    expect(
+      sameChoice(bw, (
+        look: 'punchy',
+        style: 'Black & white',
+        strength: 0.999,
+      ), offLook: off),
+      isTrue,
+    );
+    expect(
+      sameChoice(bw, (
+        look: 'vivid',
+        style: 'Black & white',
+        strength: 1.0,
+      ), offLook: off),
+      isFalse,
+    );
+    // Without a correction the style plays no part.
+    expect(
+      sameChoice(
+        (look: off, style: 'Golden', strength: 1.0),
+        (look: off, style: null, strength: 1.0),
+        offLook: off,
+      ),
+      isTrue,
+    );
+  });
+
+  test('the styles\' small pictures for a photo, and a video\'s profiles '
+      'at its start, middle and end (spec §10.261)', () async {
+    final photos = [photoFile('One.jpg'), photoFile('Two.jpg', seed: 30)];
+    final c = controller(correct: (job) async => job.$2);
+    addTearDown(c.dispose);
+    await c.setSourceFiles(photos);
+    await pumpEventQueue();
+    c.look = 'punchy';
+    expect(c.stylesOffered, isTrue);
+    expect(c.shownPath, photos[0]);
+    c.wantLooks = true;
+    for (var i = 0; i < 60 && c.styleImage('Golden') == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    for (final name in colorStyleNames) {
+      expect(c.styleImage(name), isNotNull, reason: name);
+    }
+    // The photo shown with a colour of its own: the page says so.
+    expect(c.shownOwnChoice, isNull);
+    const own = (look: 'vivid', style: 'Film', strength: 1.0);
+    c.setOwnChoice([photos[0]], own);
+    expect(c.shownOwnChoice, own);
+    expect(c.shownChoice, own);
+    await c.stepFile(1);
+    expect(c.shownOwnChoice, isNull);
+    expect(c.shownChoice, c.runChoice);
+
+    // A video: no styles, and each profile as three of its frames.
+    await c.setSource(clip);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(c.showsVideo, isTrue);
+    expect(c.stylesOffered, isFalse);
+    for (var i = 0; i < 60 && c.videoStrip('punchy') == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    for (final name in c.everyLook) {
+      expect(c.videoStrip(name), hasLength(3), reason: name);
+    }
+    expect(ColorController.stripTimes(60), [1, 30, 59]);
+    expect(ColorController.stripTimes(2), [0.5, 1, 1.5]);
+  });
+
+  test('Dehaze: a photo\'s slider on a computer, from 0, given to the run '
+      '(owner, 2026-12-30; spec §10.286)', () async {
+    final looked = <ColorProfile>[];
+    final c = controller(
+      dehazeOffered: true,
+      correct: (job) async {
+        looked.add(job.$1);
+        return job.$2;
+      },
+    );
+    await c.setSourceFiles([photoFile('One.jpg')]);
+    c.look = 'punchy';
+    await pumpEventQueue();
+    expect(c.colorAdjustSliders, ColorAdjustSlider.values);
+    expect(c.photoAdjustSliders, ColorAdjustSlider.values);
+    // Under 0 there is nothing: held to it.
+    c.setColorAdjust(ColorAdjustSlider.dehaze, -0.5);
+    expect(c.colorAdjust, ColorAdjust.none);
+    c.setColorAdjust(ColorAdjustSlider.dehaze, 0.5);
+    expect(c.colorAdjust, const ColorAdjust(dehaze: 0.5));
+    expect(
+      (config.fields()[colorAdjustKey] as Map)['punchy'],
+      containsPair('dehaze', 0.5),
+    );
+    c.setOutput('/out');
+    await c.startOrStop();
+    expect(engine.ran!.colorProfile!.photoDehaze, 0.5);
+    c.dispose();
+    // A video has none of it: no slider, and its picture is not dehazed
+    // by what a photo's profile holds.
+    final video = controller(
+      dehazeOffered: true,
+      correct: (job) async {
+        looked.add(job.$1);
+        return job.$2;
+      },
+    );
+    await video.setSource(clip);
+    video.look = 'punchy';
+    await pumpEventQueue();
+    looked.clear();
+    video.setColorAdjust(ColorAdjustSlider.warmth, 0.1, settled: false);
+    for (var i = 0; i < 100 && looked.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(video.colorAdjust, const ColorAdjust(warmth: 0.1, dehaze: 0.5));
+    expect(video.colorAdjustSliders, isNot(contains(ColorAdjustSlider.dehaze)));
+    expect(looked, isNotEmpty);
+    expect(looked.last.photoDehaze, 0.0);
+    video.dispose();
+    // Where it is not offered (a phone): not among the sliders.
+    final phone = controller(correct: (job) async => job.$2);
+    expect(phone.photoAdjustSliders, isNot(contains(ColorAdjustSlider.dehaze)));
+    phone.dispose();
+  });
+
+  testWidgets('the Color page: the four sliders under the profiles, on a '
+      'computer and a phone (spec §10.275)', (tester) async {
+    for (final desktop in [true, false]) {
+      tester.view.physicalSize = desktop
+          ? const Size(1400, 1000)
+          : const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      config.setField(colorAdjustKey, null);
+      final services = AppServices(
+        capabilities: Capabilities(desktop: desktop),
+        config: config,
+        home: '/Users/diver',
+        tempDir: (prefix) => tmp.createTempSync(prefix),
+        dataDir: () => Directory(p.join(tmp.path, 'data')),
+      );
+      late ColorController made;
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey(desktop),
+            theme: appTheme(),
+            home: Scaffold(
+              body: ColorPage(
+                services: services,
+                // As the app's own setups: on a computer alone.
+                setup: (s) async => made = controller(
+                  dehazeOffered: s.capabilities.desktop,
+                  correct: (job) async => job.$2,
+                ),
+                phone: !desktop,
+              ),
+            ),
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await _settleReal(tester);
+      await tester.runAsync(() => made.setSourceFiles([photoFile('One.jpg')]));
+      await _settleReal(tester);
+      made.look = 'punchy';
+      await _settleReal(tester);
+      final what = desktop ? 'a computer' : 'a phone';
+      // Dehaze on a computer alone (spec §10.286), from 0.
+      expect(
+        made.colorAdjustSliders.contains(ColorAdjustSlider.dehaze),
+        desktop,
+        reason: what,
+      );
+      if (desktop) {
+        final dehaze = tester.widget<Slider>(
+          find.byKey(const ValueKey('adjust dehaze')),
+        );
+        expect((dehaze.min, dehaze.max, dehaze.value), (0.0, 1.0, 0.0));
+      }
+      for (final slider in made.colorAdjustSliders) {
+        expect(
+          find.byKey(ValueKey('adjust ${slider.id}')),
+          findsOneWidget,
+          reason: '${slider.label} on $what',
+        );
+      }
+      expect(find.byKey(const ValueKey('reset adjustments')), findsNothing);
+      // Warmth dragged to the right: warmer, said beside it, and kept.
+      final warmth = find.byKey(const ValueKey('adjust warmth'));
+      await tester.ensureVisible(warmth);
+      await tester.pump();
+      await tester.drag(warmth, Offset(tester.getSize(warmth).width / 4, 0));
+      await _settleReal(tester);
+      expect(made.colorAdjust.warmth, greaterThan(0.2), reason: what);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('adjust warmth value')))
+            .data,
+        colorAdjustText(made.colorAdjust.warmth),
+      );
+      expect(colorAdjustsIn(config.fields()), {'punchy': made.colorAdjust});
+      // With the correction off the sliders are there and do nothing.
+      made.look = ColorController.lookOff;
+      await _settleReal(tester);
+      expect(tester.widget<Slider>(warmth).onChanged, isNull);
+      made.look = 'punchy';
+      await _settleReal(tester);
+      // Reset: the profile as it is.
+      final reset = find.byKey(const ValueKey('reset adjustments'));
+      await tester.ensureVisible(reset);
+      await tester.pump();
+      await tester.tap(reset);
+      await _settleReal(tester);
+      expect(made.colorAdjust, ColorAdjust.none, reason: what);
+      expect(reset, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await _settleReal(tester);
+    }
+  });
+
+  testWidgets('the Color page: the styles under the profiles, and the '
+      'Review page with a colour for one photo (spec §10.261)', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final photos = [
+      photoFile('One.jpg'),
+      photoFile('Two.jpg', seed: 20),
+      photoFile('Three.jpg', seed: 40),
+    ];
+    final services = AppServices(
+      capabilities: const Capabilities(desktop: true),
+      config: config,
+      home: '/Users/diver',
+      tempDir: (prefix) => tmp.createTempSync(prefix),
+    );
+    late ColorController made;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme(),
+          home: Scaffold(
+            body: ColorPage(
+              services: services,
+              setup: (_) async =>
+                  made = controller(correct: (job) async => job.$2),
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await _settleReal(tester);
+    await tester.runAsync(() => made.setSourceFiles(photos));
+    await _settleReal(tester);
+    made.look = 'punchy';
+    await _settleReal(tester);
+    // The styles, and the strength once one is chosen.
+    expect(find.byKey(const ValueKey('styles')), findsOneWidget);
+    expect(find.byKey(const ValueKey('style strength')), findsNothing);
+    final warm = find.byKey(const ValueKey('style Golden'));
+    await tester.ensureVisible(warm);
+    await tester.tap(warm);
+    await _settleReal(tester);
+    expect(made.colorStyle, 'Golden');
+    expect(find.byKey(const ValueKey('style strength')), findsOneWidget);
+
+    // The Review page: every photo, and a colour for the second.
+    final review = find.byKey(const ValueKey('review photos'));
+    await tester.ensureVisible(review);
+    expect(find.text('Review 3 photos…'), findsOneWidget);
+    await tester.tap(review);
+    await _settleReal(tester);
+    expect(find.byType(ColorReviewPage), findsOneWidget);
+    // No line that says the run's colour: the mark alone (spec §10.278).
+    expect(find.text('punchy · Golden for all'), findsNothing);
+    expect(find.byKey(const ValueKey('review large tip')), findsOneWidget);
+    expect(find.text('As the others'), findsNothing);
+    for (final name in ['One', 'Two', 'Three']) {
+      expect(find.byKey(ValueKey('review card $name')), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('review card Two')));
+    await _settleReal(tester);
+    // A photo clicked twice is shown large over the grid; the cross
+    // brings the grid back (spec §10.277).
+    expect(find.byKey(const ValueKey('review large')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('review card One')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('review card One')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('review large')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('review large close')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('review large')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('review card Two')));
+    await _settleReal(tester);
+    final bw = find.byKey(const ValueKey('review style Black & white'));
+    await tester.ensureVisible(bw);
+    await tester.tap(bw);
+    await _settleReal(tester);
+    expect(made.choiceFor(photos[1]).style, 'Black & white');
+    expect(find.byKey(const ValueKey('review own Two')), findsOneWidget);
+    // "Reset All" takes every photo back to the Color page's colour, and
+    // "Apply to All" gives every photo this one's (spec §10.278).
+    final reset = find.byKey(const ValueKey('review reset all'));
+    await tester.ensureVisible(reset);
+    expect(find.text('Reset All'), findsOneWidget);
+    expect(find.text('Apply to All'), findsOneWidget);
+    await tester.tap(reset);
+    await _settleReal(tester);
+    expect(made.ownChoiceCount, 0);
+    expect(made.choiceFor(photos[1]).style, 'Golden');
+    expect(tester.widget<OutlinedButton>(reset).onPressed, isNull);
+    await tester.ensureVisible(bw);
+    await tester.tap(bw);
+    await _settleReal(tester);
+    expect(made.ownChoiceCount, 1);
+    // Copied to a photo checked.
+    await tester.tap(find.byKey(const ValueKey('review check Three')));
+    await tester.pump();
+    final checked = find.byKey(const ValueKey('review use for checked'));
+    await tester.ensureVisible(checked);
+    await tester.tap(checked);
+    await _settleReal(tester);
+    expect(made.choiceFor(photos[2]).style, 'Black & white');
+    expect(made.ownChoiceCount, 2);
+    // The Adjust sliders, for this photo alone (spec §10.281).
+    final warmth = find.byKey(const ValueKey('review adjust warmth'));
+    await tester.ensureVisible(warmth);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('review reset adjustments')),
+      findsNothing,
+    );
+    // It acts while it is dragged, before it is let go (owner,
+    // 2026-12-28: "fine tune is not possible"; spec §10.282).
+    final held = await tester.startGesture(tester.getCenter(warmth));
+    await tester.pump();
+    await held.moveBy(Offset(tester.getSize(warmth).width / 8, 0));
+    await tester.pump();
+    await held.moveBy(Offset(tester.getSize(warmth).width / 8, 0));
+    await tester.pump();
+    expect(made.adjustFor(photos[1]).warmth, greaterThan(0.2));
+    await held.up();
+    await _settleReal(tester);
+    expect(made.adjustFor(photos[1]).warmth, greaterThan(0.2));
+    expect(made.hasOwnAdjust(photos[1]), isTrue);
+    expect(made.adjustFor(photos[0]), ColorAdjust.none);
+    expect(made.colorAdjustOf('punchy'), ColorAdjust.none);
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey('review adjust warmth value')),
+          )
+          .data,
+      colorAdjustText(made.adjustFor(photos[1]).warmth),
+    );
+    final resetAdjust = find.byKey(const ValueKey('review reset adjustments'));
+    await tester.ensureVisible(resetAdjust);
+    await tester.pump();
+    await tester.tap(resetAdjust);
+    await _settleReal(tester);
+    expect(made.hasOwnAdjust(photos[1]), isFalse);
+    // A part of this photo kept: a shape, and zoomed in; its card shows
+    // the part.
+    expect(find.byKey(const ValueKey('cut picture')), findsNothing);
+    final zoom = find.byKey(const ValueKey('review zoom'));
+    await tester.ensureVisible(zoom);
+    await tester.pump();
+    expect(tester.widget<Slider>(zoom).onChanged, isNotNull);
+    await tester.drag(zoom, Offset(tester.getSize(zoom).width / 4, 0));
+    await _settleReal(tester);
+    final zoomed = made.cutFor(photos[1]);
+    expect(zoomed.zoom, greaterThan(1.3));
+    expect(zoomed.shape, ShareShape.asShot);
+    expect(made.cutFor(photos[0]).whole, isTrue);
+    expect(find.byKey(const ValueKey('cut picture')), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('review zoom value'))).data,
+      '${(zoomed.zoom * 100).round()} %',
+    );
+    final square = find.byKey(const ValueKey('review shape squareCropped'));
+    await tester.ensureVisible(square);
+    await tester.pump();
+    await tester.tap(square);
+    await _settleReal(tester);
+    expect(
+      made.cutFor(photos[1]),
+      const PictureCut(shape: ShareShape.squareCropped),
+    );
+    expect(
+      find.byKey(const ValueKey('review shape portraitBars')),
+      findsNothing,
+    );
+    // Shown large, the photo is dragged to choose the part.
+    await tester.tap(find.byKey(const ValueKey('review card Two')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('review card Two')));
+    await tester.pump();
+    final large = find.byKey(const ValueKey('review large'));
+    expect(large, findsOneWidget);
+    await tester.drag(large, const Offset(-200, 0));
+    await tester.pump();
+    expect(made.cutFor(photos[1]).at, greaterThan(0.5));
+    expect(large, findsOneWidget);
+    // With one photo shown, nothing for every photo is offered, and Done
+    // goes back to all the photos.
+    expect(find.byKey(const ValueKey('review reset all')), findsNothing);
+    expect(find.byKey(const ValueKey('review use for all')), findsNothing);
+    expect(find.byKey(const ValueKey('review use for checked')), findsNothing);
+    final done = find.byKey(const ValueKey('review done'));
+    await tester.ensureVisible(done);
+    await tester.pump();
+    await tester.tap(done);
+    await tester.pump();
+    expect(large, findsNothing);
+    expect(find.byType(ColorReviewPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('review reset all')), findsOneWidget);
+    final whole = find.byKey(const ValueKey('review crop reset'));
+    await tester.ensureVisible(whole);
+    await tester.pump();
+    await tester.tap(whole);
+    await _settleReal(tester);
+    expect(made.cutFor(photos[1]).whole, isTrue);
+    expect(whole, findsNothing);
+    expect(made.ownChoiceCount, 2);
+    // "Own colour only" shows those two.
+    await tester.tap(find.byKey(const ValueKey('review own only')));
+    await _settleReal(tester);
+    expect(find.byKey(const ValueKey('review card One')), findsNothing);
+    expect(find.byKey(const ValueKey('review card Three')), findsOneWidget);
+    // Back on the Color page, the button counts them.
+    await tester.tap(find.byKey(const ValueKey('review back')));
+    await _settleReal(tester);
+    expect(find.byType(ColorReviewPage), findsNothing);
+    expect(find.text('Review 3 photos (2 with their own)…'), findsOneWidget);
   });
 }
 

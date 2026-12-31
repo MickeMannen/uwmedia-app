@@ -101,6 +101,42 @@ Future<void> main(List<String> args) async {
     file.copySync(p.join(bin.path, 'uwraw$exe'));
   }
 
+  // ONNX Runtime and the tracker's model (spec §10.283), for the systems
+  // the manifest names the library for: Microsoft's own release, from
+  // its own place, and never macOS. The model is the one Android has.
+  final runtimes = manifest['onnxruntime'] as Map?;
+  final runtime =
+      (runtimes?['platforms'] as Map?)?[os] as Map<String, dynamic>?;
+  if (runtime != null) {
+    final package = await fetch(
+      Platform.environment['UWMEDIA_ONNXRUNTIME_URL'] ?? '${runtimes!['base']}',
+      '${runtime['asset']}',
+      '${runtime['sha256']}',
+      cache,
+    );
+    final unpacked = Directory(p.join(cache.path, 'onnxruntime_$os'));
+    if (unpacked.existsSync()) {
+      unpacked.deleteSync(recursive: true);
+    }
+    await extractFileToDisk(package.path, unpacked.path);
+    final inside = unpacked.listSync().whereType<Directory>().toList();
+    final root = inside.length == 1 ? inside.single : unpacked;
+    final library = File(
+      p.joinAll([root.path, ...'${runtime['library']}'.split('/')]),
+    );
+    if (!library.existsSync()) {
+      fail('${runtime['asset']} has no ${runtime['library']}');
+    }
+    library.copySync(
+      p.join(
+        bin.path,
+        os == 'windows' ? 'onnxruntime.dll' : 'libonnxruntime.so',
+      ),
+    );
+    File(trackerModel).copySync(p.join(bin.path, 'vittrack.onnx'));
+    unpacked.deleteSync(recursive: true);
+  }
+
   if (!Platform.isWindows && os != 'windows') {
     for (final name in [
       'ffmpeg',
@@ -119,6 +155,9 @@ Future<void> main(List<String> args) async {
     'in ${bin.path}',
   );
 }
+
+/// The tracker's model in the repo (Android's asset).
+const trackerModel = 'android/app/src/main/assets/vittrack.onnx';
 
 Never fail(String message) {
   stderr.writeln('fetch_tools: $message');

@@ -183,6 +183,7 @@ class DiveRow {
     required this.duration,
     required this.file,
     required this.device,
+    required this.month,
   });
 
   final String date;
@@ -191,6 +192,10 @@ class DiveRow {
   final String duration;
   final String file;
   final String device;
+
+  /// The month the list folds the dive under, "December 2026" (owner,
+  /// 2026-12-26; spec §10.277). Not in [toJson]: the Python page had none.
+  final String month;
 
   Map<String, Object?> toJson() => {
     'date': date,
@@ -213,6 +218,7 @@ DiveRow diveRowOf(DiveEntry dive, u.UnitSystem units) {
     duration: minutesText(dive.duration),
     file: dive.logFilename,
     device: deviceTextOf(dive.device, dive.manufactor),
+    month: pyStrftime(dive.start, '%B %Y'),
   );
 }
 
@@ -225,6 +231,7 @@ DiveRow diveRow(Dive dive, u.UnitSystem units) {
     duration: minutesText(dive.duration),
     file: dive.logFilename ?? '',
     device: deviceText(dive),
+    month: pyStrftime(dive.startTime, '%B %Y'),
   );
 }
 
@@ -371,8 +378,62 @@ List<Waypoint> _picked(Dive dive, int maxPoints) {
   return picked;
 }
 
-/// One point of the depth profile, in the unit system's depths.
-typedef ChartSample = ({int time, double depth, double ceiling});
+/// One point of the depth profile, in the unit system's depths, and
+/// what the chart says of it under the pointer or a finger ([readout]:
+/// a name and its value a line; owner, 2026-12-26; spec §10.277).
+///
+/// [ndl] is the no-deco limit in seconds (`null` where the log has none,
+/// or a deco stop instead) and [pressures] each tank's pressure in the
+/// unit system's unit by the tank's name, else its key: the chart draws
+/// them as lines of their own (owner on the Mac, 2026-12-27; spec
+/// §10.278). Neither is in `toJson`.
+typedef ChartSample = ({
+  int time,
+  double depth,
+  double ceiling,
+  List<(String, String)> readout,
+  int? ndl,
+  Map<String, double> pressures,
+});
+
+// A tank by the name the chart gives it.
+String _tankLabel(String key, TankData tank) => switch (tank.name) {
+  final name? when name.isNotEmpty => name,
+  _ => key,
+};
+
+// The no-deco limit of [wp] where it means something: none in deco.
+int? _ndlOf(Waypoint wp) =>
+    (wp.decoStopDepth ?? 0) > 0 || (wp.ndl ?? 0) <= 0 ? null : wp.ndl;
+
+/// What the chart says of the sample [wp]: the dive time and the depth,
+/// the no-deco limit or the deco stop while there is one, the time to the
+/// surface, and each tank's pressure. A value the log does not have has no line.
+List<(String, String)> chartReadout(Waypoint wp, u.UnitSystem units) {
+  final inDeco = (wp.decoStopDepth ?? 0) > 0;
+  final next = wp.nextStopDepth;
+  final stop = next != null && next > 0 ? next : wp.decoStopDepth;
+  final stopTime = wp.nextStopTime ?? 0;
+  final tts = wp.tts;
+  return [
+    ('Time', clockText(wp.timeSinceStart)),
+    ('Depth', displayNumber(wp.depth, units, unit: 'm')),
+    if (_ndlOf(wp) case final ndl?) ('NDL', minutesText(ndl)),
+    if (inDeco)
+      (
+        'Deco stop',
+        displayNumber(stop, units, unit: 'm') +
+            (stopTime > 0 ? ' · ${minutesText(stopTime)}' : ''),
+      ),
+    if (tts != null && tts > 0) ('TTS', minutesText(tts)),
+    for (final MapEntry(:key, value: tank) in wp.tanks.entries)
+      if (tank.pressureBar case final pressure? when pressure != 0)
+        (
+          _tankLabel(key, tank),
+          displayNumber(pressure, units, unit: 'bar', digits: 0),
+        ),
+  ];
+}
 
 /// The depth profile's points.
 List<ChartSample> chartSamples(
@@ -385,6 +446,13 @@ List<ChartSample> chartSamples(
       time: wp.timeSinceStart,
       depth: u.depth(wp.depth!, units),
       ceiling: u.depth(wp.ceiling ?? 0.0, units),
+      readout: chartReadout(wp, units),
+      ndl: _ndlOf(wp),
+      pressures: {
+        for (final MapEntry(:key, value: tank) in wp.tanks.entries)
+          if (tank.pressureBar case final pressure? when pressure != 0)
+            _tankLabel(key, tank): u.pressure(pressure, units),
+      },
     ),
 ];
 

@@ -22,10 +22,10 @@ new, and questions and answers.
 
 ## What it does
 
-- **Color**: colour correction worked out from the picture itself, every
-  two seconds of a video, with a live preview. Originals are never changed.
+- **Color**: colour correction worked out from the picture itself, with
+  a live preview. Originals are never changed.
   "Before and after" shows the original and the corrected picture side by
-  side, and cameras' RAW photos are read too.
+  side, and cameras' RAW photos are supported too.
 - **Follow a subject**: a portrait, square or landscape cut of a wide
   video that keeps a diver or a fish in it as it moves.
 - **Dive logs**: matched to photos and videos by time; reads FIT, UDDF and
@@ -73,13 +73,14 @@ ARM: there, install them yourself (`brew install ffmpeg exiftool`, or
 `sudo apt install ffmpeg libimage-exiftool-perl`); FFmpeg must be 9 or
 later. On a phone or a tablet it does Color (Follow a subject
 included), Resize, Color Tuning, the dive logs and a simple tag editor,
-with the system's own video engine; the iPad uses its whole screen.
+with the system's own video engine.
 
 - Windows, macOS, Linux: the [releases page](https://github.com/MickeMannen/uwmedia-app/releases/latest).
 - iPhone and iPad:
 
   <a href="https://apps.apple.com/app/uwmedia/id6839809637"><img src="docs/images/app-store-badge.svg" alt="Download on the App Store" height="48"></a>
-- Android: in a beta test on Google Play, see below.
+- Android: in a beta test on Google Play (the same quality as on the
+  other platforms; see below).
 
 ## Android beta: testers wanted
 
@@ -104,7 +105,9 @@ Thank you to Dom Robinson for very valuable CCR log files to Perdix, Inspiration
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The ffmpeg, ffprobe and exiftool shipped
+Apache 2.0 from version 0.4 on, see [LICENSE](LICENSE) and
+[NOTICE](NOTICE); versions up to 0.3.x were released under the MIT
+licence and stay so. The ffmpeg, ffprobe and exiftool shipped
 with the desktop builds are separate programs under their own licences
 (`assets/licenses/`, and About in the app). The dive computers are read by
 libdivecomputer (LGPL 2.1 or later), whose unchanged source is in
@@ -113,10 +116,9 @@ beside the app.
 
 ## Code signing policy
 
-- macOS: the download is signed with the author's Apple Developer ID
-  (Mikael Christersson) and notarised by Apple, built from this
-  repository by the "Release Build" workflow on GitHub-hosted runners.
-- Windows and Linux: the downloads are not signed yet. Windows shows
+- macOS: signed with my own Apple Developer ID - Mikael Christersson -
+  and notarised by Apple.
+- Windows and Linux: the downloads are not signed. Windows shows
   "unknown publisher" when the installer is started; "More info" and
   "Run anyway" start it. Compare the file with the one on the
   [releases page](https://github.com/MickeMannen/uwmedia-app/releases)
@@ -124,9 +126,6 @@ beside the app.
 - Files from third parties shipped with the app (the Flutter engine,
   ffmpeg, ffprobe, exiftool) are theirs; on macOS they are signed as
   part of the app, as notarising requires.
-- Committers, reviewers and approvers:
-  [Mikael Christersson](https://github.com/MickeMannen); every release is
-  started by hand.
 - [Privacy policy](PRIVACY.md): this program will not transfer any
   information to other networked systems unless specifically requested by
   the user or the person installing or operating it. (Its requests, the

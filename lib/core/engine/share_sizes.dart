@@ -328,8 +328,92 @@ class PictureCut {
   /// nothing).
   bool get cuts => shape != ShareShape.portraitBars && !whole;
 
+  /// How many times the picture is zoomed in: 1 is the largest window.
+  double get zoom => 1 / size.clamp(minCropSize, 1.0);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PictureCut &&
+      other.shape == shape &&
+      other.at == at &&
+      other.atY == atY &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(shape, at, atY, size);
+
   ({int x, int y, int width, int height})? cropOf(int sourceW, int sourceH) =>
       shapeCrop(shape, sourceW, sourceH, at: at, atY: atY, size: size);
+}
+
+/// The part of [cut] in a [w] by [h] picture as parts of it: the left
+/// and top edge and the width and height, each 0 to 1.
+({double x, double y, double width, double height}) cutShare(
+  PictureCut cut,
+  int w,
+  int h,
+) {
+  final crop = cut.cuts ? cut.cropOf(w, h) : null;
+  if (crop == null || w <= 0 || h <= 0) {
+    return (x: 0, y: 0, width: 1, height: 1);
+  }
+  return (
+    x: crop.x / w,
+    y: crop.y / h,
+    width: crop.width / w,
+    height: crop.height / h,
+  );
+}
+
+/// [cut] with the picture under its window dragged by [dx] and [dy],
+/// parts of the window's own width and height (1 is a whole window to
+/// the right or down, which takes the window as far to the left or up):
+/// what a drag of the photo shown zoomed in does (spec §10.281).
+PictureCut cutDragged(
+  PictureCut cut,
+  int w,
+  int h, {
+  required double dx,
+  required double dy,
+}) {
+  final part = cutShare(cut, w, h);
+  double moved(double at, double by, double size) =>
+      size >= 1 ? at : (at - by * size / (1 - size)).clamp(0.0, 1.0);
+  return PictureCut(
+    shape: cut.shape,
+    at: moved(cut.at, dx, part.width),
+    atY: moved(cut.atY, dy, part.height),
+    size: cut.size,
+  );
+}
+
+/// [cut] zoomed to [zoom] times (1 is the largest window of its shape,
+/// the most 1 / [minCropSize]), the middle of the window staying where
+/// it is on the picture as far as the edges let it.
+PictureCut cutZoomed(PictureCut cut, int w, int h, double zoom) {
+  final size = (1 / (zoom.isFinite && zoom > 0 ? zoom : 1.0)).clamp(
+    minCropSize,
+    1.0,
+  );
+  final before = cutShare(cut, w, h);
+  final next = PictureCut(
+    shape: cut.shape,
+    at: cut.at,
+    atY: cut.atY,
+    size: size,
+  );
+  final after = cutShare(next, w, h);
+  double kept(double from, double old, double now) {
+    final middle = from + old / 2;
+    return now >= 1 ? 0.5 : ((middle - now / 2) / (1 - now)).clamp(0.0, 1.0);
+  }
+
+  return PictureCut(
+    shape: cut.shape,
+    at: kept(before.x, before.width, after.width),
+    atY: kept(before.y, before.height, after.height),
+    size: size,
+  );
 }
 
 /// The bits a second a picture of [width] by [height] is given when no

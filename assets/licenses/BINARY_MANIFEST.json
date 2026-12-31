@@ -85,5 +85,25 @@
         "runtime_requirement": "none (statically linked)"
       }
     }
+  },
+  "onnxruntime": {
+    "license": "MIT (Microsoft Corporation), assets/licenses/ONNXRUNTIME_LICENSE.txt. The library is Microsoft's own release build, unmodified, loaded by the app to follow a subject through a video (VitTrack, assets/licenses/VITTRACK_LICENSE.txt). Windows and Linux only: the Apple builds use the system's own tracker and carry none.",
+    "base": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0",
+    "platforms": {
+      "windows": {
+        "version": "1.32.0",
+        "source": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-win-x64-1.32.0.zip",
+        "sha256": "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
+        "library": "lib/onnxruntime.dll"
+      },
+      "linux": {
+        "version": "1.32.0",
+        "source": "https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0",
+        "asset": "onnxruntime-linux-x64-1.32.0.tgz",
+        "sha256": "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503",
+        "library": "lib/libonnxruntime.so.1.32.0"
+      }
+    }
   }
 }

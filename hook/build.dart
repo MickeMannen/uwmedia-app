@@ -1,6 +1,6 @@
 // Builds the app's native code (roadmap v0.2.0 B1, spec §10.130):
 // libdivecomputer (third_party/libdivecomputer, LGPL 2.1 or later) with
-// the app's own layer over it (native/uwdc, MIT), as one dynamic library
+// the app's own layer over it (native/uwdc, Apache 2.0), as one dynamic library
 // on every system. The library is compiled from its sources as they are;
 // what its configure script would find out is said here.
 import 'dart:io';

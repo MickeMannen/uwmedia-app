@@ -313,6 +313,26 @@ const List<(String, List<ColorParam>)> colorParamGroups = [
         defaultValue: 0.0,
         isInt: false,
       ),
+      // How much of the correction is let go in open water (spec
+      // §10.271); 0 is none.
+      (
+        key: 'gw_open_water',
+        label: 'Open Water',
+        min: 0.0,
+        max: 1.0,
+        defaultValue: 0.0,
+        isInt: false,
+      ),
+      // The grey-world factors at most this many times apart (spec
+      // §10.272); 0 is no limit.
+      (
+        key: 'gw_max_spread',
+        label: 'Balance Limit',
+        min: 0.0,
+        max: 4.0,
+        defaultValue: 0.0,
+        isInt: false,
+      ),
     ],
   ),
 ];

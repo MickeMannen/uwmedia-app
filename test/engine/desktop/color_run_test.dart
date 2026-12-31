@@ -303,6 +303,72 @@ void main() {
       expect(made.any((dir) => Directory(dir).existsSync()), isFalse);
     });
 
+    test('a video sharpened after its colour: the same colours, crisper '
+        'edges, one LUT or several (spec §10.273)', () async {
+      final profiles = mergedColorProfiles(
+        File('assets/color.yaml').readAsStringSync(),
+        null,
+      );
+      ColorRun withSharpness(double amount) => ColorRun(
+        tools: tools,
+        engine: ColorEngine(
+          ColorProfile.fromMap({
+            ...profiles['default']!.cast<String, dynamic>(),
+            'video_sharpness': amount,
+          }),
+        ),
+        tempDir: (prefix) => tmp.createTempSync(prefix),
+        hwAccel: false,
+        steady: false,
+      );
+      // How far each pixel's green is from its right-hand neighbour's.
+      Future<double> edges(String path) async {
+        final frame = (await tools.frameAt(
+          path,
+          1.0,
+          width: 320,
+          height: 180,
+        ))!;
+        var sum = 0;
+        for (var y = 0; y < 180; y++) {
+          for (var x = 0; x < 319; x++) {
+            final i = (y * 320 + x) * 3 + 1;
+            sum += (frame.rgb[i + 3] - frame.rgb[i]).abs();
+          }
+        }
+        return sum / (180 * 319);
+      }
+
+      for (final source in [steady, changing]) {
+        final name = p.basenameWithoutExtension(source);
+        final plain = p.join(tmp.path, '${name}_plain.mp4');
+        final sharp = p.join(tmp.path, '${name}_sharp.mp4');
+        for (final (amount, out) in [(0.0, plain), (0.47, sharp)]) {
+          await withSharpness(amount).processVideoLut(
+            input: source,
+            output: out,
+            creationDate: naive(2026, 5, 20, 22, 58, 22),
+          );
+        }
+        expect(
+          await tools.countedFrames(sharp),
+          await tools.countedFrames(plain),
+          reason: name,
+        );
+        expect(await tools.pixFmt(sharp), 'yuv420p', reason: name);
+        final a = await means(plain, 1.0);
+        final b = await means(sharp, 1.0);
+        for (var k = 0; k < 3; k++) {
+          expect(b[k], closeTo(a[k], 2.0), reason: '$name channel $k');
+        }
+        expect(
+          await edges(sharp),
+          greaterThan(await edges(plain) * 1.03),
+          reason: name,
+        );
+      }
+    });
+
     testWidgets("the watermark editor's sample on a computer: a video's "
         'middle frame as a PNG, a picture as it is', (tester) async {
       await tester.runAsync(() async {

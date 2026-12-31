@@ -28,6 +28,8 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:uwmedia_app/core/color/color_adjust.dart';
+import 'package:uwmedia_app/core/color/dehaze.dart';
 import 'package:uwmedia_app/core/util/py_round.dart';
 
 final Float32List _single = Float32List(1);
@@ -131,6 +133,15 @@ class ColorProfile {
     this.contrast = 0.0,
     this.redPush = 0.0,
     this.bluePush = 0.0,
+    this.gwOpenWater = 0.0,
+    this.gwMaxSpread = 0.0,
+    this.videoSharpness = 0.0,
+    this.adjustWarmth = 0.0,
+    this.adjustRed = 0.0,
+    this.adjustBrightness = 0.0,
+    this.adjustContrast = 0.0,
+    this.adjustSharpness = 0.0,
+    this.adjustDehaze = 0.0,
   });
 
   /// From a profile of `color.yaml` (keys as there).
@@ -175,6 +186,15 @@ class ColorProfile {
       contrast: number('contrast', d.contrast),
       redPush: number('red_push', d.redPush),
       bluePush: number('blue_push', d.bluePush),
+      gwOpenWater: number('gw_open_water', d.gwOpenWater),
+      gwMaxSpread: number('gw_max_spread', d.gwMaxSpread),
+      videoSharpness: number('video_sharpness', d.videoSharpness),
+      adjustWarmth: number(adjustWarmthKey, d.adjustWarmth),
+      adjustRed: number(adjustRedKey, d.adjustRed),
+      adjustBrightness: number(adjustBrightnessKey, d.adjustBrightness),
+      adjustContrast: number(adjustContrastKey, d.adjustContrast),
+      adjustSharpness: number(adjustSharpnessKey, d.adjustSharpness),
+      adjustDehaze: number(adjustDehazeKey, d.adjustDehaze),
     );
   }
 
@@ -212,6 +232,15 @@ class ColorProfile {
     'contrast': contrast,
     'red_push': redPush,
     'blue_push': bluePush,
+    'gw_open_water': gwOpenWater,
+    'gw_max_spread': gwMaxSpread,
+    'video_sharpness': videoSharpness,
+    adjustWarmthKey: adjustWarmth,
+    adjustRedKey: adjustRed,
+    adjustBrightnessKey: adjustBrightness,
+    adjustContrastKey: adjustContrast,
+    adjustSharpnessKey: adjustSharpness,
+    adjustDehazeKey: adjustDehaze,
   };
 
   /// How much of the correction is mixed in (1 = all of it).
@@ -269,6 +298,164 @@ class ColorProfile {
   /// same for blue. 0 is the picture as before. Not in the Python app.
   final double redPush;
   final double bluePush;
+
+  /// How much of the correction is let go in open water (0 = none, as
+  /// before; spec §10.271, roadmap v0.4.0 O8). A frame with little detail
+  /// in it (blue water, nothing in front) has no subject to balance on:
+  /// the balance works on the water itself and turns its blue grey or
+  /// pink. As the detail grows scarce ([openWaterDetail]) the red and
+  /// blue fill and the grey-world balance fade towards none, by up to
+  /// this share, so the water stays blue.
+  final double gwOpenWater;
+
+  /// How far apart the grey-world factors may be: the largest at most
+  /// this many times the smallest (0 = no limit, as before; spec §10.272).
+  /// A picture with much red left still had red pushed three times
+  /// against green, its reds turned neon; the smaller factors are raised
+  /// to the limit.
+  final double gwMaxSpread;
+
+  /// How much a video is sharpened after its correction, as [sharpness]
+  /// sharpens a photo (spec §10.273): the Color page's choice for videos
+  /// (`VideoSharpness`), set on the profile a run is given, not kept in
+  /// a profile file or shown in Color Tuning. 0 = none, as before.
+  final double videoSharpness;
+
+  /// The Color page's adjustments by hand on top of the profile (spec
+  /// §10.275), each -1 to 1 and 0 for none: set on the profile a picture
+  /// is corrected with (`ColorAdjust.onto`), not kept in a profile file or
+  /// shown in Color Tuning. With all four 0 a pixel is corrected exactly
+  /// as before.
+  ///
+  /// Warmth: the balance's red times 1 + [adjustWarmthMost] × this and its
+  /// blue times 1 − that. Red: the balance's red times 1 +
+  /// [adjustRedMost] × this. Both on the finished analysis: the balance
+  /// does not even them out, and the de-haze, the exposure and the blue
+  /// hue stay those of the unadjusted picture (the profile's own push,
+  /// spec §10.134, moves them).
+  final double adjustWarmth;
+  final double adjustRed;
+
+  /// Brightness: the exposure times 1 + [adjustBrightnessMost] × this.
+  final double adjustBrightness;
+
+  /// Contrast: a second S-curve on the lightness after the profile's
+  /// own, about middle grey ([adjustContrastCurved]),
+  /// [adjustContrastMost] × this of a full one ([adjustContrastCurve]).
+  final double adjustContrast;
+
+  /// Sharpness (owner, 2026-12-27; spec §10.279): a photo's unsharp mask
+  /// is [photoSharpness], not [sharpness] alone. A video's sharpening is
+  /// its own (`video_sharpness`, spec §10.273) and does not read this.
+  final double adjustSharpness;
+
+  /// How much a photo and its preview are sharpened: the profile's
+  /// [sharpness] with the adjustment by hand ([adjustedSharpness]).
+  double get photoSharpness => adjustedSharpness(sharpness, adjustSharpness);
+
+  /// The Color page's Dehaze (spec §10.286), 0 to 1: how much of the
+  /// water's veil is taken off a photo after its correction ([dehazed]).
+  /// A photo's alone, as [adjustSharpness].
+  final double adjustDehaze;
+
+  /// How much a photo and its preview are dehazed: [adjustDehaze] held to
+  /// 0 to 1.
+  double get photoDehaze => adjustDehaze.clamp(0.0, 1.0);
+
+  /// [rgb] (a corrected photo, three bytes a pixel) dehazed and sharpened
+  /// as this profile asks: the last two steps of a photo.
+  Uint8List finished(Uint8List rgb, int width, int height) {
+    final clear = photoDehaze > 0.0
+        ? dehazed(rgb, width, height, photoDehaze)
+        : rgb;
+    return photoSharpness > 0.0
+        ? unsharp(clear, width, height, photoSharpness)
+        : clear;
+  }
+
+  /// Whether any of the adjustments is set.
+  bool get adjusted =>
+      adjustWarmth != 0.0 ||
+      adjustRed != 0.0 ||
+      adjustBrightness != 0.0 ||
+      adjustContrast != 0.0 ||
+      adjustSharpness != 0.0 ||
+      adjustDehaze != 0.0;
+
+  /// What the adjustments multiply the balance's red by.
+  double get adjustRedFactor =>
+      (1.0 + adjustRedMost * adjustRed.clamp(-1.0, 1.0)) *
+      (1.0 + adjustWarmthMost * adjustWarmth.clamp(-1.0, 1.0));
+
+  /// What the adjustments multiply the balance's blue by.
+  double get adjustBlueFactor =>
+      1.0 - adjustWarmthMost * adjustWarmth.clamp(-1.0, 1.0);
+
+  /// What the adjustments multiply the exposure by.
+  double get adjustExposureFactor =>
+      1.0 + adjustBrightnessMost * adjustBrightness.clamp(-1.0, 1.0);
+
+  /// How much of an S-curve the adjustments lay over the lightness after
+  /// the profile's own contrast: above 0 more contrast, below less.
+  double get adjustContrastCurve =>
+      adjustContrastMost * adjustContrast.clamp(-1.0, 1.0);
+
+  /// This profile with no adjustment by hand.
+  ColorProfile get unadjusted => adjusted
+      ? ColorProfile.fromMap({
+          ...toMap(),
+          adjustWarmthKey: 0.0,
+          adjustRedKey: 0.0,
+          adjustBrightnessKey: 0.0,
+          adjustContrastKey: 0.0,
+          adjustSharpnessKey: 0.0,
+          adjustDehazeKey: 0.0,
+        })
+      : this;
+
+  /// This profile with the adjustments by hand of [from].
+  ColorProfile adjustedAs(ColorProfile from) => ColorProfile.fromMap({
+    ...toMap(),
+    adjustWarmthKey: from.adjustWarmth,
+    adjustRedKey: from.adjustRed,
+    adjustBrightnessKey: from.adjustBrightness,
+    adjustContrastKey: from.adjustContrast,
+    adjustSharpnessKey: from.adjustSharpness,
+    adjustDehazeKey: from.adjustDehaze,
+  });
+}
+
+/// [gw] with its smaller factors raised so the largest is at most
+/// [spread] times the smallest (spec §10.272); as it is with no limit.
+(double, double, double) spreadLimited(
+  (double, double, double) gw,
+  double spread,
+) {
+  if (spread <= 1.0) {
+    return gw;
+  }
+  final floor = math.max(gw.$1, math.max(gw.$2, gw.$3)) / spread;
+  return (
+    math.max(gw.$1, floor),
+    math.max(gw.$2, floor),
+    math.max(gw.$3, floor),
+  );
+}
+
+/// How much the correction is let go for a frame with [detail] pixels of
+/// detail (the grey-world's isolated weight) at [minSum] (the profile's
+/// `gw_isolation_min_sum`), before [ColorProfile.gwOpenWater] scales it:
+/// 1 with none, 0 from [minSum] on, straight between a fifth of it and
+/// it (spec §10.271).
+double openWaterDetail(double detail, double minSum) {
+  final from = minSum * 0.2;
+  if (detail <= from) {
+    return 1.0;
+  }
+  if (detail >= minSum) {
+    return 0.0;
+  }
+  return 1.0 - (detail - from) / (minSum - from);
 }
 
 /// The six results of the analysis, before they are packed into the eleven
@@ -280,8 +467,13 @@ class ColorAnalysis {
     this.gw,
     this.dehaze,
     this.exposure,
-    this.blueHue,
-  );
+    this.blueHue, {
+    this.openWater = 0.0,
+  });
+
+  /// How much of the correction was let go as open water (spec §10.271):
+  /// 0 for a frame with detail enough, or with the profile's setting off.
+  final double openWater;
 
   /// Red and blue restoration.
   final (double, double) cf;
@@ -597,20 +789,34 @@ class ColorEngine {
     for (var i = 0; i < n * 3; i++) {
       linear[i] = lutLinear[small.rgb[i]];
     }
-    final cf = _colorFactors(linear, n);
-    // Red and blue restored from green, in 32-bit floats: what every later
-    // stage starts from.
-    final restored = Float32List(n * 3);
-    for (var i = 0; i < n; i++) {
-      final r = linear[3 * i];
-      final g = linear[3 * i + 1];
-      final b = linear[3 * i + 2];
-      restored[3 * i] = _f(r + _f(_f(cf.$1 * _f(1.0 - r)) * g));
-      restored[3 * i + 1] = g;
-      restored[3 * i + 2] = _f(b + _f(_f(cf.$2 * _f(1.0 - b)) * g));
+    var cf = _colorFactors(linear, n);
+    var restored = _restored(linear, n, cf);
+    var bp = _blackPoint(restored, n);
+    var (balance, detail) = _greyWorld(restored, small.width, small.height, bp);
+    // Open water (spec §10.271): with little detail to balance on, the
+    // fill and the balance fade towards none. Off: exactly as before.
+    var openWater = 0.0;
+    if (profile.gwOpenWater > 0.0) {
+      openWater =
+          math.min(1.0, profile.gwOpenWater) *
+          openWaterDetail(detail, profile.gwIsolationMinSum);
+      if (openWater > 0.0) {
+        final keep = 1.0 - openWater;
+        cf = (cf.$1 * keep, cf.$2 * keep);
+        restored = _restored(linear, n, cf);
+        bp = _blackPoint(restored, n);
+        final (again, _) = _greyWorld(restored, small.width, small.height, bp);
+        balance = (
+          math.pow(again.$1, keep).toDouble(),
+          math.pow(again.$2, keep).toDouble(),
+          math.pow(again.$3, keep).toDouble(),
+        );
+      }
     }
-    final bp = _blackPoint(restored, n);
-    final balance = _greyWorld(restored, small.width, small.height, bp);
+    // No factor too far from the others (spec §10.272).
+    if (profile.gwMaxSpread > 0.0) {
+      balance = spreadLimited(balance, profile.gwMaxSpread);
+    }
     // The user's push on red and blue, after the balance (spec §10.134).
     // No push: the balance exactly as it was (and as Python's).
     final gw = (
@@ -630,7 +836,40 @@ class ColorEngine {
     final dehaze = _dehaze(balanced, n);
     final exposure = _exposure(balanced, n, dehaze);
     final blueHue = _blueHue(balanced, n, dehaze, exposure);
-    return ColorAnalysis(cf, bp, gw, dehaze, exposure, blueHue);
+    return ColorAnalysis(
+      cf,
+      bp,
+      // The Color page's warmth and red go on the finished balance (spec
+      // §10.275): the de-haze, the exposure and the blue hue above are
+      // the unadjusted picture's, so a slider moves its colour and
+      // nothing else follows it.
+      profile.adjustWarmth != 0.0 || profile.adjustRed != 0.0
+          ? (
+              gw.$1 * profile.adjustRedFactor,
+              gw.$2,
+              gw.$3 * profile.adjustBlueFactor,
+            )
+          : gw,
+      dehaze,
+      exposure,
+      blueHue,
+      openWater: openWater,
+    );
+  }
+
+  /// Red and blue restored from green by [cf], in 32-bit floats: what
+  /// every later stage starts from.
+  static Float32List _restored(Float32List linear, int n, (double, double) cf) {
+    final restored = Float32List(n * 3);
+    for (var i = 0; i < n; i++) {
+      final r = linear[3 * i];
+      final g = linear[3 * i + 1];
+      final b = linear[3 * i + 2];
+      restored[3 * i] = _f(r + _f(_f(cf.$1 * _f(1.0 - r)) * g));
+      restored[3 * i + 1] = g;
+      restored[3 * i + 2] = _f(b + _f(_f(cf.$2 * _f(1.0 - b)) * g));
+    }
+    return restored;
   }
 
   /// The eleven numbers of [frame]'s filter.
@@ -690,7 +929,9 @@ class ColorEngine {
     return (bp[0], bp[1], bp[2]);
   }
 
-  (double, double, double) _greyWorld(
+  /// The grey-world factors, and the weight of the pixels of detail they
+  /// were found on (the isolated ones; spec §10.271).
+  ((double, double, double), double) _greyWorld(
     Float32List restored,
     int w,
     int h,
@@ -746,17 +987,19 @@ class ColorEngine {
 
     final isolated = _sum(iso);
     if (isolated > profile.gwIsolationMinSum) {
-      return ratios(
-        _sum(isoR) / isolated,
-        _sum(isoG) / isolated,
-        _sum(isoB) / isolated,
+      return (
+        ratios(
+          _sum(isoR) / isolated,
+          _sum(isoG) / isolated,
+          _sum(isoB) / isolated,
+        ),
+        isolated,
       );
     }
     final all = _sum(weight);
-    return ratios(
-      _sum(weightR) / all,
-      _sum(weightG) / all,
-      _sum(weightB) / all,
+    return (
+      ratios(_sum(weightR) / all, _sum(weightG) / all, _sum(weightB) / all),
+      isolated,
     );
   }
 
@@ -934,6 +1177,20 @@ class ColorEngine {
       final curved = l * l * (3.0 - 2.0 * l);
       lch[0] = l + contrast * (curved - l);
     }
+    // The Color page's contrast: a curve of its own about middle grey,
+    // after the profile's (spec §10.275).
+    final byHand = profile.adjustContrastCurve;
+    if (byHand != 0.0) {
+      final l = _clamp01(lch[0]);
+      final curved = l + byHand * (adjustContrastCurved(l) - l);
+      lch[0] = curved;
+      // The colour follows the lightness, as it does when the contrast
+      // of a picture's red, green and blue is raised: a lightness moved
+      // alone leaves the brights washed out and the darks garish.
+      if (l > 0.0) {
+        lch[1] = lch[1] * (curved / l);
+      }
+    }
     final vibrance = profile.vibrance;
     if (vibrance == 0.0) {
       return;
@@ -1018,7 +1275,13 @@ class ColorEngine {
     final bp = [filter[2], filter[3], filter[4]];
     final gw = [filter[5], filter[6], filter[7]];
     final dehaze = filter[8];
-    final exposure = _f(filter[9] * _f(1.0 - profile.darkness));
+    // With the Color page's brightness on top (spec §10.275).
+    final exposure = profile.adjustBrightness == 0.0
+        ? _f(filter[9] * _f(1.0 - profile.darkness))
+        : _f(
+            _f(filter[9] * _f(1.0 - profile.darkness)) *
+                _f(profile.adjustExposureFactor),
+          );
     final hueShift = _f(_f(profile.bhFallback) - filter[10]);
     final cif = profile.cifval;
     final keep = _f(1.0 - cif);
@@ -1091,7 +1354,9 @@ class ColorEngine {
         hue = _f(hue + 1.0);
       }
       lch[2] = hue;
-      if (profile.vibrance != 0.0 || profile.contrast != 0.0) {
+      if (profile.vibrance != 0.0 ||
+          profile.contrast != 0.0 ||
+          profile.adjustContrast != 0.0) {
         _look(lch, v);
       }
       _toRgb(lch, v);
@@ -1118,16 +1383,14 @@ class ColorEngine {
     return out;
   }
 
-  /// Python `apply_filter`: [image] corrected by [filter], then sharpened
-  /// when the profile asks for it.
+  /// Python `apply_filter`: [image] corrected by [filter], then dehazed
+  /// and sharpened when the profile asks for it.
   RgbImage applyFilter(RgbImage image, Float32List filter) {
     final corrected = correct(image.rgb, filter);
     return RgbImage(
       image.width,
       image.height,
-      profile.sharpness > 0.0
-          ? unsharp(corrected, image.width, image.height, profile.sharpness)
-          : corrected,
+      profile.finished(corrected, image.width, image.height),
     );
   }
 

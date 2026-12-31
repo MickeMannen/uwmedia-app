@@ -929,6 +929,7 @@ lut3dFilter({
   required double fps,
   required String lutDir,
   String separator = '/',
+  double sharpen = 0.0,
 }) {
   if (filters.isEmpty) {
     throw ArgumentError('No frame of the clip was analysed');
@@ -944,7 +945,9 @@ lut3dFilter({
   if (luts.length == 1) {
     return (
       luts: luts,
-      vf: 'lut3d=file=${file(lutFileName(0))}:interp=trilinear',
+      vf:
+          'lut3d=file=${file(lutFileName(0))}:interp=trilinear'
+          '${videoSharpenFilter(sharpen)}',
       tables: null,
     );
   }
@@ -984,10 +987,20 @@ lut3dFilter({
         'scale=$side:$side:flags=neighbor[lw];'
         '[la][ld][lw]maskedmerge,'
         'settb=1/1000000,setpts=(N-0.5)/($fps*TB),format=rgb48le[lt];'
-        '[lm][lt]haldclut=interp=trilinear:shortest=1',
+        '[lm][lt]haldclut=interp=trilinear:shortest=1'
+        '${videoSharpenFilter(sharpen)}',
     tables: tables,
   );
 }
+
+/// The sharpening after a clip's colour (spec §10.273), as a link to add
+/// to the chain; empty for none. ffmpeg's `unsharp` on the brightness
+/// only, 5 by 5: two passes of [1 2 1], a blur of sigma 1 as the photos'
+/// mask; the colour planes are left alone (sharpened, they show coloured
+/// grain). ffmpeg turns the picture to YUV for it with the matrix the
+/// video is written with, keeping 10 bits.
+String videoSharpenFilter(double amount) =>
+    amount > 0.0 ? ',unsharp=5:5:${amount.toStringAsFixed(2)}:5:5:0' : '';
 
 /// The arguments before the source of a colour or overlay run: quiet
 /// unless [debug], and the source decoded by hardware when the run uses

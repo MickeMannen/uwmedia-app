@@ -1,5 +1,5 @@
 /*
- * UWMedia's layer over libdivecomputer: see uwdc.h. UWMedia's own (MIT).
+ * UWMedia's layer over libdivecomputer: see uwdc.h. UWMedia's own (Apache 2.0).
  */
 #include "uwdc.h"
 

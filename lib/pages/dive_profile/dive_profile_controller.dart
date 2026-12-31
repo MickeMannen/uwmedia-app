@@ -632,6 +632,22 @@ class DiveProfileController extends ChangeNotifier {
     _checkLogDetails();
   }
 
+  /// Where the start's date and time pickers open (roadmap v0.4.0 P1): the
+  /// start typed, or now when the field is blank or not a time.
+  DateTime get startForPicker {
+    try {
+      return parseStartTime(startTimeText) ?? _now();
+    } on FormatException {
+      return _now();
+    }
+  }
+
+  /// The start set from the pickers: [picked] written into the field as if
+  /// typed, with its seconds only when it has some.
+  void pickStart(DateTime picked) => setStartTime(
+    pyStrftime(picked, _startTimeFormats[picked.second == 0 ? 0 : 1]),
+  );
+
   void _checkLogDetails() {
     final errors = <String>[];
     try {

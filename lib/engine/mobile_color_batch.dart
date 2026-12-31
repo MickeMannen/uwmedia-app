@@ -159,7 +159,8 @@ class MobileColorBatch {
         final target = await _processFile(
           file,
           outputDir: outputDir,
-          settings: settings,
+          // A photo with a colour of its own is written with it.
+          settings: settings.forFile(file),
           manager: manager,
           layers: layers,
           unique: unique,
@@ -252,13 +253,19 @@ class MobileColorBatch {
     final name = p.basename(source);
     final meta = readDatesOrNull(source);
     final DateTime creationDate;
-    try {
-      creationDate = localCreationDate(
-        meta,
-        fileModified: fileModified(source),
-      );
-    } on FormatException catch (e) {
-      throw FormatException('Error extracting metadata: ${e.message}');
+    final modified = fileModified(source);
+    if ((meta == null || meta.isEmpty) && modified != null) {
+      // A photo with no dates in it (one saved from a chat, a screen
+      // shot): the file's own time, as a computer's run takes it (spec
+      // §10.285). The app's readers give no tags at all for such a file,
+      // where exiftool always gives the file's.
+      creationDate = modified;
+    } else {
+      try {
+        creationDate = localCreationDate(meta, fileModified: modified);
+      } on FormatException catch (e) {
+        throw FormatException('Error extracting metadata: ${e.message}');
+      }
     }
     var filename = outputFilename(
       source: source,
@@ -270,10 +277,8 @@ class MobileColorBatch {
     final video = isVideoPath(source);
     var size = video ? settings.outputSize : null;
     // A photo keeps its size and takes only the window (spec §10.77).
-    final cutOfRun = settings.outputSize?.pictureCut;
-    final photoCut = !video && cutOfRun != null && cutOfRun.cuts
-        ? cutOfRun
-        : null;
+    // Its own where the Review page gave it one (spec §10.281).
+    final photoCut = video ? null : settings.photoCutOf(source);
     if (size != null) {
       // A size that leaves this video as it is (a resolution it does not
       // reach) is no size: the file takes the run's usual way.
@@ -384,6 +389,8 @@ class MobileColorBatch {
               engine: color,
               units: units,
               autoColor: auto,
+              style: settings.photoStyle,
+              styleStrength: settings.colorStyleStrength,
               // To the log only, as on the desktop.
               onAutoColor: (choice) =>
                   AppLog.note('Color', autoPhotoMessage(name, choice)),

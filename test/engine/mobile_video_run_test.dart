@@ -275,6 +275,38 @@ Directory Function(String) _tempDirIn(Directory root) =>
     (prefix) => Directory(root.path).createTempSync(prefix);
 
 void main() {
+  test('a video sharpened with its colour, as the profile given says '
+      '(spec §10.273)', () async {
+    final tmp = _tmp();
+    final engine = FakeEngine(
+      const ClipInfo(
+        width: 1280,
+        height: 720,
+        durationSeconds: 4,
+        frames: 100,
+        fps: 25,
+      ),
+    );
+    final base = _defaultColor().profile.toMap();
+    await MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp)).process(
+      input: _video,
+      output: p.join(tmp.path, 'out.mp4'),
+      color: ColorEngine(
+        ColorProfile.fromMap({...base, 'video_sharpness': 0.47}),
+      ),
+    );
+    expect(engine.jobs.single.sharpen, 0.47);
+    expect(engine.jobs.single.toMap()['sharpen'], 0.47);
+    // Without the correction there is nothing to sharpen with.
+    engine.jobs.clear();
+    await MobileVideoRun(engine: engine, tempDir: _tempDirIn(tmp)).process(
+      input: _video,
+      output: p.join(tmp.path, 'plain.mp4'),
+      size: const OutputSize.resolution('720p'),
+    );
+    expect(engine.jobs.single.sharpen, 0.0);
+  });
+
   test('a preset bit rate in bits a second', () {
     expect(presetBitrate('24M'), 24000000);
     expect(presetBitrate('7M'), 7000000);
@@ -358,6 +390,9 @@ void main() {
     expect(job.toneMap, isFalse);
     expect(job.layers, isEmpty);
     expect(job.fit, isNull);
+    // No sharpening unless chosen (spec §10.273).
+    expect(job.sharpen, 0.0);
+    expect(job.toMap().containsKey('sharpen'), isFalse);
     expect(percents.last, 100);
     expect(percents, orderedEquals([...percents]..sort()));
   });
@@ -1158,6 +1193,69 @@ void main() {
         ),
         isEmpty,
       );
+    });
+  });
+
+  testWidgets('the Color batch on a phone: a photo with no dates in it is '
+      'corrected too (spec §10.285)', (tester) async {
+    await tester.runAsync(() async {
+      final fonts = await _fonts();
+      final tmp = _tmp();
+      final source = Directory(p.join(tmp.path, 'picked'))..createSync();
+      // The fixture without its EXIF part (APP1), as a photo saved from
+      // a chat is.
+      final bytes = File(_photo).readAsBytesSync();
+      final bare = BytesBuilder()..add([0xff, 0xd8]);
+      var at = 2;
+      while (bytes[at] == 0xff && bytes[at + 1] != 0xda) {
+        final length = (bytes[at + 2] << 8) | bytes[at + 3];
+        if (bytes[at + 1] != 0xe1) {
+          bare.add(bytes.sublist(at, at + 2 + length));
+        }
+        at += 2 + length;
+      }
+      bare.add(bytes.sublist(at));
+      final file = File(p.join(source.path, 'IMG_1251.jpeg'))
+        ..writeAsBytesSync(bare.takeBytes());
+      expect(readFileDates(file.path), isEmpty);
+      final library = FakeLibrary();
+      final listener = Listener();
+      final profiles = mergedColorProfiles(
+        File('assets/color.yaml').readAsStringSync(),
+        null,
+      );
+      final results =
+          await MobileColorBatch(
+            engine: FakeEngine(
+              const ClipInfo(
+                width: 1280,
+                height: 720,
+                durationSeconds: 2,
+                fps: 25,
+              ),
+            ),
+            library: library,
+            renderer: HudRenderer(fonts, HudRules(const {})),
+            painter: HudPainter(fonts),
+            tempDir: _tempDirIn(tmp),
+            now: () => naive(2026, 11, 14, 9, 30),
+          ).run(
+            ColorBatchSettings(
+              source: source.path,
+              output: p.join(tmp.path, 'out'),
+              colorProfileName: 'default',
+              colorProfile: ColorProfile.fromMap(
+                profiles['default']!.cast<String, dynamic>(),
+              ),
+            ),
+            listener,
+          );
+      expect(
+        [for (final r in results) r.status],
+        [FileStatus.done],
+        reason: listener.lines.join('\n'),
+      );
+      expect([for (final s in library.saved) s.$1], ['IMG_1251.jpeg']);
     });
   });
 

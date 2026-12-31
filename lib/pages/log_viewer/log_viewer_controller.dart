@@ -18,6 +18,8 @@ import 'package:uwmedia_app/core/pages/log_viewer.dart';
 import 'package:uwmedia_app/core/pages/log_viewer_tools.dart' as tools;
 import 'package:uwmedia_app/core/parsers/fit_merge.dart';
 import 'package:uwmedia_app/core/parsers/fit_time.dart';
+import 'package:uwmedia_app/core/parsers/registry.dart';
+import 'package:uwmedia_app/core/parsers/xml_merge.dart';
 import 'package:uwmedia_app/core/units/units.dart';
 import 'package:uwmedia_app/core/util/py_strftime.dart';
 import 'package:uwmedia_app/engine/dive_cache.dart';
@@ -189,7 +191,13 @@ class LogViewerController extends ChangeNotifier {
 
   /// The logs of a folder picked in the dialog. Without [remember] the
   /// dialogs' folder is left as it was (the app's own folder of logs).
-  Future<void> addFolder(String folder, {bool remember = true}) async {
+  /// With [only] they take the list's place instead of being added to it
+  /// (the Log Viewer: owner on the Mac, 2026-12-27; spec §10.278).
+  Future<void> addFolder(
+    String folder, {
+    bool remember = true,
+    bool only = false,
+  }) async {
     if (remember) {
       _rememberFolder(folder);
     }
@@ -204,18 +212,23 @@ class LogViewerController extends ChangeNotifier {
       _setMessage('No dive logs in ${p.basename(folder)}.');
       return;
     }
-    await _read(found);
+    await _read(found, only: only);
   }
 
-  /// Log files picked in the dialog.
-  Future<void> addFiles(List<String> paths) async {
+  /// Log files picked in the dialog; with [only] as [addFolder]'s.
+  Future<void> addFiles(List<String> paths, {bool only = false}) async {
     if (paths.isNotEmpty) {
       _rememberFolder(p.dirname(paths.first));
-      await _read(paths);
+      await _read(paths, only: only);
     }
   }
 
-  Future<void> _read(List<String> paths) async {
+  /// What the last read said of itself ("Added 3 dives."): [message]
+  /// while nothing else has been said since.
+  String get readSummary => _readSummary;
+  String _readSummary = '';
+
+  Future<void> _read(List<String> paths, {bool only = false}) async {
     if (_busy || _disposed) {
       return;
     }
@@ -230,14 +243,29 @@ class LogViewerController extends ChangeNotifier {
       read = (dives: const [], warnings: ['Could not read the logs: $e']);
     }
     if (!_disposed) {
-      _applyRead(read);
+      _applyRead(read, only: only);
     }
   }
 
-  void _applyRead(LogListing read) {
+  void _applyRead(LogListing read, {bool only = false}) {
     bool same(DiveEntry a, DiveEntry b) =>
         a.path == b.path && a.start == b.start;
-    final current = _current >= 0 ? _dives[_current] : null;
+    var current = _current >= 0 ? _dives[_current] : null;
+    if (only) {
+      // The dive selected stays so where the new list has it too.
+      final was = current;
+      _dives = [];
+      _warnings = [];
+      current = null;
+      if (was != null) {
+        for (final dive in read.dives) {
+          if (same(dive, was)) {
+            current = dive;
+            break;
+          }
+        }
+      }
+    }
     final added = [
       for (final dive in read.dives)
         if (!_dives.any((known) => same(known, dive))) dive,
@@ -259,13 +287,16 @@ class LogViewerController extends ChangeNotifier {
       _setCurrent(_rowOf(current));
     } else if (added.isNotEmpty) {
       _setCurrent(added.map(_rowOf).reduce((a, b) => a < b ? a : b));
+    } else if (only) {
+      _setCurrent(-1);
     }
     final parts = [
       'Added ${added.length} dive${added.length != 1 ? 's' : ''}',
       if (skipped > 0) '$skipped already in the list',
     ];
     _busy = false;
-    _setMessage('${parts.join(', ')}.');
+    _readSummary = '${parts.join(', ')}.';
+    _setMessage(_readSummary);
   }
 
   // By identity: the same dive read from two files is two dives.
@@ -360,19 +391,37 @@ class LogViewerController extends ChangeNotifier {
     }
     final entry = _selectedEntry;
     _canAdjust = dive != null && entry != null && _isFitFile(entry);
-    _mergeWith = _canAdjust ? _mergeCandidates(entry!) : const [];
+    _mergeWith = dive != null && entry != null && _canMergeFrom(entry)
+        ? _mergeCandidates(entry)
+        : const [];
     notifyListeners();
   }
 
-  // The FIT dives of the list that start after [dive] ends, within the
-  // merge's limit, by start (tools.mergeCandidates on the list's dives).
+  // The formats a merge writes (spec §10.266): Garmin FIT, UDDF and
+  // Subsurface XML, each into its own.
+  static const _mergeFormats = {'fit', ...xmlMergeFormats};
+
+  static bool _canMergeFrom(DiveEntry dive) =>
+      _mergeFormats.contains(dive.logFormat) &&
+      dive.path.isNotEmpty &&
+      File(dive.path).existsSync();
+
+  /// The selected dive's log format, as the Merge dialog names it.
+  String get mergeFormat => _selectedEntry?.logFormat ?? '';
+
+  // The dives of the list in the selected one's format that start after
+  // [dive] ends, within the merge's limit, by start
+  // (tools.mergeCandidates on the list's dives).
   List<DiveEntry> _mergeCandidates(DiveEntry dive) {
     final found = <DiveEntry>[];
     for (final other in _dives) {
       if (identical(other, dive) ||
-          other.logFormat != 'fit' ||
+          other.logFormat != dive.logFormat ||
           other.path.isEmpty ||
           other.path == dive.path ||
+          // A dive split in two is one computer's (spec §10.264): with two
+          // computers, the other's next dive is not offered.
+          other.device != dive.device ||
           !File(other.path).existsSync()) {
         continue;
       }
@@ -567,38 +616,145 @@ class LogViewerController extends ChangeNotifier {
   ) async {
     final candidates = _candidates();
     if (candidates.isEmpty) {
-      return 'Select a Garmin FIT dive that another FIT dive follows within '
-          '2 hours';
+      return 'Select a dive that another dive of the same computer and log '
+          'format follows within 2 hours';
     }
     if (candidate < 0 || candidate >= candidates.length) {
       return 'Pick the dive to merge with';
     }
-    final first = _selectedDive!.logPath!;
-    final second = candidates[candidate].path;
+    final firstEntry = _selectedEntry!;
+    final secondEntry = candidates[candidate];
+    final first = firstEntry.path;
+    final second = secondEntry.path;
     final picked = await save(tools.mergedName(first), 'Save the merged dive');
     if (picked == null || picked.isEmpty) {
       return '';
     }
-    final target = _withFit(picked);
+    final target = _withExtensionOf(picked, first);
     if (_sameFile(target, first) || _sameFile(target, second)) {
       return 'Save the merged dive under a new name; the original logs are '
           'kept as they are';
     }
-    try {
-      final merged = mergeFitDives(
-        File(first).readAsBytesSync(),
-        File(second).readAsBytesSync(),
-        closeGap: closeGap,
-        firstName: p.basename(first),
-        secondName: p.basename(second),
-      );
-      File(target).writeAsBytesSync(merged.bytes, flush: true);
-    } on Object catch (e) {
-      return 'Could not merge the dives: ${_reason(e)}';
+    final failed = _writeMerged(target, firstEntry, secondEntry, closeGap);
+    if (failed.isNotEmpty) {
+      return failed;
     }
     _rememberFolder(p.dirname(target));
     await _read([target]);
     return '';
+  }
+
+  /// The merge on a phone (spec §10.264): the merged log is kept in
+  /// [folder], the app's own, under a new name, and its two logs, when
+  /// they are kept there, stay but are no longer listed. The list is not
+  /// read again here: the kept logs changed, and the page reads them.
+  /// The merged log's file name, or an error for the dialog.
+  ({String name, String error}) mergeIntoKept(
+    int candidate,
+    bool closeGap,
+    String folder,
+  ) {
+    final candidates = _candidates();
+    if (candidates.isEmpty || candidate < 0 || candidate >= candidates.length) {
+      return (name: '', error: 'Pick the dive to merge with');
+    }
+    final firstEntry = _selectedEntry!;
+    final secondEntry = candidates[candidate];
+    final first = firstEntry.path;
+    final second = secondEntry.path;
+    final suggested = _withExtensionOf(
+      p.join(folder, p.basename(tools.mergedName(first))),
+      first,
+    );
+    var target = suggested;
+    for (var n = 2; File(target).existsSync(); n++) {
+      target = p.join(
+        folder,
+        '${p.basenameWithoutExtension(suggested)} $n'
+        '${p.extension(suggested)}',
+      );
+    }
+    final failed = _writeMerged(target, firstEntry, secondEntry, closeGap);
+    if (failed.isNotEmpty) {
+      return (name: '', error: failed);
+    }
+    // A log kept in the folder that holds that dive alone is no longer
+    // listed; one with other dives too (a Subsurface log of many) stays.
+    final from = [
+      for (final path in [first, second])
+        if (p.equals(p.dirname(path), folder) &&
+            _dives.where((dive) => dive.path == path).length == 1)
+          p.basename(path),
+    ];
+    try {
+      recordMerged(folder, p.basename(target), from);
+    } on FileSystemException catch (e) {
+      // The merged log is kept; its two logs stay listed beside it.
+      _setMessage('The merged dive is kept, but: ${e.message}');
+    }
+    return (name: p.basename(target), error: '');
+  }
+
+  // [path] with the extension of [like] (a name typed without one).
+  static String _withExtensionOf(String path, String like) {
+    final extension = p.extension(like);
+    return extension.isEmpty ||
+            p.extension(path).toLowerCase() == extension.toLowerCase()
+        ? path
+        : '$path$extension';
+  }
+
+  // The two dives' logs merged into [target], in their format; an error,
+  // or ''.
+  String _writeMerged(
+    String target,
+    DiveEntry first,
+    DiveEntry second,
+    bool closeGap,
+  ) {
+    try {
+      final firstBytes = File(first.path).readAsBytesSync();
+      final secondBytes = File(second.path).readAsBytesSync();
+      if (first.logFormat == 'fit') {
+        final merged = mergeFitDives(
+          firstBytes,
+          secondBytes,
+          closeGap: closeGap,
+          firstName: p.basename(first.path),
+          secondName: p.basename(second.path),
+        );
+        File(target).writeAsBytesSync(merged.bytes, flush: true);
+        return '';
+      }
+      // The dive in its log by its start as the log has it, not as set by
+      // hand (spec §10.153).
+      DateTime logged(DiveEntry entry, Uint8List bytes) {
+        final dives = parseLogFile(entry.path, bytes);
+        if (dives == null || entry.at >= dives.length) {
+          throw const FormatException('The dive is no longer in its log');
+        }
+        return dives[entry.at].startTime;
+      }
+
+      final text = mergeXmlDives(
+        first.logFormat!,
+        (bytes: firstBytes, start: logged(first, firstBytes)),
+        (bytes: secondBytes, start: logged(second, secondBytes)),
+        closeGap: closeGap,
+      );
+      File(target).writeAsStringSync(text, flush: true);
+    } on Object catch (e) {
+      return 'Could not merge the dives: ${_reason(e)}';
+    }
+    return '';
+  }
+
+  /// Selects the first dive of the log [name] in the list, if it is there.
+  void showLog(String name) {
+    final row = _dives.indexWhere((dive) => dive.logFilename == name);
+    if (row >= 0) {
+      _setCurrent(row);
+    }
   }
 
   @override

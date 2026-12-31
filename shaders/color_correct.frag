@@ -27,6 +27,9 @@ uniform float uCif;
 uniform float uVibrance;
 uniform float uContrast;
 uniform float uWaterHue;
+// The Color page's contrast by hand: a second curve after the profile's
+// (ColorProfile.adjustContrastCurve; 0 = none).
+uniform float uAdjustContrast;
 uniform sampler2D uImage;
 
 out vec4 fragColor;
@@ -102,6 +105,19 @@ vec3 look(vec3 lch) {
     float l = clamp(lch.x, 0.0, 1.0);
     lch.x = l + uContrast * (l * l * (3.0 - 2.0 * l) - l);
   }
+  if (uAdjustContrast != 0.0) {
+    // As adjustContrastCurved: a smoothstep with its middle at 0.6.
+    float l = clamp(lch.x, 0.0, 1.0);
+    float t = l < 0.6 ? 0.5 * l / 0.6 : 0.5 + 0.5 * (l - 0.6) / 0.4;
+    float s = t * t * (3.0 - 2.0 * t);
+    float curved = s < 0.5 ? s * 1.2 : 0.6 + (s - 0.5) * 0.8;
+    curved = l + uAdjustContrast * (curved - l);
+    lch.x = curved;
+    // The colour follows the lightness.
+    if (l > 0.0) {
+      lch.y = lch.y * (curved / l);
+    }
+  }
   if (uVibrance == 0.0) {
     return lch;
   }
@@ -165,7 +181,7 @@ void main() {
     hue += 1.0;
   }
   lch.z = hue;
-  if (uVibrance != 0.0 || uContrast != 0.0) {
+  if (uVibrance != 0.0 || uContrast != 0.0 || uAdjustContrast != 0.0) {
     lch = look(lch);
   }
   v = clamp(toRgb(lch), 0.0, 1.0);

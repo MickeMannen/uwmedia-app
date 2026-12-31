@@ -86,14 +86,30 @@ RawDeveloper libRawDeveloper(
   try {
     List<double>? gains;
     if (rawBalance) {
-      final looked = await develop(half: true);
-      if (looked == null) {
-        return null;
-      }
-      gains = await balanceGainsOfPicture(looked);
-      // No gains to set: the half-size picture is the preview's.
-      if (small && gains == null) {
-        return looked;
+      // The balance of a file looked at before is kept (the Review
+      // page's large picture after its small one, the run after the
+      // preview): one development in place of two (spec §10.282).
+      final stamp = _stampOf(path);
+      final kept = stamp == null ? null : _gainsKept[path];
+      if (kept != null && kept.$1 == stamp) {
+        gains = kept.$2;
+      } else {
+        final looked = await develop(half: true);
+        if (looked == null) {
+          return null;
+        }
+        gains = await balanceGainsOfPicture(looked);
+        if (stamp != null) {
+          _gainsKept.remove(path);
+          _gainsKept[path] = (stamp, gains);
+          while (_gainsKept.length > _gainsKeptMost) {
+            _gainsKept.remove(_gainsKept.keys.first);
+          }
+        }
+        // No gains to set: the half-size picture is the preview's.
+        if (small && gains == null) {
+          return looked;
+        }
       }
     }
     return await develop(half: small, gains: gains);
@@ -107,3 +123,22 @@ RawDeveloper libRawDeveloper(
     }
   }
 };
+
+// The balance's gains by file, with the file's size and time when they
+// were looked at (`null` gains: the camera's balance is kept).
+final _gainsKept = <String, (String, List<double>?)>{};
+const _gainsKeptMost = 2000;
+
+String? _stampOf(String path) {
+  try {
+    final stat = File(path).statSync();
+    return stat.type == FileSystemEntityType.notFound
+        ? null
+        : '${stat.size} ${stat.modified.microsecondsSinceEpoch}';
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// The kept balances forgotten (a test's own files).
+void libRawGainsForget() => _gainsKept.clear();

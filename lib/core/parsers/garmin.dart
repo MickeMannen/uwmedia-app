@@ -12,6 +12,7 @@ library;
 
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/deco/deco_engine.dart';
+import 'package:uwmedia_app/core/deco/deco_pass.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/util/py_parse.dart';
 import 'package:uwmedia_app/core/util/py_round.dart';
@@ -123,8 +124,15 @@ const double _degreesPerSemicircle = 180.0 / 2147483648;
 /// FIT logs the computer's own next stop but no ceiling, GF99 or SurfGF:
 /// they come from the same Bühlmann engine the other parsers use. On a
 /// rebreather's loop the setpoint through the diluent, otherwise every gas
-/// as open circuit (spec §10.13).
-void _addCeilings(List<Waypoint> waypoints, Iterable<_Gas> gasList) {
+/// as open circuit (spec §10.13). At the computer's own gradient factors
+/// when the log has them ([fileGf]), else the engine's 30/70; and the
+/// no-deco limit worked out when the log has none (spec §10.265).
+void _addCeilings(
+  List<Waypoint> waypoints,
+  Iterable<_Gas> gasList,
+  (double, double)? fileGf,
+) {
+  final withNdl = !waypoints.any((wp) => wp.ndl != null);
   final gases = [
     for (final g in gasList)
       if (g.enabled && g.o2 != 0)
@@ -135,22 +143,36 @@ void _addCeilings(List<Waypoint> waypoints, Iterable<_Gas> gasList) {
           pyMax(0.0, (1.4 / (g.o2 / 100.0) - 1.0) * 10.0),
         ),
   ];
-  final results = DiveDecompressor(simulationInterval: 10).processWaypoints([
-    for (final wp in waypoints)
-      DecoWaypoint(
-        divetime: wp.timeSinceStart,
-        // A record without a depth is at the surface here, as Python's 0.0.
-        depth: wp.depth ?? 0.0,
-        datetime: wp.timestamp,
-        setpoint: wp.setpoint,
-        diluentO2Percent: wp.diluentO2Percent,
-        diluentHePercent: wp.diluentHePercent,
-      ),
-  ], gases.isEmpty ? const [GasDefinition('AIR', 0.21, 0.0, 56.0)] : gases);
+  final decompressor = fileGf == null
+      ? DiveDecompressor(simulationInterval: 10)
+      : DiveDecompressor(
+          gfLow: fileGf.$1,
+          gfHigh: fileGf.$2,
+          simulationInterval: 10,
+        );
+  final results = decompressor.processWaypoints(
+    [
+      for (final wp in waypoints)
+        DecoWaypoint(
+          divetime: wp.timeSinceStart,
+          // A record without a depth is at the surface here, as Python's 0.0.
+          depth: wp.depth ?? 0.0,
+          datetime: wp.timestamp,
+          setpoint: wp.setpoint,
+          diluentO2Percent: wp.diluentO2Percent,
+          diluentHePercent: wp.diluentHePercent,
+        ),
+    ],
+    gases.isEmpty ? const [GasDefinition('AIR', 0.21, 0.0, 56.0)] : gases,
+    withNdl: withNdl,
+  );
   for (final wp in waypoints) {
     final res = results[wp.timeSinceStart];
     if (res != null) {
       wp.ceiling = res.ceilingMeters;
+      if (withNdl) {
+        wp.ndl = res.ndlSeconds;
+      }
       wp.gf ??= res.gfCurrent;
       wp.surfGf = res.surfGf;
     }
@@ -583,7 +605,12 @@ List<Dive> parseGarminMessages(
   if (waypoints.isEmpty) {
     return [];
   }
-  _addCeilings(waypoints, gasByIndex.values);
+  // The computer's gradient factors (`dive_settings`, percent).
+  final fileGf = parseGf(
+    _double(settings['gf_low']),
+    _double(settings['gf_high']),
+  );
+  _addCeilings(waypoints, gasByIndex.values, fileGf);
 
   return [
     Dive(
@@ -599,6 +626,8 @@ List<Dive> parseGarminMessages(
       endLatitude: degrees(session['end_position_lat']),
       endLongitude: degrees(session['end_position_long']),
       timezone: timezoneName(offsetMinutes),
+      gfLow: fileGf == null ? null : pyRound(fileGf.$1 * 100),
+      gfHigh: fileGf == null ? null : pyRound(fileGf.$2 * 100),
     ),
   ];
 }

@@ -132,9 +132,20 @@ List<(double, double)> doubtfulStretches(
   ];
 }
 
+/// The Smoothness a follow starts with (spec §10.123, §10.268).
+const followSmoothness = 0.6;
+
 /// The seconds a box's place is averaged over, to take the tracker's
-/// tremble out of the window's way.
-const followSteadySeconds = 0.5;
+/// tremble out of the window's way, for the page's Smoothness (0 to 1,
+/// spec §10.268): 0.3 s at 0, 0.8 s at the 0.6 it starts with, 1.5 s
+/// at 1, straight between. 0.8 s takes Android's tracker as calm as
+/// Vision was at the 0.5 s of before (2026-12-26, on L6a's clips).
+double followSteadySeconds([double smoothness = followSmoothness]) {
+  final s = smoothness.isNaN ? followSmoothness : smoothness.clamp(0.0, 1.0);
+  return s <= followSmoothness
+      ? 0.3 + (0.8 - 0.3) * s / followSmoothness
+      : 0.8 + (1.5 - 0.8) * (s - followSmoothness) / (1 - followSmoothness);
+}
 
 /// How far the window may be off the steadied way where keyframes are
 /// left out, as a share of the room it has to move in.
@@ -143,16 +154,17 @@ const followTolerance = 0.01;
 /// The keyframes that take a window of [windowWidth] by [windowHeight]
 /// (fractions of the picture) along with the subject of [boxes], its
 /// middle on the subject's as far as the picture's edges allow: each
-/// box's middle averaged over [followSteadySeconds], and of the places
-/// that gives only those kept that the way cannot do without (within
-/// [followTolerance]). Marked as not set by hand.
+/// box's middle averaged over [followSteadySeconds] of [smoothness], and
+/// of the places that gives only those kept that the way cannot do
+/// without (within [followTolerance]). Marked as not set by hand.
 List<CropKeyframe> followedKeyframes(
   List<TrackedBox> boxes, {
   required double windowWidth,
   required double windowHeight,
-  double steadySeconds = followSteadySeconds,
+  double smoothness = followSmoothness,
   double tolerance = followTolerance,
 }) {
+  final steadySeconds = followSteadySeconds(smoothness);
   if (boxes.isEmpty) {
     return const [];
   }
@@ -227,9 +239,10 @@ List<CropKeyframe> followedKeyframes(
 
 /// The [track] with its followed keyframes made again from what
 /// [followed] has, for a window of [windowWidth] by [windowHeight]
-/// (fractions of the picture): what a change of the window's shape or
-/// size asks for, so that the window stays on the subject (spec §10.123
-/// (c)). The keyframes set by hand stay, and so do followed ones outside
+/// (fractions of the picture), steadied by [smoothness]: what a change of
+/// the window's shape or size, or of the Smoothness, asks for, so that
+/// the window stays on the subject (spec §10.123 (c), §10.268). The
+/// keyframes set by hand stay, and so do followed ones outside
 /// what was followed; with [replaced], the followed ones and the
 /// corrections ([CropKeyframe.correction]) at the times it says go too:
 /// the subject followed again there.
@@ -238,6 +251,7 @@ CropTrack trackWithFollowed(
   Followed followed, {
   required double windowWidth,
   required double windowHeight,
+  double smoothness = followSmoothness,
   bool Function(double seconds)? replaced,
 }) {
   if (followed.isEmpty) {
@@ -261,6 +275,7 @@ CropTrack trackWithFollowed(
       followed.boxes,
       windowWidth: windowWidth,
       windowHeight: windowHeight,
+      smoothness: smoothness,
     ),
   ]);
 }

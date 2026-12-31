@@ -26,6 +26,7 @@ class PickMediaButton extends StatelessWidget {
     this.icon = Icons.photo_library_outlined,
     this.enabled = true,
     this.filled = true,
+    this.low = false,
   });
 
   final String label;
@@ -39,6 +40,10 @@ class PickMediaButton extends StatelessWidget {
 
   /// The page's main button; outlined otherwise.
   final bool filled;
+
+  /// A lower button, where the page has little height (a phone's Color
+  /// page held upright).
+  final bool low;
 
   @override
   Widget build(BuildContext context) => MenuAnchor(
@@ -65,7 +70,14 @@ class PickMediaButton extends StatelessWidget {
               onPressed: open,
             )
           : OutlinedButton.icon(
-              icon: Icon(icon),
+              style: low
+                  ? OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      minimumSize: const Size(0, 36),
+                    )
+                  : null,
+              icon: Icon(icon, size: low ? 18 : null),
               label: Text(label),
               onPressed: open,
             );

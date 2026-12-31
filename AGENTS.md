@@ -22,7 +22,8 @@ These rules apply to any coding agent working in this repo.
 - Never commit unless the owner asks for that specific commit. Exception
   (owner, 2026-11-12): on `v0.1`, a commit per round of work after
   the default suite passes, pushed to `gitea`; the same on `v0.2`
-  (owner, 2026-11-27) and on `v0.3` (owner, 2026-12-15).
+  (owner, 2026-11-27), on `v0.3` (owner, 2026-12-15) and on `v0.4`
+  (owner, 2026-12-21).
 - Never add dive-log files (FIT, UDDF, SSRF, XML or CSV exports) to git.
   They contain device serial numbers and personal IDs.
 - Never add photos or videos to git without the owner's review of each
@@ -38,7 +39,14 @@ These rules apply to any coding agent working in this repo.
   well; `v0.1` stays for fixes to the 0.1 releases. `v0.3` (branched
   from `v0.2` at 0.2.8, on 2026-12-14) is where the work of
   `docs/roadmap_v0.3.0.md` is done, on Gitea only; `v0.2` stays for
-  fixes to the 0.2 releases.
+  fixes to the 0.2 releases. `v0.4` (branched from `v0.3` at 0.3.5, on
+  2026-12-21) is where the work of `docs/roadmap_v0.4.0.md` is done, on
+  Gitea only; nothing of it goes on `v0.3` (owner), which is still
+  where the 0.3 releases are made. `v0.5` (branched from `v0.4` on
+  2026-12-31) is where the work of `docs/roadmap_v0.5.0.md` is done, on
+  Gitea only: species identification, which was taken out of `v0.4`
+  that day and does not go back there (owner). `v0.4` is where the 0.4
+  releases are made, the first of them 0.4.1.
 - `main` holds releases only, with a history of its own, the same on
   both remotes: it starts as one commit of the tree of the first release,
   and each release after it is one more commit whose tree is
@@ -61,6 +69,12 @@ These rules apply to any coding agent working in this repo.
   merge), and the branch is deleted.
 - The GitHub hold of 2026-10-17 was lifted on 2026-11-21 (owner); a
   push to GitHub still needs the owner's word each time.
+- The words of `docs/never_public.txt` (another app and its
+  investigation) are never sent to GitHub (owner, 2026-12-25): they
+  appear only in `docs/` and `spike/`, which `main` leaves out, and
+  never in the app, its tests, the changelog, this file, `.claude/`,
+  `main`'s commits, tags or release notes. The `/release` skill checks
+  the release tree against the list before the commit.
 
 ## Builds
 - Never put ffmpeg, ffprobe or exiftool (or their libraries) into a

@@ -38,6 +38,10 @@ void main() {
         ['blue_push', 'Blue Push', -0.4, 0.4, 0.0, false],
         // The black point's limit (spec §10.159).
         ['black_point_max', 'Black Point Max', 0.0, 1.0, 0.0, false],
+        // Open water let go (spec §10.271).
+        ['gw_open_water', 'Open Water', 0.0, 1.0, 0.0, false],
+        // The balance's spread limited (spec §10.272).
+        ['gw_max_spread', 'Balance Limit', 0.0, 4.0, 0.0, false],
       ],
     );
     expect(colorSliderScale, reference['slider_scale']);
@@ -58,6 +62,6 @@ void main() {
     final fromTable = ColorProfile.fromMap(values);
     const builtIn = ColorProfile();
     expect(fromTable.toMap(), builtIn.toMap());
-    expect(colorParamsByKey.length, 31);
+    expect(colorParamsByKey.length, 33);
   });
 }

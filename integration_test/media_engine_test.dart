@@ -378,10 +378,11 @@ void main() {
   ) async {
     // A yellow square going right, 180 pixels a second, on a 1280 by 720
     // clip of 5 s: TRACK_CLIP, made by ffmpeg (a 120 square overlaid at
-    // x = 100 + 180 t, y 300, on a noisy blue). Only the Apple engine
-    // follows.
+    // x = 100 + 180 t, y 300, on a noisy blue). The Apple engine follows
+    // with Vision, Android's with VitTrack (spec §10.267).
     const clip = String.fromEnvironment('TRACK_CLIP');
-    if (clip.isEmpty || !(Platform.isMacOS || Platform.isIOS)) {
+    if (clip.isEmpty ||
+        !(Platform.isMacOS || Platform.isIOS || Platform.isAndroid)) {
       return;
     }
     double expectedX(double t) => (100 + 180 * t + 60) / 1280;

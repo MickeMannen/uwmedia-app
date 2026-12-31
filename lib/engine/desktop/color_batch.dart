@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/core/color/auto_color.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/color_styles.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
 import 'package:uwmedia_app/core/engine/compare.dart';
 import 'package:uwmedia_app/core/engine/ffmpeg_commands.dart';
@@ -123,7 +124,67 @@ class ColorBatchSettings {
     this.parts = const {},
     this.compare,
     this.videoFormat = VideoFormat.hevc,
+    this.colorStyle,
+    this.colorStyleStrength = 1.0,
+    this.photoColors = const {},
+    this.photoCuts = const {},
   });
+
+  /// The photos with a part kept of their own (the Review page, spec
+  /// §10.281), by their source file; the others take the run's.
+  final Map<String, PictureCut> photoCuts;
+
+  /// The part kept of the photo [source]; `null` for the whole photo.
+  PictureCut? photoCutOf(String source) {
+    final cut = photoCuts[source] ?? outputSize?.pictureCut;
+    return cut != null && cut.cuts ? cut : null;
+  }
+
+  /// The style laid over a photo's correction (spec §10.261), by
+  /// [colorStyleStrength]; `null` for none. Videos have none.
+  final String? colorStyle;
+  final double colorStyleStrength;
+
+  /// The photos with a colour of their own (the Review page, spec
+  /// §10.261), by their source file; the others take the run's.
+  final Map<String, PhotoColor> photoColors;
+
+  /// The settings [source] is written with: the run's, or for a photo
+  /// with a colour of its own that colour (its profile, Auto and style).
+  ColorBatchSettings forFile(String source) {
+    final own = photoColors[source];
+    if (own == null) {
+      return this;
+    }
+    return ColorBatchSettings(
+      source: this.source,
+      output: output,
+      sourceFiles: sourceFiles,
+      logsDir: logsDir,
+      keptLogsDir: keptLogsDir,
+      colorProfileName: own.profile == null ? null : own.profileName,
+      colorProfile: own.profile,
+      autoColor: own.auto,
+      overlays: overlays,
+      filenameFormat: filenameFormat,
+      noOverwrite: noOverwrite,
+      hwAccel: hwAccel,
+      mediaShiftSeconds: mediaShiftSeconds,
+      watermarks: watermarks,
+      outputSize: outputSize,
+      parts: parts,
+      compare: compare,
+      videoFormat: videoFormat,
+      colorStyle: own.style,
+      colorStyleStrength: own.styleStrength,
+      photoCuts: photoCuts,
+    );
+  }
+
+  /// The style of a photo written with these settings; `null` for none
+  /// and without the correction.
+  ColorStyle? get photoStyle =>
+      colorCorrect ? colorStyleNamed(colorStyle) : null;
 
   /// What the videos are written as (spec §10.169); a copy for sharing
   /// is H.264 whatever this says.
@@ -194,6 +255,25 @@ class ColorBatchSettings {
     color: colorProfile == null ? null : colorProfileName ?? 'default',
     noOverwrite: noOverwrite,
   );
+}
+
+/// The colour of one photo, chosen for it alone (spec §10.261): the
+/// profile's name and values (`null` values for no correction), whether
+/// it is "Auto", and the style laid over it.
+class PhotoColor {
+  const PhotoColor({
+    required this.profileName,
+    required this.profile,
+    this.auto = false,
+    this.style,
+    this.styleStrength = 1.0,
+  });
+
+  final String profileName;
+  final ColorProfile? profile;
+  final bool auto;
+  final String? style;
+  final double styleStrength;
 }
 
 /// How one file ended.
@@ -596,7 +676,8 @@ class ColorBatch {
           outputDir: outputDir,
           sourceIsFolder: sourceIsFolder,
           forcedFilename: forcedFilename,
-          settings: settings,
+          // A photo with a colour of its own is written with it.
+          settings: settings.forFile(file),
           manager: manager,
           layers: layers,
           unique: unique,
@@ -729,10 +810,8 @@ class ColorBatch {
     final naming = settings.naming;
     var size = isVideoPath(source) ? settings.outputSize : null;
     // A photo keeps its size and takes only the window (spec §10.77).
-    final cutOfRun = settings.outputSize?.pictureCut;
-    final photoCut = !isVideoPath(source) && cutOfRun != null && cutOfRun.cuts
-        ? cutOfRun
-        : null;
+    // Its own where the Review page gave it one (spec §10.281).
+    final photoCut = isVideoPath(source) ? null : settings.photoCutOf(source);
     if (size != null) {
       // A size that leaves this video as it is (a resolution it does not
       // reach) is no size: the file takes the run's usual way.
@@ -1151,6 +1230,8 @@ class ColorBatch {
               units: units,
               autoColor: auto,
               onAutoColor: autoChosen,
+              style: settings.photoStyle,
+              styleStrength: settings.colorStyleStrength,
             ).pair(
               await photoBytes(source),
               layers: drawn,
@@ -1211,6 +1292,8 @@ class ColorBatch {
                 units: units,
                 autoColor: auto,
                 onAutoColor: autoChosen,
+                style: settings.photoStyle,
+                styleStrength: settings.colorStyleStrength,
               ).processFile(
                 source,
                 targetPath,
@@ -1240,13 +1323,13 @@ class ColorBatch {
         await _copyMetadata(source, targetPath, listener);
       }
     } on RunStopped {
-      begun.remove();
+      await begun.remove();
       rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped) {
-      begun.remove();
+      await begun.remove();
       throw const RunStopped();
     }
     return (file: name, status: FileStatus.done, error: null, path: targetPath);

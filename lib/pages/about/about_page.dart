@@ -73,7 +73,8 @@ String diveComputerLibraryLine() {
   return 'libdivecomputer$version (LGPL 2.1 or later) reads the dive '
       'computers. It is a separate library beside the app, built from '
       'its unchanged source, which is in UWMedia\'s source under '
-      'third_party/libdivecomputer; the app\'s own MIT licence is not '
+      'third_party/libdivecomputer; the app\'s own licence (Apache 2.0) is '
+      'not '
       'affected.';
 }
 
@@ -92,20 +93,49 @@ void registerDiveComputerLicense() {
 
 bool _diveComputerRegistered = false;
 
-/// The app's own licence, `LICENSE` at the repo's root, bundled as an
-/// asset (pubspec.yaml).
-const appLicense = 'LICENSE';
+/// The tracker that follows a subject on Android (spec §10.267): VitTrack's
+/// model from OpenCV's model zoo (Apache 2.0) on ONNX Runtime (MIT).
+const trackerLicenses = {
+  'VitTrack (OpenCV model zoo)': 'VITTRACK_LICENSE.txt',
+  'ONNX Runtime': 'ONNXRUNTIME_LICENSE.txt',
+};
 
-/// UWMedia's own MIT licence in Flutter's licence list, once.
+/// The Android tracker's licences in Flutter's licence list, once: for
+/// the Android build, which has them inside.
+void registerTrackerLicenses() {
+  if (_trackerRegistered) {
+    return;
+  }
+  _trackerRegistered = true;
+  LicenseRegistry.addLicense(() async* {
+    for (final MapEntry(key: name, value: file) in trackerLicenses.entries) {
+      yield LicenseEntryWithLineBreaks([
+        name,
+      ], await rootBundle.loadString('assets/licenses/$file'));
+    }
+  });
+}
+
+bool _trackerRegistered = false;
+
+/// The app's own licence, `LICENSE` at the repo's root, bundled as an
+/// asset (pubspec.yaml), and its `NOTICE`, shown before it.
+const appLicense = 'LICENSE';
+const appNotice = 'NOTICE';
+
+/// UWMedia's own licence (Apache 2.0, spec §10.269) in Flutter's licence
+/// list, once.
 void registerAppLicense() {
   if (_appRegistered) {
     return;
   }
   _appRegistered = true;
   LicenseRegistry.addLicense(() async* {
-    yield LicenseEntryWithLineBreaks([
-      'UWMedia',
-    ], await rootBundle.loadString(appLicense));
+    yield LicenseEntryWithLineBreaks(
+      ['UWMedia'],
+      '${await rootBundle.loadString(appNotice)}\n'
+      '${await rootBundle.loadString(appLicense)}',
+    );
   });
 }
 
@@ -201,7 +231,13 @@ UpdateNote updateNote(String? latest, String current) {
   if (latest == null || latest.isEmpty) {
     return (text: 'No releases found on GitHub yet.', color: _muted);
   }
-  if (isNewer(versionParts(latest), versionParts(current))) {
+  final released = versionParts(latest);
+  final mine = versionParts(current);
+  // A development build ("0.4.0-dev.58 (1ca5f5e)") comes before the
+  // release it leads to: that release is news too (spec §10.274).
+  final dev = current.contains('-dev');
+  if (isNewer(released, mine) ||
+      (dev && !isNewer(mine, released) && released.isNotEmpty)) {
     return (
       text: 'A new version is available: $latest (you have $current)',
       color: const Color(0xFFF59E0B),
@@ -288,9 +324,16 @@ class _AboutPageState extends State<AboutPage> {
     registerAppLicense();
     registerFontLicenses();
     registerDiveComputerLicense();
+    if (widget.services.capabilities.bundledTracker) {
+      registerTrackerLicenses();
+    }
     if (widget.version != null) {
       _version = widget.version!;
       _build = widget.build ?? '';
+    } else if (devVersion.isNotEmpty) {
+      // A development build: its own version, which names its commit
+      // (spec §10.274).
+      _version = devVersion;
     } else {
       PackageInfo.fromPlatform()
           .then((info) {
@@ -518,10 +561,14 @@ class _AboutPageState extends State<AboutPage> {
       const SectionCard(
         title: 'License',
         children: [
-          Text('MIT License', style: TextStyle(fontWeight: FontWeight.bold)),
           Text(
-            'Copyright (c) 2025 $authorName. The full text is under '
-            'UWMedia in "Open-source licenses" below.',
+            'Apache License 2.0',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          Text(
+            'Copyright (c) 2025-2026 $authorName. The full text is under '
+            'UWMedia in "Open-source licenses" below. Versions up to 0.3 '
+            'were released under the MIT License.',
           ),
         ],
       ),
@@ -531,7 +578,7 @@ class _AboutPageState extends State<AboutPage> {
           if (_usesTools) ...[
             const MutedText(
               'UWMedia invokes these as separate external programs, not '
-              "linked libraries - this does not affect UWMedia's own MIT "
+              'linked libraries - this does not affect UWMedia\'s own '
               'license above.',
             ),
             for (final line in _tools.values) Text(line),

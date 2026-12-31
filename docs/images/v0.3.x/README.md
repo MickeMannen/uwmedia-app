@@ -1,7 +1,7 @@
 # Images of the 0.3.x releases
 
 Made on 2026-12-19 (app 0.3.4) from the stores' screenshots
-(`../store_content/shots/`, local only), scaled down, as JPEG, with
+(`../../store/v0.3/shots/`, local only), scaled down, as JPEG, with
 no metadata but the Mac's colour profile.
 
 ## The GitHub README (in git)

@@ -6,6 +6,8 @@ default:
   blue_scale: 0.6
   black_point_cutoff: 0.001
   black_point_max: 0.3
+  gw_open_water: 1.0
+  gw_max_spread: 2.0
   gw_mask_mult: 1.5
   gw_mask_fallback: 0.2
   gw_blur_radius: 9
@@ -26,36 +28,6 @@ default:
   bh_fallback: 0.67
   sharpness: 0.47
   darkness: -0.26
-vivid:
-  cifval: 1.0
-  red_threshold: 0.45
-  red_scale: 0.55
-  blue_threshold: 0.3
-  blue_scale: 0.6
-  black_point_cutoff: 0.001
-  black_point_max: 0.3
-  gw_mask_mult: 1.5
-  gw_mask_fallback: 0.2
-  gw_blur_radius: 9
-  gw_blur_sigma: 1.8
-  gw_isolation_threshold: 0.07
-  gw_isolation_min_sum: 100.0
-  dehaze_sat_cutoff: 0.1
-  dehaze_sat_scale: 0.75
-  dehaze_min: 0.81
-  dehaze_max: 1.0
-  exposure_cdf_cutoff: 0.01
-  exposure_numerator: 0.5
-  exposure_min: 1.0
-  exposure_max: 2.0
-  bh_min_idx: 155
-  bh_max_idx: 218
-  bh_decay: 0.85
-  bh_fallback: 0.67
-  sharpness: 0.47
-  darkness: -0.26
-  vibrance: 1.0
-  contrast: 0.3
 punchy:
   cifval: 1.0
   red_threshold: 0.25
@@ -64,6 +36,8 @@ punchy:
   blue_scale: 0.6
   black_point_cutoff: 0.001
   black_point_max: 0.3
+  gw_open_water: 1.0
+  gw_max_spread: 2.0
   gw_mask_mult: 1.5
   gw_mask_fallback: 0.2
   gw_blur_radius: 9
@@ -85,4 +59,70 @@ punchy:
   sharpness: 0.47
   darkness: -0.26
   vibrance: 0.7
+  contrast: 0.3
+warm:
+  cifval: 1.0
+  red_threshold: 0.3
+  red_scale: 0.2
+  blue_threshold: 0.3
+  blue_scale: 0.6
+  black_point_cutoff: 0.001
+  black_point_max: 0.3
+  gw_open_water: 1.0
+  gw_max_spread: 2.0
+  gw_mask_mult: 1.5
+  gw_mask_fallback: 0.2
+  gw_blur_radius: 9
+  gw_blur_sigma: 1.8
+  gw_isolation_threshold: 0.07
+  gw_isolation_min_sum: 100.0
+  dehaze_sat_cutoff: 0.1
+  dehaze_sat_scale: 0.75
+  dehaze_min: 0.81
+  dehaze_max: 1.0
+  exposure_cdf_cutoff: 0.01
+  exposure_numerator: 0.5
+  exposure_min: 1.0
+  exposure_max: 2.0
+  bh_min_idx: 155
+  bh_max_idx: 218
+  bh_decay: 0.85
+  bh_fallback: 0.67
+  sharpness: 0.47
+  darkness: -0.26
+  vibrance: 0.5
+  contrast: 0.15
+  red_push: 0.12
+  blue_push: -0.12
+vivid:
+  cifval: 1.0
+  red_threshold: 0.25
+  red_scale: 0.15
+  blue_threshold: 0.3
+  blue_scale: 0.6
+  black_point_cutoff: 0.001
+  black_point_max: 0.3
+  gw_open_water: 1.0
+  gw_max_spread: 2.0
+  gw_mask_mult: 1.5
+  gw_mask_fallback: 0.2
+  gw_blur_radius: 9
+  gw_blur_sigma: 1.8
+  gw_isolation_threshold: 0.07
+  gw_isolation_min_sum: 100.0
+  dehaze_sat_cutoff: 0.1
+  dehaze_sat_scale: 0.75
+  dehaze_min: 0.81
+  dehaze_max: 1.0
+  exposure_cdf_cutoff: 0.01
+  exposure_numerator: 0.5
+  exposure_min: 1.0
+  exposure_max: 2.0
+  bh_min_idx: 155
+  bh_max_idx: 218
+  bh_decay: 0.85
+  bh_fallback: 0.67
+  sharpness: 0.47
+  darkness: -0.26
+  vibrance: 1.0
   contrast: 0.3

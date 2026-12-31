@@ -95,6 +95,7 @@ class EncodeJob {
     this.toneMap = false,
     this.part,
     this.compare,
+    this.sharpen = 0.0,
   });
 
   /// A comparison (spec §10.94): the picture files of its mask (white
@@ -147,6 +148,11 @@ class EncodeJob {
   final double lutFade;
   final List<OverlayLayer> layers;
 
+  /// How much the picture is sharpened after [luts] and before the
+  /// [layers] (spec §10.273): the unsharp mask's amount with a blur of
+  /// sigma 1, 0 for none. With a [compare], the corrected side.
+  final double sharpen;
+
   /// The source's HDR seen by the probe. The engine turns an HDR source
   /// to SDR whenever a LUT or an overlay is applied; this records it.
   final bool toneMap;
@@ -179,6 +185,7 @@ class EncodeJob {
     },
     'lutSize': lutSize,
     'lutFade': lutFade,
+    if (sharpen > 0.0) 'sharpen': sharpen,
     'luts': [
       for (final lut in luts) {'seconds': lut.seconds, 'lut': lut.lut},
     ],

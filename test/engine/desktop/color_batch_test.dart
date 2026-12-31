@@ -310,6 +310,46 @@ void main() {
         AppLog.instance = null;
         expect(File(p.join(autoOut.path, 'Fish.jpg')).existsSync(), isTrue);
 
+        // --- a photo's own colour: its style written (spec §10.261) ------
+        final punchy = ColorProfile.fromMap(
+          profiles['punchy']!.cast<String, dynamic>(),
+        );
+        final styledOut = dir('styled');
+        final styled = await batch.run(
+          ColorBatchSettings(
+            source: '',
+            sourceFiles: [photo, clip],
+            output: styledOut.path,
+            colorProfileName: 'punchy',
+            colorProfile: punchy,
+            hwAccel: false,
+            photoColors: {
+              photo: PhotoColor(
+                profileName: 'punchy',
+                profile: punchy,
+                style: 'Black & white',
+              ),
+            },
+          ),
+          Heard(),
+        );
+        expect(styled.map((r) => r.status), everyElement(FileStatus.done));
+        final styledCodec = await ui.instantiateImageCodec(
+          File(p.join(styledOut.path, 'Fish.jpg')).readAsBytesSync(),
+        );
+        final styledImage = (await styledCodec.getNextFrame()).image;
+        final grey = (await styledImage.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        ))!.buffer.asUint8List();
+        styledImage.dispose();
+        var colour = 0;
+        for (var i = 0; i < grey.length; i += 4) {
+          colour +=
+              (grey[i] - grey[i + 1]).abs() + (grey[i + 1] - grey[i + 2]).abs();
+        }
+        // Black and white, to within the JPEG's own steps.
+        expect(colour / (grey.length / 4), lessThan(3));
+
         // --- nothing asked: a copy under the date's name ------------------
         final copies = dir('copies');
         final copied = await batch.run(

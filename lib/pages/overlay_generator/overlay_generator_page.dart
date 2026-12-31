@@ -33,6 +33,7 @@ import 'package:uwmedia_app/pages/shared/overlay_transparency_chip.dart';
 import 'package:uwmedia_app/pages/shared/photos.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/pages/shared/save_to.dart';
+import 'package:uwmedia_app/pages/shared/subsurface_offer.dart';
 import 'package:uwmedia_app/pages/shared/template_picker.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
 
@@ -549,6 +550,11 @@ class _OverlayGeneratorPageState extends State<OverlayGeneratorPage> {
           matches: c.garminMatches,
           enabled: !c.isRunning,
           onKey: (set) => c.datesWithoutLogs = set,
+        ),
+        SubsurfaceMissingOffer(
+          services: widget.services,
+          matches: c.garminMatches,
+          enabled: !c.isRunning,
         ),
         DiveLogsLink(
           services: widget.services,

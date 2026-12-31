@@ -93,12 +93,21 @@ void _expectMatchesPython(
     expect([
       for (final wp in dive.waypoints) wp.gasmix,
     ], want.remove('gasmixes'));
+    // Spec §10.265: the ceiling at the log's own gradient factors;
+    // the no-deco limit worked out for a log without one is left out by
+    // the helper; checked in
+    // test/core/deco/ndl_and_gf_test.dart.
+    final ownGf = dive.gfHigh != null;
     expectDiveMatchesPython(
       dive,
       want,
       reason: 'dive $i',
-      ignoreDiveFields: ignoreDiveFields,
+      ignoreDiveFields: {
+        ...ignoreDiveFields,
+        if (ownGf) ...{'gf_low', 'gf_high'},
+      },
       nullWherePythonHasZero: zeroDefaults,
+      ignoreWaypointFields: {if (ownGf) 'ceiling'},
     );
   }
 }

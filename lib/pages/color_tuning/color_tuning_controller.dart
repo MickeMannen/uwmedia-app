@@ -332,7 +332,7 @@ class ColorTuningController extends ChangeNotifier {
             final shader = await _shader();
             image = shader == null
                 ? await _imageOf(await _correct((profile, original)))
-                : shader.apply(
+                : await shader.apply(
                     source,
                     profile,
                     await compute(sampleFilter, (profile, original)),

@@ -9,9 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
-import 'package:uwmedia_app/core/pages/log_viewer.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
-import 'package:uwmedia_app/pages/log_viewer/dive_charts.dart';
+import 'package:uwmedia_app/pages/log_viewer/dive_view.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_controller.dart';
 import 'package:uwmedia_app/pages/shared/place_menu.dart';
 import 'package:uwmedia_app/widgets/section_card.dart';
@@ -57,8 +56,16 @@ class SystemLogViewerDialogs implements LogViewerDialogs {
         initialDirectory: p.dirname(suggested),
         suggestedName: p.basename(suggested),
         confirmButtonText: 'Save',
-        acceptedTypeGroups: const [
-          fs.XTypeGroup(label: 'Garmin FIT', extensions: ['fit']),
+        // The log's own format (spec §10.266).
+        acceptedTypeGroups: [
+          switch (p.extension(suggested).toLowerCase()) {
+            '.uddf' => const fs.XTypeGroup(label: 'UDDF', extensions: ['uddf']),
+            '.ssrf' || '.xml' => fs.XTypeGroup(
+              label: 'Subsurface',
+              extensions: [p.extension(suggested).substring(1)],
+            ),
+            _ => const fs.XTypeGroup(label: 'Garmin FIT', extensions: ['fit']),
+          },
         ],
       ))?.path;
 }
@@ -94,12 +101,44 @@ class _LogViewerPageState extends State<LogViewerPage> {
   final _filter = TextEditingController();
   bool samplesOpen = false;
 
+  // The list folded by month, as the Dive Logs page's (owner on the Mac,
+  // 2026-12-26; spec §10.277): the months opened or closed by hand, and
+  // the dive whose month was last opened for it.
+  final _monthOpen = <String, bool>{};
+  int _openedFor = -1;
+
   void _unitsChanged() => controller.unitsChanged();
+
+  // The list is the logs kept in the app (the Dive Logs page) until a
+  // file or a folder is opened, which is then shown alone (owner on the
+  // Mac, 2026-12-27; spec §10.278).
+  bool _showsImported = true;
+
+  // The kept logs changed while they are the list: read again.
+  void _keptChanged() {
+    if (_showsImported) {
+      _again = true;
+      _readAgain();
+    }
+  }
+
+  // A read that was asked for while another went on.
+  bool _again = false;
+
+  void _readAgain() {
+    if (_again && !controller.busy && mounted) {
+      _again = false;
+      _openImported();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     widget.services.unitsRevision.addListener(_unitsChanged);
+    widget.services.keptLogsRevision.addListener(_keptChanged);
+    controller.addListener(_readAgain);
+    _openImported();
     // The field follows the controller when it resets the filter (another
     // dive selected); while the user types they are the same already.
     controller.addListener(() {
@@ -112,6 +151,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
   @override
   void dispose() {
     widget.services.unitsRevision.removeListener(_unitsChanged);
+    widget.services.keptLogsRevision.removeListener(_keptChanged);
     controller.dispose();
     _listFocus.dispose();
     _filter.dispose();
@@ -120,23 +160,34 @@ class _LogViewerPageState extends State<LogViewerPage> {
 
   Future<void> _openFiles() async {
     final paths = await widget.dialogs.openFiles(controller.dialogFolder);
-    if (mounted) {
-      await controller.addFiles(paths);
+    if (mounted && paths.isNotEmpty) {
+      _showsImported = false;
+      await controller.addFiles(paths, only: true);
     }
   }
 
   Future<void> _openFolder() async {
     final folder = await widget.dialogs.openFolder(controller.dialogFolder);
     if (folder != null && mounted) {
-      await controller.addFolder(folder);
+      _showsImported = false;
+      await controller.addFolder(folder, only: true);
     }
   }
 
   // The logs kept in the app (the Dive Logs page).
-  Future<void> _openImported() => controller.addFolder(
-    widget.services.logStore.folder.path,
-    remember: false,
-  );
+  Future<void> _openImported() async {
+    _showsImported = true;
+    final store = widget.services.logStore;
+    if (store.files().isEmpty) {
+      // None kept (yet, or any more): an empty list, and the page's
+      // words on how to get one.
+      if (controller.diveCount > 0) {
+        controller.clear();
+      }
+      return;
+    }
+    await controller.addFolder(store.folder.path, remember: false, only: true);
+  }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -185,8 +236,8 @@ class _LogViewerPageState extends State<LogViewerPage> {
                   'Garmin .fit, UDDF, Subsurface (.ssrf/.xml/.csv) and '
                   'Shearwater Cloud (.xml/.csv) and Suunto app (.json) logs; '
                   'several files at once, every log of a folder, or the '
-                  'logs imported on the Dive Logs page. The dives are added '
-                  'to the list.',
+                  'logs imported on the Dive Logs page. What is opened is '
+                  'shown in place of the list.',
               child: PlaceMenuButton(
                 label: openLogsLabel,
                 icon: Icons.scuba_diving_outlined,
@@ -210,25 +261,22 @@ class _LogViewerPageState extends State<LogViewerPage> {
                 ],
               ),
             ),
-            Expanded(
-              child: Text(
-                c.files.join(', '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: mutedText, fontSize: 12),
-              ),
-            ),
           ],
         ),
-        if (c.diveCount == 0)
+        if (c.diveCount == 0 && !c.busy)
           const MutedText(
-            'Open dive logs to see them the way UWMedia reads them - to check '
-            'what an overlay will show before rendering. Open adds to the '
-            'list; Remove takes a dive off it. The files themselves are never '
-            'changed; Adjust time saves a corrected copy of a Garmin log.',
+            'The logs imported on the Dive Logs page are shown here, the way '
+            'UWMedia reads them - to check what an overlay will show before '
+            'rendering. None is imported yet: import some there, or open a '
+            'log file or a folder here, which is then shown alone. The files '
+            'themselves are never changed; Adjust time saves a corrected '
+            'copy of a Garmin log.',
           ),
         if (c.busy) const LinearProgressIndicator(),
-        if (c.message.isNotEmpty) MutedText(c.message),
+        // Not how many dives a read gave: the list says that (owner on
+        // the Mac, 2026-12-27; spec §10.278).
+        if (c.message.isNotEmpty && c.message != c.readSummary)
+          MutedText(c.message),
         for (final warning in c.warnings)
           Text(
             '⚠ $warning',
@@ -309,48 +357,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
                   child: Focus(
                     focusNode: _listFocus,
                     onKeyEvent: _onKey,
-                    child: ListView.builder(
-                      itemCount: c.rows.length,
-                      itemExtent: 28,
-                      itemBuilder: (context, i) {
-                        final row = c.rows[i];
-                        final current = i == c.currentRow;
-                        return GestureDetector(
-                          onTap: () {
-                            _listFocus.requestFocus();
-                            c.select(i);
-                          },
-                          child: ColoredBox(
-                            color: current
-                                ? const Color(0x4700A6ED)
-                                : i.isOdd
-                                ? const Color(0xFF1A1A1A)
-                                : const Color(0xFF202020),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                              ),
-                              child: Row(
-                                spacing: 8,
-                                children: [
-                                  _cell(row.date, 78),
-                                  _cell(row.time, 40),
-                                  _cell(row.maxDepth, 54),
-                                  _cell(row.duration, 70),
-                                  Expanded(
-                                    child: _cell(
-                                      row.file,
-                                      100,
-                                      color: mutedText,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                    child: _foldedList(),
                   ),
                 ),
               ),
@@ -367,87 +374,113 @@ class _LogViewerPageState extends State<LogViewerPage> {
     );
   }
 
-  Widget _field(String label, String value, {double width = 150}) =>
-      value.isEmpty
-      ? const SizedBox.shrink()
-      : SizedBox(
-          width: width,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 1,
-            children: [
-              MutedText(label, size: 11),
-              SelectableText(
-                value,
-                style: const TextStyle(color: _textColor, fontSize: 13),
+  // The dives under their months, newest first as the list is: the first
+  // month open, and the one of the dive selected; the others one line.
+  Widget _foldedList() {
+    final c = controller;
+    final months = <String, List<int>>{};
+    for (final (i, row) in c.rows.indexed) {
+      (months[row.month] ??= []).add(i);
+    }
+    // A dive selected (a log opened, an arrow key) has its month opened
+    // once; closed by hand after that, it stays closed.
+    if (c.currentRow != _openedFor) {
+      _openedFor = c.currentRow;
+      if (c.currentRow >= 0 && c.currentRow < c.rows.length) {
+        _monthOpen[c.rows[c.currentRow].month] = true;
+      }
+    }
+    final first = months.keys.firstOrNull;
+    bool open(String month) => _monthOpen[month] ?? month == first;
+    // A month's line, or a dive's row in the list.
+    final lines = <(String?, int)>[
+      for (final MapEntry(key: month, value: dives) in months.entries) ...[
+        (month, dives.length),
+        if (open(month))
+          for (final i in dives) (null, i),
+      ],
+    ];
+    return ListView.builder(
+      itemCount: lines.length,
+      itemExtent: 28,
+      itemBuilder: (context, at) {
+        final (month, i) = lines[at];
+        if (month != null) {
+          return _monthLine(month, i, open: open(month));
+        }
+        final row = c.rows[i];
+        final current = i == c.currentRow;
+        return GestureDetector(
+          onTap: () {
+            _listFocus.requestFocus();
+            c.select(i);
+          },
+          child: ColoredBox(
+            color: current
+                ? const Color(0x4700A6ED)
+                : i.isOdd
+                ? const Color(0xFF1A1A1A)
+                : const Color(0xFF202020),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                spacing: 8,
+                children: [
+                  _cell(row.date, 78),
+                  _cell(row.time, 40),
+                  _cell(row.maxDepth, 54),
+                  _cell(row.duration, 70),
+                  Expanded(child: _cell(row.file, 100, color: mutedText)),
+                ],
               ),
-            ],
+            ),
           ),
         );
-
-  Widget _tanks(DiveDetails d) {
-    if (d.tanks.isEmpty) {
-      return const Text(
-        'No tank data in this dive',
-        style: TextStyle(color: _textColor, fontSize: 12),
-      );
-    }
-    Widget line(List<(String, double, bool)> cells, {bool head = false}) => Row(
-      spacing: 8,
-      children: [
-        for (final (text, width, selectable) in cells)
-          SizedBox(
-            width: width,
-            child: selectable && !head
-                ? SelectableText(
-                    text,
-                    maxLines: 1,
-                    style: const TextStyle(color: _textColor, fontSize: 12),
-                  )
-                : Text(
-                    text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: head ? mutedText : _textColor,
-                      fontSize: head ? 11 : 12,
-                    ),
-                  ),
-          ),
-      ],
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 4,
-      children: [
-        line(head: true, [
-          ('#', 20, false),
-          ('Sensor', 80, false),
-          ('Serial', 95, false),
-          ('Name', 90, false),
-          ('Mix', 70, false),
-          ('Start', 65, false),
-          ('End', 65, false),
-        ]),
-        for (final t in d.tanks)
-          line([
-            ('${t.index}', 20, false),
-            (t.key, 80, true),
-            (t.serial, 95, true),
-            (t.name, 90, false),
-            (t.mix, 70, false),
-            (t.startPressure, 65, false),
-            (t.endPressure, 65, false),
-          ]),
-        const Text(
-          'Select a sensor or serial and copy it (Cmd/Ctrl+C) to give it a '
-          'friendly name under Settings → Sensor names; overlays then show '
-          'that name.',
-          style: TextStyle(color: Color(0xFF808080), fontSize: 10),
-        ),
-      ],
+      },
     );
   }
+
+  Widget _monthLine(String month, int dives, {required bool open}) =>
+      GestureDetector(
+        key: ValueKey('month $month'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _monthOpen[month] = !open),
+        child: ColoredBox(
+          color: const Color(0xFF2A2A2A),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              spacing: 4,
+              children: [
+                Icon(
+                  open ? Icons.expand_more : Icons.chevron_right,
+                  size: 18,
+                  color: mutedText,
+                ),
+                Expanded(
+                  child: Text(
+                    month,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _textColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Text(
+                    '$dives dive${dives == 1 ? '' : 's'}',
+                    style: const TextStyle(color: mutedText, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 
   Widget _diveCard() {
     final c = controller;
@@ -482,8 +515,9 @@ class _LogViewerPageState extends State<LogViewerPage> {
                 c.canMerge
                     ? 'For a dive the computer split in two: join this dive '
                           'with the next one in the list into a single log'
-                    : 'Garmin FIT logs only, and a later FIT dive that starts '
-                          "within 2 hours of this one's end must be in the list",
+                    : 'Garmin FIT, UDDF and Subsurface logs, when a later '
+                          'dive of the same computer and format starts within '
+                          "2 hours of this one's end in the list",
               ),
             ],
           ],
@@ -499,60 +533,7 @@ class _LogViewerPageState extends State<LogViewerPage> {
             fontSize: 14,
           ),
         ),
-        if (d != null) ...[
-          MutedText(
-            d.file + (d.format.isEmpty ? '' : ' · ${d.format}'),
-            size: 11,
-          ),
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            children: [
-              _field('Start', d.start),
-              _field('End', d.end),
-              _field('Time zone', d.timezone),
-              _field('Duration', d.duration),
-              _field('Max depth', d.maxDepth),
-              _field('Avg depth', d.avgDepth),
-              _field('Water temp (min)', d.tempMin),
-              _field('Water temp (max)', d.tempMax),
-              _field('Dive computer', d.device, width: 316),
-              _field('Latitude', d.lat),
-              _field('Longitude', d.lng),
-              _field('Exit latitude', d.exitLat),
-              _field('Exit longitude', d.exitLng),
-              _field('Rebreather', d.rebreather, width: 316),
-            ],
-          ),
-          const MutedText('Tanks / sensors', size: 11),
-          _tanks(d),
-          ProfileChart(
-            samples: d.samples,
-            depthUnit: d.depthUnit,
-            showCeiling: d.hasCeiling,
-          ),
-          Po2Chart(samples: d.po2Samples),
-          MutedText(
-            d.sampleCount > 0
-                ? '${d.sampleCount} samples'
-                      '${d.channels.isEmpty ? '' : ' · logged: ${d.channels.join(', ')}'}'
-                : 'No dive profile in the log',
-            size: 11,
-          ),
-          if (d.events.isNotEmpty) ...[
-            const MutedText('Events', size: 11),
-            for (final line in d.events)
-              Text(
-                line,
-                style: const TextStyle(
-                  color: _textColor,
-                  fontSize: 11,
-                  fontFamily: 'monospace',
-                  fontFamilyFallback: ['Menlo', 'Consolas'],
-                ),
-              ),
-          ],
-        ],
+        if (d != null) DiveView(details: d),
       ],
     );
   }
@@ -669,8 +650,9 @@ class _LogViewerPageState extends State<LogViewerPage> {
     final c = controller;
     await showDialog<void>(
       context: context,
-      builder: (context) => _MergeDialog(
+      builder: (context) => MergeDialog(
         candidates: c.mergeCandidateLabels,
+        garmin: c.mergeFormat == 'fit',
         save: (index, closeGap) =>
             c.mergeDives(index, closeGap, widget.dialogs.save),
       ),
@@ -835,17 +817,29 @@ class _AdjustDialogState extends State<_AdjustDialog> {
   );
 }
 
-class _MergeDialog extends StatefulWidget {
-  const _MergeDialog({required this.candidates, required this.save});
+/// The Merge dialog, the Log Viewer's on a computer and the Dives page's
+/// on a phone ([kept]: the merged dive is kept in the app, spec §10.264).
+class MergeDialog extends StatefulWidget {
+  const MergeDialog({
+    super.key,
+    required this.candidates,
+    required this.save,
+    this.kept = false,
+    this.garmin = true,
+  });
 
   final List<String> candidates;
+  final bool kept;
+
+  /// A Garmin FIT log: what Garmin Connect makes of it is said.
+  final bool garmin;
   final Future<String> Function(int candidate, bool closeGap) save;
 
   @override
-  State<_MergeDialog> createState() => _MergeDialogState();
+  State<MergeDialog> createState() => MergeDialogState();
 }
 
-class _MergeDialogState extends State<_MergeDialog> {
+class MergeDialogState extends State<MergeDialog> {
   int candidate = 0;
   bool closeGap = false;
 
@@ -854,12 +848,13 @@ class _MergeDialogState extends State<_MergeDialog> {
     title: 'Merge two dives into one',
     onSave: () => widget.save(candidate, closeGap),
     children: [
-      const Text(
+      Text(
         'For a dive your computer split in two (a short surface stop ended '
         'one log and started another). The selected dive and the one chosen '
-        'below are saved as a single Garmin log that starts with the first '
+        'below are saved as a single ${widget.garmin ? 'Garmin log' : 'log in their format'} that starts with the first '
         'and ends with the second, with the gases and tank readings of both; '
-        'the original files are kept.',
+        '${widget.kept ? 'it is listed in their place. The two logs are kept '
+                  'in the app and come back if you delete the merged one.' : 'the original files are kept.'}',
       ),
       DropdownButtonFormField<int>(
         initialValue: candidate,
@@ -896,10 +891,11 @@ class _MergeDialogState extends State<_MergeDialog> {
           ],
         ),
       ),
-      const MutedText(
-        'Garmin Connect takes the merged log for the first dive, so delete '
-        'both original dives there before uploading it.',
-      ),
+      if (!widget.kept && widget.garmin)
+        const MutedText(
+          'Garmin Connect takes the merged log for the first dive, so delete '
+          'both original dives there before uploading it.',
+        ),
     ],
   );
 }

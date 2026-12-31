@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:uwmedia_app/core/model/dive.dart';
 import 'package:uwmedia_app/core/pages/log_viewer.dart';
 import 'package:uwmedia_app/core/units/units.dart';
+import 'package:uwmedia_app/core/util/naive_time.dart';
 
 import '../../helpers/python_reference.dart';
 
@@ -128,6 +129,87 @@ void main() {
       }
     }
     expect(imperial, 56);
+  });
+
+  test('the chart\'s readout: time, depth, deco stop, TTS, tanks', () {
+    Waypoint at(
+      int seconds, {
+      double? stop,
+      double? next,
+      int? nextTime,
+      int? tts,
+      int? ndl,
+      Map<String, TankData>? tanks,
+    }) => Waypoint(
+      timestamp: parseNaive('2026-12-01T10:00:00'),
+      timeSinceStart: seconds,
+      depth: 18.26,
+      decoStopDepth: stop,
+      nextStopDepth: next,
+      nextStopTime: nextTime,
+      tts: tts,
+      ndl: ndl,
+      tanks: tanks,
+    );
+    // Nothing but the time and the depth where the log has no more.
+    expect(chartReadout(at(725), UnitSystem.metric), [
+      ('Time', '12:05'),
+      ('Depth', '18.3 m'),
+    ]);
+    // No stop and nothing to the surface: no lines for them.
+    expect(
+      chartReadout(at(60, stop: 0, next: 0, tts: 0), UnitSystem.metric).length,
+      2,
+    );
+    // Within no-deco: the limit (owner, 2026-12-27; spec §10.278); none
+    // in deco, where the stop is said.
+    expect(chartReadout(at(725, ndl: 1500), UnitSystem.metric)[2], (
+      'NDL',
+      '25:00 min',
+    ));
+    expect(
+      chartReadout(
+        at(725, ndl: 0, stop: 3),
+        UnitSystem.metric,
+      ).any((line) => line.$1 == 'NDL'),
+      isFalse,
+    );
+    // In deco: the stop with its time, the time to the surface, and each
+    // tank that has a reading, by its name or else its key.
+    expect(
+      chartReadout(
+        at(
+          1500,
+          stop: 4.7,
+          next: 6,
+          nextTime: 180,
+          tts: 540,
+          tanks: {
+            'T1': TankData(pressureBar: 121.6, name: 'Back gas'),
+            'T2': TankData(pressureBar: 198),
+            'T3': TankData(pressureBar: null),
+          },
+        ),
+        UnitSystem.metric,
+      ),
+      [
+        ('Time', '25:00'),
+        ('Depth', '18.3 m'),
+        ('Deco stop', '6.0 m · 3:00 min'),
+        ('TTS', '9:00 min'),
+        ('Back gas', '122 bar'),
+        ('T2', '198 bar'),
+      ],
+    );
+    // The stop the log gives where it names no next one; feet and psi.
+    final imperial = chartReadout(
+      at(900, stop: 3, tts: 200, tanks: {'T1': TankData(pressureBar: 100)}),
+      UnitSystem.imperial,
+    );
+    expect(imperial[1], ('Depth', '59.9 ft'));
+    expect(imperial[2].$1, 'Deco stop');
+    expect(imperial[2].$2, endsWith(' ft'));
+    expect(imperial.last.$2, endsWith(' psi'));
   });
 
   test('no filter keeps every line', () {

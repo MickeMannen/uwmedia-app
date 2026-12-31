@@ -152,6 +152,11 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
     });
   }
 
+  // The way to every control (owner on the Mac, 2026-12-26: it "has a
+  // lot more of functionality than key frames", then: "change button
+  // text to Advanced").
+  static const _fineLabel = 'Advanced';
+
   void _byHand() {
     stage.setAsCropped(false);
     setState(() {
@@ -1084,7 +1089,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
         OutlinedButton(
           key: const ValueKey('guided fine'),
           onPressed: _byHand,
-          child: const Text('Fine-tune by hand (keyframes)'),
+          child: const Text(_fineLabel),
         ),
       ],
     ],
@@ -1157,6 +1162,23 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
               ],
             ),
           ),
+        // How calm the window's way is (spec §10.268), where the result
+        // is looked at: the followed keyframes are made again as it moves.
+        if (!followed.isEmpty && stage.window != null) ...[
+          _labelled(
+            'Smoothness',
+            Slider(
+              key: const ValueKey('guided smoothness'),
+              value: stage.smoothness,
+              onChanged: stage.setSmoothness,
+            ),
+          ),
+          const MutedText(
+            'To the right the window moves more calmly; to the left it '
+            'keeps closer to the subject.',
+            size: 12,
+          ),
+        ],
         if (!followed.isEmpty)
           Align(
             alignment: Alignment.centerLeft,
@@ -1215,7 +1237,7 @@ class _SubjectStagePageState extends State<SubjectStagePage> {
       OutlinedButton(
         key: const ValueKey('guided fine'),
         onPressed: _byHand,
-        child: const Text('Fine-tune by hand (keyframes)'),
+        child: const Text(_fineLabel),
       ),
     ],
   );

@@ -130,6 +130,11 @@ void main() {
             }
           }
         }
+        // Spec §10.265: a Garmin log's ceiling at the computer's own
+        // gradient factors (Python's at 30/70) (the no-deco limit
+        // worked out for a log without one is left out by the helper).
+        // Checked in test/core/deco/ndl_and_gf_test.dart.
+        final garminGf = format == 'fit' && dive.gfHigh != null;
         expectDiveMatchesPython(
           dive,
           want,
@@ -137,10 +142,14 @@ void main() {
           ignoreDiveFields: {
             if (shearwater) ...{'gf_low', 'gf_high'},
             if (apd) ...apdDiveFields,
+            if (garminGf) ...{'gf_low', 'gf_high'},
           },
           portOnlyWaypointFields: portOnly,
           nullWherePythonHasZero: format == 'fit' ? fitZeroDefaults : {},
-          ignoreWaypointFields: apd ? apdWaypointFields : const {},
+          ignoreWaypointFields: {
+            if (apd) ...apdWaypointFields,
+            if (garminGf) 'ceiling',
+          },
         );
       }
     });

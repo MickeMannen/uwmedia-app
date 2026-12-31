@@ -58,6 +58,8 @@ class Capabilities {
     this.nativeVideoDefault = false,
     this.movingCrop = true,
     this.subjectTracker = false,
+    this.bundledTracker = false,
+    this.onnxTracker = false,
     this.framePlayer = false,
     this.quickFrames = false,
     this.updateCheck = true,
@@ -69,7 +71,9 @@ class Capabilities {
        nativeFrames = nativeFrames ?? nativeVideo;
 
   /// The capabilities of the system the app runs on.
-  factory Capabilities.ofPlatform() => Capabilities(
+  /// [onnxTracker]: whether the build has ONNX Runtime and the tracker's
+  /// model among its tools (Windows and Linux, spec §10.283).
+  factory Capabilities.ofPlatform({bool onnxTracker = false}) => Capabilities(
     desktop: Platform.isMacOS || Platform.isWindows || Platform.isLinux,
     mobileEngine: Platform.isAndroid || Platform.isIOS,
     photos: Platform.isMacOS,
@@ -80,7 +84,12 @@ class Capabilities {
     // Every engine moves it since 2026-11-30 (roadmap D4: Android and
     // Windows' own).
     movingCrop: true,
-    subjectTracker: Platform.isMacOS || Platform.isIOS,
+    // Apple's Vision; on Android VitTrack on ONNX Runtime (spec §10.267),
+    // and on Windows and Linux where the build has them (§10.283).
+    subjectTracker:
+        Platform.isMacOS || Platform.isIOS || Platform.isAndroid || onnxTracker,
+    bundledTracker: Platform.isAndroid || onnxTracker,
+    onnxTracker: onnxTracker,
     framePlayer: Platform.isIOS || Platform.isAndroid,
     // Android's exact frame is decoded from the key frame before it,
     // seconds for a 4K clip; its retriever gives the key frame at once.
@@ -160,8 +169,19 @@ class Capabilities {
 
   /// Whether the runner's media engine follows a subject through a video
   /// (spec §10.123): Apple's Vision on the Mac and the iPhone, with
-  /// either video engine chosen. Elsewhere the window is moved by hand.
+  /// either video engine chosen, and VitTrack on ONNX Runtime on Android
+  /// (spec §10.267). Elsewhere the window is moved by hand.
   final bool subjectTracker;
+
+  /// Whether the subject is followed by VitTrack on ONNX Runtime from
+  /// Dart, with ffmpeg reading the frames (Windows and Linux with the
+  /// library among the tools, spec §10.283), and not by the engine in the
+  /// app's runner.
+  final bool onnxTracker;
+
+  /// Whether the build carries a tracker of its own, whose licences the
+  /// About page lists: Android's VitTrack and ONNX Runtime (spec §10.267).
+  final bool bundledTracker;
 
   /// Whether a phone's media engine hands out a video's frames one
   /// after the other fast enough to play it (spec §10.120): the Apple
@@ -191,6 +211,11 @@ class Capabilities {
 /// The build for the Mac App Store (`--dart-define=UWMEDIA_STORE=true`):
 /// no ffmpeg and no exiftool (`docs/design/macos-remove-ffmpeg.md` step 7).
 const storeBuild = bool.fromEnvironment('UWMEDIA_STORE');
+
+/// A development build's version (`--dart-define=UWMEDIA_DEV=...`, made by
+/// `tool/dev_build.sh`; spec §10.274): "0.4.0-dev.58 (1ca5f5e)", shown on
+/// the About page in place of pubspec's. Empty in a release or store build.
+const devVersion = String.fromEnvironment('UWMEDIA_DEV');
 
 /// The setting that says which engine writes the videos on a desktop
 /// that has both ([Capabilities.nativeVideo]): [videoEngineFfmpeg] or

@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
 import 'package:uwmedia_app/core/color/color_params.dart';
+import 'package:uwmedia_app/core/color/color_profiles.dart' show profileLabel;
 import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/naming/output_naming.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
@@ -527,7 +528,10 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
                           value: c.currentProfile,
                           items: [
                             for (final name in c.profileList)
-                              DropdownMenuItem(value: name, child: Text(name)),
+                              DropdownMenuItem(
+                                value: name,
+                                child: Text(profileLabel(name)),
+                              ),
                           ],
                           onChanged: (v) => c.currentProfile = v!,
                         ),
@@ -721,7 +725,10 @@ class _ColorTuningPageState extends State<ColorTuningPage> {
                       value: c.currentProfile,
                       items: [
                         for (final name in c.profileList)
-                          DropdownMenuItem(value: name, child: Text(name)),
+                          DropdownMenuItem(
+                            value: name,
+                            child: Text(profileLabel(name)),
+                          ),
                       ],
                       onChanged: (v) => c.currentProfile = v!,
                     ),

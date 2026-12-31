@@ -226,6 +226,7 @@ class ColorRun {
       fps: fps,
       lutDir: lutDir.path,
       separator: Platform.pathSeparator,
+      sharpen: engine.profile.videoSharpness,
     );
     final luts = [for (final (_, filter) in plan.luts) filter];
     final tables = plan.tables;

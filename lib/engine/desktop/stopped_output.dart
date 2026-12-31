@@ -22,17 +22,31 @@ class StoppedOutput {
 
   /// Removes what the stopped run wrote at [path]: a file that is new or
   /// was written over, a folder (a sequence of pictures) that is new.
-  void remove() {
-    try {
-      final now = _look(path);
-      if (now.$1 == FileSystemEntityType.file && now != _before) {
-        File(path).deleteSync();
-      } else if (now.$1 == FileSystemEntityType.directory &&
-          _before.$1 == FileSystemEntityType.notFound) {
-        Directory(path).deleteSync(recursive: true);
+  ///
+  /// Tried again for up to [patience] while something holds it: on
+  /// Windows a file cannot be removed while a program has it open, and
+  /// ffmpeg, ended a moment ago, or a virus scanner may still have (the
+  /// Windows runner left the half video behind, 2026-12-25 on).
+  Future<void> remove({Duration patience = const Duration(seconds: 5)}) async {
+    final watch = Stopwatch()..start();
+    while (true) {
+      try {
+        final now = _look(path);
+        if (now.$1 == FileSystemEntityType.file && now != _before) {
+          File(path).deleteSync();
+        } else if (now.$1 == FileSystemEntityType.directory &&
+            _before.$1 == FileSystemEntityType.notFound) {
+          Directory(path).deleteSync(recursive: true);
+        }
+        return;
+      } on FileSystemException {
+        if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound ||
+            watch.elapsed >= patience) {
+          // Gone already, or held for good.
+          return;
+        }
       }
-    } on FileSystemException {
-      // Held by something still, or gone already.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
   }
 }

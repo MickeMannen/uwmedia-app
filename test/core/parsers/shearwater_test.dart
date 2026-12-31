@@ -315,10 +315,16 @@ void main() {
           final gotWaypoints = jsonObjects(got.remove('waypoints'));
           expect(got, want, reason: 'dive $i');
           expect(gotWaypoints, hasLength(wantWaypoints.length));
+          // A log without a no-deco limit gets one worked out (spec
+          // §10.265), checked in test/core/deco/ndl_and_gf_test.dart.
+          final workedOutNdl = !wantWaypoints.any((wp) => wp['ndl'] != null);
           for (var w = 0; w < gotWaypoints.length; w++) {
             final gotWp = gotWaypoints[w];
             final wantWp = Map<String, dynamic>.of(wantWaypoints[w]);
             final at = 'dive $i waypoint $w';
+            if (workedOutNdl) {
+              gotWp.remove('ndl');
+            }
             // SurfGF: set by the port's one shared deco pass, left out by
             // Python's deco_pass.py (spec §10.16).
             expect(wantWp.containsKey('surf_gf'), isFalse);

@@ -103,5 +103,9 @@ app.*.map.json
 /docs/local-ci.private.md
 /docs/google-play-submission.private.md
 
-# The owner's photos and video for the store screenshots (2026-12-19): never in git.
-docs/images/store_content/
+# The stores' material by release (docs/store/, owner 2026-12-27): only
+# its .md files are in git. The screenshots, the owner's photos and video
+# they are made from (2026-12-19) and the reviewer's sample: never.
+docs/store/**
+!docs/store/**/
+!docs/store/**/*.md

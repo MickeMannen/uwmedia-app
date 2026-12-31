@@ -571,61 +571,83 @@ class _ConvertionPageState extends State<ConvertionPage> {
                 if (c.sourceText.isNotEmpty) Text(p.basename(c.sourceText)),
               ] else ...[
                 // Picked, not typed, as on the phones (owner, 2026-11-16;
-                // spec §10.65).
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: PlaceMenuButton(
-                    label: chooseVideosLabel,
-                    icon: Icons.video_library_outlined,
-                    filled: true,
-                    enabled: !running,
-                    places: [
-                      (
-                        icon: Icons.description_outlined,
-                        label: filesPlaceLabel,
-                        onPressed: _browseSource,
+                // spec §10.65). The two buttons side by side, each with
+                // what is chosen under it: how many videos, and where they
+                // go (owner on the Mac, 2026-12-27; spec §10.278).
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 24,
+                  children: [
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          PlaceMenuButton(
+                            label: chooseVideosLabel,
+                            icon: Icons.video_library_outlined,
+                            filled: true,
+                            enabled: !running,
+                            places: [
+                              (
+                                icon: Icons.description_outlined,
+                                label: filesPlaceLabel,
+                                onPressed: _browseSource,
+                              ),
+                              if (_photos != null)
+                                (
+                                  icon: Icons.photo_library_outlined,
+                                  label: photoLibraryPlaceLabel,
+                                  onPressed: _fromPhotos,
+                                ),
+                            ],
+                          ),
+                          if (c.sourceText.isEmpty)
+                            const MutedText(
+                              noVideosText,
+                              key: ValueKey('resize videos'),
+                            )
+                          else
+                            Text(
+                              _photosSource
+                                  ? fromPhotosText(c.sources.length)
+                                  : videosCountText(c.sources.length),
+                              key: const ValueKey('resize videos'),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                        ],
                       ),
-                      if (_photos != null)
-                        (
-                          icon: Icons.photo_library_outlined,
-                          label: photoLibraryPlaceLabel,
-                          onPressed: _fromPhotos,
-                        ),
-                    ],
-                  ),
-                ),
-                if (_photos != null) const PhotosFetching(),
-                if (c.sourceText.isNotEmpty)
-                  SelectableText(
-                    _photosSource
-                        ? fromPhotosText(c.sources.length)
-                        : c.sourceDisplay,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                SaveToPlace(
-                  location: _photosOut != null
-                      ? saveToText(
-                          null,
-                          keptResultAlbum(widget.services.config),
-                        )
-                      : c.destText.trim().isEmpty
-                      ? null
-                      : c.displayPath(c.destText),
-                  enabled: !running && !_savingPhotos,
-                  places: [
-                    (
-                      icon: Icons.folder_outlined,
-                      label: folderPlaceLabel,
-                      onPressed: _browseDest,
                     ),
-                    if (_photos != null)
-                      (
-                        icon: Icons.photo_library_outlined,
-                        label: saveToAlbumChoice,
-                        onPressed: _chooseAlbum,
+                    Flexible(
+                      child: SaveToPlace(
+                        none: noDestinationText,
+                        location: _photosOut != null
+                            ? saveToText(
+                                null,
+                                keptResultAlbum(widget.services.config),
+                              )
+                            : c.destText.trim().isEmpty
+                            ? null
+                            : c.displayPath(c.destText),
+                        enabled: !running && !_savingPhotos,
+                        places: [
+                          (
+                            icon: Icons.folder_outlined,
+                            label: folderPlaceLabel,
+                            onPressed: _browseDest,
+                          ),
+                          if (_photos != null)
+                            (
+                              icon: Icons.photo_library_outlined,
+                              label: saveToAlbumChoice,
+                              onPressed: _chooseAlbum,
+                            ),
+                        ],
                       ),
+                    ),
                   ],
                 ),
+                if (_photos != null) const PhotosFetching(),
               ],
               if (c.sourceResolutionText.isNotEmpty)
                 MutedText(c.sourceResolutionText, size: 14),
@@ -763,6 +785,14 @@ class _ConvertionPageState extends State<ConvertionPage> {
     },
   );
 }
+
+/// Under the desktop's "Choose videos…" button: nothing picked yet, and
+/// how many are.
+const noVideosText = 'Not selected';
+String videosCountText(int videos) => '$videos video${videos == 1 ? '' : 's'}';
+
+/// Under the desktop's "Save to…" button before a place is chosen.
+const noDestinationText = 'Not set';
 
 /// A file handed to the system's share sheet, from which the user picks
 /// the app to send it with.

@@ -15,6 +15,7 @@ import 'package:uwmedia_app/core/metadata/raw_files.dart';
 import 'package:uwmedia_app/core/window/window_placement.dart';
 import 'package:uwmedia_app/engine/app_log.dart';
 import 'package:uwmedia_app/engine/app_window.dart';
+import 'package:uwmedia_app/engine/desktop/desktop_tracker.dart';
 import 'package:uwmedia_app/engine/desktop/desktop_window.dart';
 import 'package:uwmedia_app/engine/desktop/libraw_tool.dart';
 import 'package:uwmedia_app/engine/desktop/process_runner.dart';
@@ -45,11 +46,23 @@ Future<void> main() async {
         .then<void>((info) => appVersion = info.version)
         .catchError((Object _) {}),
   );
-  final capabilities = Capabilities.ofPlatform();
+  // Windows and Linux follow a subject where the build has ONNX Runtime
+  // and the tracker's model beside ffmpeg (spec §10.283).
+  final capabilities = Capabilities.ofPlatform(
+    onnxTracker:
+        (Platform.isWindows || Platform.isLinux) &&
+        desktopTrackerFiles(
+              bundledToolsDir(currentEngineOs(), Platform.resolvedExecutable),
+              currentEngineOs(),
+            ) !=
+            null,
+  );
   // Apple's own decoder develops cameras' RAW files (spec §10.172);
   // elsewhere the camera's JPEG inside the file is read.
   if (Platform.isMacOS || Platform.isIOS) {
     rawDeveloper = systemRawDeveloper;
+    rawThumbDeveloper = systemRawThumb;
+    photoThumbReader = systemPhotoThumb;
   }
   // Elsewhere LibRaw develops them, where the build has its tool beside
   // ffmpeg (spec §10.183); without it the camera's JPEG inside is read.

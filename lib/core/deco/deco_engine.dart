@@ -334,9 +334,15 @@ class TtsDataPoint {
     required this.surfGf,
     required this.cns,
     required this.po2,
+    this.ndlSeconds,
   });
 
   final DateTime timestamp;
+
+  /// The no-deco limit at GF high, when asked for (spec §10.265): 0 when
+  /// a stop is owed, [ndlCapSeconds] when none comes within it, `null`
+  /// near the surface.
+  final int? ndlSeconds;
   final double depth;
 
   /// Total time to surface.
@@ -356,6 +362,14 @@ class TtsDataPoint {
   final double cns;
   final double po2;
 }
+
+/// The no-deco limit worked out for a log without one stops here: 99
+/// minutes, as the computers show "99" (spec §10.265).
+const ndlCapSeconds = 99 * 60;
+
+/// Above this depth a log's worked-out no-deco limit is left empty, as a
+/// computer shows none at the surface.
+const ndlFromDepth = 1.0;
 
 /// Runs a profile through the tissue model second by second and looks ahead
 /// for the time to surface. It keeps its tissues and its safety-stop state
@@ -380,11 +394,13 @@ class DiveDecompressor {
   bool safetyStopTriggered = false;
 
   /// The decompression data for every second from 0 to the last waypoint's
-  /// `divetime`.
+  /// `divetime`. With [withNdl], the no-deco limit too, worked out at each
+  /// look-ahead and counted down between them (spec §10.265).
   Map<int, TtsDataPoint> processWaypoints(
     List<DecoWaypoint> waypoints,
-    List<GasDefinition> gases,
-  ) {
+    List<GasDefinition> gases, {
+    bool withNdl = false,
+  }) {
     if (waypoints.isEmpty) {
       return {};
     }
@@ -394,6 +410,7 @@ class DiveDecompressor {
 
     var lastTts = 0;
     var lastCeiling = 0.0;
+    int? lastNdl;
     var runningMaxDepth = 0.0;
 
     for (final MapEntry(key: sec, value: data) in interpolated.entries) {
@@ -431,7 +448,21 @@ class DiveDecompressor {
         );
         lastTts = tts;
         lastCeiling = ceiling;
+        if (withNdl) {
+          lastNdl = depth < ndlFromDepth
+              ? null
+              : engine.computeNdlSeconds(
+                      depthMeters: depth,
+                      fO2: activeGas.fO2,
+                      fHe: activeGas.fHe,
+                      gf: gfHigh,
+                    ) ??
+                    ndlCapSeconds;
+        }
       } else {
+        if (lastNdl case final ndl? when ndl > 0 && ndl < ndlCapSeconds) {
+          lastNdl = ndl - 1;
+        }
         // Between look-aheads the TTS counts down while at a stop.
         if (3.0 <= depth && depth <= 6.0 && lastTts > 0) {
           lastTts = (lastTts - 1 > 0 ? lastTts - 1 : 0);
@@ -448,6 +479,7 @@ class DiveDecompressor {
         surfGf: pyRoundTo(engine.gradientFactor(engine.surfacePressure), 1),
         cns: engine.cns,
         po2: loop != null ? loop.setpoint : ambient * activeGas.fO2,
+        ndlSeconds: withNdl ? lastNdl : null,
       );
     }
 

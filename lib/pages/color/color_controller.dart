@@ -19,7 +19,11 @@ import 'package:path/path.dart' as p;
 import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/color/color_shader.dart';
 import 'package:uwmedia_app/core/color/auto_color.dart';
+import 'package:uwmedia_app/core/color/color_adjust.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/color_styles.dart';
+import 'package:uwmedia_app/core/color/played_filter.dart';
+import 'package:uwmedia_app/core/color/video_sharpness.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/crop/subject_follow.dart';
@@ -60,6 +64,7 @@ import 'package:uwmedia_app/engine/photo_run.dart';
 import 'package:uwmedia_app/engine/raw_photo.dart';
 import 'package:uwmedia_app/engine/watermark_store.dart';
 import 'package:uwmedia_app/hud/hud_layer_stream.dart';
+import 'package:uwmedia_app/pages/color/photo_choices.dart';
 import 'package:uwmedia_app/pages/color/subject_stage.dart';
 import 'package:uwmedia_app/pages/color_tuning/color_tuning_controller.dart'
     show correctedSample, previewShader, sampleFilter;
@@ -327,6 +332,7 @@ class ColorController extends ChangeNotifier
     this.partsJoined = false,
     bool? partsFaded,
     this.videoFormatOffered = false,
+    this.dehazeOffered = false,
     this.subjectTracker,
     this.playWidth = subjectPlayWidth,
     this.firstProfile,
@@ -335,12 +341,32 @@ class ColorController extends ChangeNotifier
     DateTime Function()? now,
     Future<RgbImage> Function((ColorProfile, RgbImage) job)? correct,
     Future<ColorShader?> Function()? shader,
+    Future<RgbImage?> Function(String path)? readSmall,
   }) : timer = RunTimer(clock ?? _stopwatchClock()),
        partsFaded = partsFaded ?? partsJoined,
        _now = now ?? naiveNow,
        _correct = correct ?? ((job) => compute(correctedSample, job)),
        _shader = shader ?? previewShader(correct) {
     _restore();
+    review = ReviewPictures(
+      read: readSmall ?? _readSmall,
+      correct: _correctSmall,
+      correctPhoto: _correctOwnSmall,
+      variantOf: _ownVariant,
+      lookOff: lookOff,
+      // Half the cores, up to four (owner, 2026-12-23: "4 by 4").
+      workers: math.min(4, math.max(1, Platform.numberOfProcessors ~/ 2)),
+    );
+    reviewLarge = ReviewPictures(
+      read: readSmall ?? (path) => _readSized(path, reviewLargeSide),
+      correct: _correctSmall,
+      correctPhoto: _correctOwnSmall,
+      variantOf: _ownVariant,
+      lookOff: lookOff,
+      mostMade: 3,
+      mostRead: 2,
+      mostCorrected: 3,
+    );
   }
 
   final ConfigStore config;
@@ -448,13 +474,68 @@ class ColorController extends ChangeNotifier
 
   /// What Auto chose for the frame shown, in a few words; `null` without
   /// one.
-  String? get autoColorSummary => autoColor && _color ? _autoSummary : null;
+  String? get autoColorSummary =>
+      _isAuto(shownChoice.look) ? _autoSummary : null;
+
+  // Whether the look [name] is "Auto".
+  bool _isAuto(String name) =>
+      name == autoProfileName && !profiles.containsKey(autoProfileName);
+
+  // The values of the profile [name]; for "Auto" the ones it starts from.
+  // With the adjustments by hand kept for [name] laid on them (spec
+  // §10.275): the same map each time until they or the profiles change,
+  // as the pictures kept are told apart by it.
+  Map<String, Object?>? _valuesOf(String name) {
+    final plain = _plainOf(name);
+    final adjust = _adjusts[name];
+    if (adjust == null || adjust.isNone) {
+      return plain;
+    }
+    final kept = _adjustedValues[name];
+    if (kept != null && identical(kept.$1, plain) && kept.$2 == adjust) {
+      return kept.$3;
+    }
+    final values = adjust.onto(plain ?? const {});
+    _adjustedValues[name] = (plain, adjust, values);
+    return values;
+  }
+
+  final _adjustedValues =
+      <String, (Map<String, Object?>?, ColorAdjust, Map<String, Object?>)>{};
+
+  // The profile [name] as it is, with no adjustment by hand.
+  Map<String, Object?>? _plainOf(String name) => _isAuto(name)
+      ? profiles[autoBaseProfileName] ?? profiles['default']
+      : profiles[name];
+
+  // The values of the look [look] for the photo at [path]: with the
+  // photo's own adjustments where it has them (spec §10.281), else the
+  // profile's. The same map each time, as [_valuesOf]'s.
+  Map<String, Object?>? _valuesFor(String? path, String look) {
+    final own = path == null ? null : _ownAdjusts[path];
+    if (own == null) {
+      return _valuesOf(look);
+    }
+    final plain = _plainOf(look);
+    if (own.isNone) {
+      return plain;
+    }
+    final key = '$path\u0000$look';
+    final kept = _ownValues[key];
+    if (kept != null && identical(kept.$1, plain) && kept.$2 == own) {
+      return kept.$3;
+    }
+    final values = own.onto(plain ?? const {});
+    _ownValues[key] = (plain, own, values);
+    return values;
+  }
+
+  final _ownValues =
+      <String, (Map<String, Object?>?, ColorAdjust, Map<String, Object?>)>{};
   String? _autoSummary;
 
   // The chosen profile's values; for "Auto" the ones it starts from.
-  Map<String, Object?>? get _profileValues => autoColor
-      ? profiles[autoBaseProfileName] ?? profiles['default']
-      : profiles[_profile];
+  Map<String, Object?>? get _profileValues => _valuesOf(_profile);
 
   List<String> get filenameFormatList => [
     for (final (label, _) in filenameFormatPresets) label,
@@ -486,6 +567,8 @@ class ColorController extends ChangeNotifier
         fields[hwAccelSwitchField] is! bool ||
         fields[hwAccelSwitchField] as bool;
     _skipExisting = fields[noOverwriteField] == true;
+    _videoSharpness = videoSharpnessIn(fields);
+    _adjusts = colorAdjustsIn(fields);
     final names = colorProfileList;
     _profile = names.contains(fields[colorProfileField])
         ? fields[colorProfileField] as String
@@ -688,6 +771,12 @@ class ColorController extends ChangeNotifier
     }
     _source = value;
     _sourceFiles = const [];
+    _ownChoices.clear();
+    _ownAdjusts.clear();
+    _ownCuts.clear();
+    _ownValues.clear();
+    review.clear();
+    reviewLarge.clear();
     _remember(sourceField, remember ? value : '');
     _remember(sourceFilesField, const <String>[]);
     notifyListeners();
@@ -704,6 +793,12 @@ class ColorController extends ChangeNotifier
     }
     _source = '';
     _sourceFiles = [...files];
+    _ownChoices.removeWhere((path, _) => !_sourceFiles.contains(path));
+    _ownAdjusts.removeWhere((path, _) => !_sourceFiles.contains(path));
+    _ownCuts.removeWhere((path, _) => !_sourceFiles.contains(path));
+    _ownValues.clear();
+    review.clear();
+    reviewLarge.clear();
     _remember(sourceField, '');
     _remember(sourceFilesField, _sourceFiles);
     notifyListeners();
@@ -1062,6 +1157,8 @@ class ColorController extends ChangeNotifier
   // to match them to (one exiftool call a file on the desktop).
   late final _sourceDates = SourceDates(
     reader: () async => (await engine()).metadata,
+    // The Review page's pictures first (owner, 2026-12-23).
+    after: () => review.idle(),
     onRead: () {
       _matches = null;
       if (!_disposed) {
@@ -1367,6 +1464,7 @@ class ColorController extends ChangeNotifier
       _shape = ShareShape.asShot;
     }
     _videoPath = video;
+    _shownPath = frame == null ? null : file;
     _grabbed = grabbed;
     _grabbedAt = scrub.$3 / fps;
     _fps = fps;
@@ -1768,6 +1866,9 @@ class ColorController extends ChangeNotifier
       var paceSpeed = _playSpeed;
       var shownAt = from;
       SubjectLook? look;
+      // The analyses held steady and faded, as the run's are (spec
+      // §10.290).
+      final steady = PlayedFilter();
       var lookAt = double.negativeInfinity;
       var looking = false;
       var first = true;
@@ -1786,7 +1887,11 @@ class ColorController extends ChangeNotifier
         }
         final shaped = _shaped(frame, seconds: at);
         if (first) {
-          look = await _subjectLook(shaped);
+          final own = await _subjectLook(shaped);
+          look = own;
+          if (own != null) {
+            steady.add(at, own.$2);
+          }
           lookAt = at;
           first = false;
           paceFrom = at;
@@ -1800,6 +1905,10 @@ class ColorController extends ChangeNotifier
                 .then((fresh) {
                   if (ticket == _playTicket) {
                     look = fresh;
+                    if (fresh != null) {
+                      // From the frame shown when it arrives.
+                      steady.add(shownAt, fresh.$2);
+                    }
                   }
                 })
                 .whenComplete(() => looking = false),
@@ -1815,7 +1924,13 @@ class ColorController extends ChangeNotifier
           stopped = true;
           break;
         }
-        var image = await _subjectImage(shaped, _playOriginal ? null : look);
+        final now = look;
+        var image = await _subjectImage(
+          shaped,
+          _playOriginal || now == null
+              ? null
+              : (now.$1, steady.at(at) ?? now.$2),
+        );
         if (_playOverlays && layers.isNotEmpty) {
           try {
             final drawn = await overlaid(image, at);
@@ -2030,6 +2145,28 @@ class ColorController extends ChangeNotifier
   /// §10.169); elsewhere they are HEVC.
   final bool videoFormatOffered;
 
+  /// Whether Dehaze is among the Adjust sliders (spec §10.286): on a
+  /// computer, where its time on a photo's own size was measured.
+  final bool dehazeOffered;
+
+  /// The Adjust sliders for the picture shown: Sharpness and Dehaze are
+  /// a photo's (a video has its own sharpness, spec §10.273).
+  List<ColorAdjustSlider> get colorAdjustSliders => [
+    for (final slider in ColorAdjustSlider.values)
+      if (switch (slider) {
+        ColorAdjustSlider.sharpness => !videoSharpnessOffered,
+        ColorAdjustSlider.dehaze => dehazeOffered && !videoSharpnessOffered,
+        _ => true,
+      })
+        slider,
+  ];
+
+  /// The Adjust sliders of one photo on the Review page.
+  List<ColorAdjustSlider> get photoAdjustSliders => [
+    for (final slider in ColorAdjustSlider.values)
+      if (slider != ColorAdjustSlider.dehaze || dehazeOffered) slider,
+  ];
+
   // The parts beside the one chosen ([_part]), each with the following
   // done in it and where its window rests.
   final List<_PartWork> _others = [];
@@ -2154,6 +2291,39 @@ class ColorController extends ChangeNotifier
       if (at != _scrubValue) {
         unawaited(scrubTo(at));
       }
+    }
+  }
+
+  /// [markFree] changed by a computer's tab Edit coming or going, with the
+  /// preview playing on when it played (owner, 2026-12-25; spec §10.226
+  /// (c)): into Edit on to the video's end, out of it on to the end of
+  /// the part the frame shown lies in, that part chosen. It stops only
+  /// where that frame lies in no part the run writes, at the mark brought
+  /// back into the part, and while "Play the result" plays.
+  Future<void> switchMarkFree(bool free) async {
+    if (free == _markFree) {
+      return;
+    }
+    if (!_playing || _playingWritten) {
+      await pausePlay();
+      markFree = free;
+      return;
+    }
+    // The playing of before ends without a still frame; the next goes on
+    // from the frame it showed.
+    _stopPlaying();
+    if (!free) {
+      _chooseAt(_elapsed);
+    }
+    final inside =
+        free ||
+        (_elapsed >= part.start && _elapsed < part.end - 2 / math.max(1, _fps));
+    _markFree = free;
+    notifyListeners();
+    if (inside) {
+      await play();
+    } else {
+      await scrubTo(_scrubValue.clamp(scrubFrom, scrubUntil));
     }
   }
 
@@ -2936,6 +3106,7 @@ class ColorController extends ChangeNotifier
           work.followed,
           windowWidth: crop.width / frame.$1,
           windowHeight: crop.height / frame.$2,
+          smoothness: work.smoothness,
         ),
       );
     }
@@ -2958,6 +3129,7 @@ class ColorController extends ChangeNotifier
       _subjectFollowed,
       windowWidth: crop.width / w,
       windowHeight: crop.height / h,
+      smoothness: _subjectSmoothness,
     );
   }
 
@@ -3132,12 +3304,7 @@ class ColorController extends ChangeNotifier
     }
     // Under Auto a video takes the profile Auto starts from, which is
     // what the values are then (spec §10.119 (b)).
-    final job = (
-      ColorProfile.fromMap(
-        (_profileValues ?? const {}).cast<String, dynamic>(),
-      ),
-      frame,
-    );
+    final job = (_shownProfile(_profileValues), frame);
     return (job.$1, await compute(sampleFilter, job));
   }
 
@@ -3152,7 +3319,7 @@ class ColorController extends ChangeNotifier
     }
     final base = await _imageOf(frame);
     try {
-      return shader.apply(base, look.$1, look.$2);
+      return await shader.apply(base, look.$1, look.$2);
     } finally {
       base.dispose();
     }
@@ -3455,8 +3622,23 @@ class ColorController extends ChangeNotifier
       _profile = names.contains(firstProfile) ? firstProfile! : names.first;
       _remember(colorProfileField, _profile);
     }
+    // A photo's own choice of a profile that is gone: the run's.
+    _ownChoices.removeWhere(
+      (_, c) => c.look != lookOff && !names.contains(c.look),
+    );
+    review.clear();
+    reviewLarge.clear();
+    // A profile that is gone takes its adjustments with it: a new one of
+    // its name starts as it is.
+    final before = _adjusts.length;
+    _adjusts.removeWhere((name, _) => !names.contains(name));
+    if (_adjusts.length != before) {
+      _remember(colorAdjustKey, colorAdjustsSaved(_adjusts));
+    }
+    _adjustedValues.clear();
     // The looks' pictures made again, a profile saved over included.
     _looksOf = null;
+    _stripsOf = null;
     notifyListeners();
     unawaited(_compose());
     unawaited(_makeLooks());
@@ -3607,20 +3789,37 @@ class ColorController extends ChangeNotifier
   ui.Image? _correctedOf;
   String? _correctedProfile;
   Map<String, Object?>? _correctedValues;
+  VideoSharpness? _correctedSharpness;
 
   // [base] (a copy of [frame]) with the page's colour correction, or as
   // it is with the correction off; the caller's to dispose. The
   // correction is the shown frame's own: a run follows the light through
   // a whole video, so its result can differ a little from this.
   Future<ui.Image> _coloured(ui.Image frame, ui.Image base) async {
-    if (!_color) {
+    // The shown photo's own choice where it has one (spec §10.261).
+    final choice = shownChoice;
+    final profile = choice.look;
+    if (profile == lookOff) {
       return base.clone();
     }
-    final values = _profileValues;
+    final corrected = await _correctedFrame(frame, base, profile);
+    return _styled(corrected, choice);
+  }
+
+  // [frame] corrected by the profile [profile], kept for the next time.
+  Future<ui.Image> _correctedFrame(
+    ui.Image frame,
+    ui.Image base,
+    String profile,
+  ) async {
+    // A photo's own adjustments where it has them (spec §10.281).
+    final values = _valuesFor(_videoPath == null ? _shownPath : null, profile);
+    final autoColor = _isAuto(profile);
     if (_corrected != null &&
         identical(_correctedOf, frame) &&
-        _correctedProfile == _profile &&
-        identical(_correctedValues, values)) {
+        _correctedProfile == profile &&
+        identical(_correctedValues, values) &&
+        _correctedSharpness == _videoSharpness) {
       return _corrected!.clone();
     }
     final data = await base.toByteData(
@@ -3636,10 +3835,7 @@ class ColorController extends ChangeNotifier
       rgb[o + 1] = rgba[i + 1];
       rgb[o + 2] = rgba[i + 2];
     }
-    final job = (
-      ColorProfile.fromMap((values ?? const {}).cast<String, dynamic>()),
-      RgbImage(base.width, base.height, rgb),
-    );
+    final job = (_shownProfile(values), RgbImage(base.width, base.height, rgb));
     ui.Image? chosen;
     if (autoColor) {
       if (_videoPath != null) {
@@ -3660,16 +3856,63 @@ class ColorController extends ChangeNotifier
         chosen ??
         (shader == null
             ? await _imageOf(await _correct(job))
-            : shader.apply(base, job.$1, await compute(sampleFilter, job)));
+            : await shader.apply(
+                base,
+                job.$1,
+                await compute(sampleFilter, job),
+              ));
     if (_disposed) {
       return image;
     }
     _corrected?.dispose();
     _corrected = image;
     _correctedOf = frame;
-    _correctedProfile = _profile;
+    _correctedProfile = profile;
     _correctedValues = values;
+    _correctedSharpness = _videoSharpness;
     return image.clone();
+  }
+
+  // [image] with the style of [choice] laid over it, for a photo; the
+  // image itself (given over) without one.
+  Future<ui.Image> _styled(ui.Image image, PhotoChoice choice) async {
+    final style = colorStyleNamed(choice.style);
+    if (style == null || _videoPath != null) {
+      return image;
+    }
+    try {
+      final shader = await _shader();
+      if (shader != null) {
+        return await shader.applyStyle(image, style, choice.strength);
+      }
+      final data = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      if (data == null) {
+        return image.clone();
+      }
+      final rgba = applyColorStyle(
+        data.buffer.asUint8List(),
+        style,
+        strength: choice.strength,
+        stride: 4,
+      );
+      final done = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        rgba,
+        image.width,
+        image.height,
+        ui.PixelFormat.rgba8888,
+        done.complete,
+      );
+      return await done.future;
+    } on Object {
+      // A style that cannot be laid over: the picture corrected without
+      // it, not the original.
+      return image.clone();
+    } finally {
+      image.dispose();
+    }
   }
 
   // -- the looks: the frame shown, small, as each profile makes it ---------
@@ -3677,19 +3920,17 @@ class ColorController extends ChangeNotifier
   /// The name of the look with no colour correction.
   static const lookOff = 'Off';
 
-  /// The bundled profiles a phone's page leaves out: beside "Auto" they
-  /// differ by a little red and vibrance, which reads as three of the
-  /// same (owner, 2026-12-17; spec §10.211). They stay profiles: a
-  /// computer lists them, and one of them chosen before is still shown.
-  static const looksLeftOut = {'default', 'punchy'};
+  /// The bundled profiles the page leaves out: `vivid`, now the same as
+  /// `punchy` ("Strong"; owner, 2026-12-26, spec §10.270). It stays a
+  /// profile, and chosen before it is still shown.
+  static const looksLeftOut = {'vivid'};
 
-  /// The stronger of the bundled profiles, the one a phone offers beside
-  /// "Auto".
-  static const lookStronger = 'vivid';
+  /// The bundled profiles offered, as Natural, Strong and Warm.
+  static const bundledLooks = ['default', 'punchy', 'warm'];
 
-  /// The looks the page offers, few on purpose: [lookOff], "Auto", the
-  /// stronger bundled profile, the user's own profiles, and the profile
-  /// chosen where it is none of these.
+  /// The looks the page offers: [lookOff], "Auto", Natural, Strong and
+  /// Warm, the user's own profiles, and the profile chosen where it is
+  /// none of these.
   List<String> get lookList {
     final all = colorProfileList;
     return [
@@ -3702,17 +3943,10 @@ class ColorController extends ChangeNotifier
     ];
   }
 
-  /// Every look, for a computer's page, which lists all the profiles
-  /// (spec §10.223): [lookOff], "Auto", then the profiles in their order.
-  List<String> get everyLook {
-    final all = colorProfileList;
-    return [
-      lookOff,
-      if (all.contains(autoProfileName)) autoProfileName,
-      for (final name in all)
-        if (name != autoProfileName) name,
-    ];
-  }
+  /// Every look, for a computer's page (spec §10.223): the same as
+  /// [lookList] since the phone's page offers the three bundled ones too
+  /// (spec §10.270).
+  List<String> get everyLook => lookList;
 
   /// The look chosen: [lookOff] with the correction off.
   String get look => _color ? _profile : lookOff;
@@ -3723,6 +3957,611 @@ class ColorController extends ChangeNotifier
     } else if (colorProfileList.contains(name)) {
       colorChecked = true;
       colorProfile = name;
+    }
+  }
+
+  // -- styles and each photo's own colour (spec §10.261) --------------------
+
+  /// The style laid over a photo's correction for the run; `null` for
+  /// none. Kept for the run of the app only.
+  String? get colorStyle => _style;
+  String? _style;
+
+  set colorStyle(String? name) {
+    final next = colorStyleNamed(name)?.name;
+    if (next != _style) {
+      _style = next;
+      notifyListeners();
+      unawaited(_compose());
+    }
+  }
+
+  /// How strongly the style is laid over, 0 to 1.
+  double get colorStyleStrength => _styleStrength;
+  double _styleStrength = 1.0;
+
+  set colorStyleStrength(double value) {
+    final next = value.clamp(0.0, 1.0);
+    if (next != _styleStrength) {
+      _styleStrength = next;
+      notifyListeners();
+      if (_style != null) {
+        unawaited(_compose());
+      }
+    }
+  }
+
+  // The profile of [values] as the picture shown is corrected with: a
+  // video's frame sharpened as the run will sharpen the video (spec
+  // §10.273), not by the profile's photo sharpness.
+  ColorProfile _shownProfile(Map<String, Object?>? values) {
+    final map = (values ?? const {}).cast<String, dynamic>();
+    return ColorProfile.fromMap(
+      _videoPath == null
+          ? map
+          // A video's own sharpness, and no adjustment by hand of a
+          // photo's on it (spec §10.279).
+          : {
+              ...map,
+              'sharpness': _videoSharpness.amount,
+              adjustSharpnessKey: 0.0,
+              adjustDehazeKey: 0.0,
+            },
+    );
+  }
+
+  /// How much a video is sharpened after its colour (spec §10.273).
+  VideoSharpness get videoSharpness => _videoSharpness;
+  VideoSharpness _videoSharpness = VideoSharpness.normal;
+
+  set videoSharpness(VideoSharpness value) {
+    if (value == _videoSharpness) {
+      return;
+    }
+    _videoSharpness = value;
+    _remember(videoSharpnessKey, value.id);
+    notifyListeners();
+    if (_videoPath != null) {
+      // The profiles' pictures and rows made again too.
+      _looksOf = null;
+      _stripsOf = null;
+      unawaited(_compose());
+    }
+  }
+
+  /// Whether the page offers the video's sharpness: a video is shown.
+  bool get videoSharpnessOffered => _frame != null && _videoPath != null;
+
+  // -- adjustments by hand, kept with the profile (spec §10.275) ------------
+
+  Map<String, ColorAdjust> _adjusts = {};
+
+  /// Whether the page offers the adjustments: a picture is shown.
+  bool get colorAdjustOffered => _frame != null;
+
+  /// The profile the adjustments shown are for: the look of the picture
+  /// shown (a photo's own where it has one); `null` with the correction
+  /// off, which has nothing to adjust.
+  String? get colorAdjustProfile {
+    final look = shownChoice.look;
+    return look == lookOff ? null : look;
+  }
+
+  /// The adjustments of the picture shown's profile.
+  ColorAdjust get colorAdjust =>
+      _adjusts[colorAdjustProfile] ?? ColorAdjust.none;
+
+  /// The adjustments kept for the profile [name].
+  ColorAdjust colorAdjustOf(String name) => _adjusts[name] ?? ColorAdjust.none;
+
+  /// [slider] moved to [value] (-1 to 1) for the picture shown's profile:
+  /// the picture corrected again. While the slider is still held
+  /// ([settled] false) nothing more; let go, the adjustments are kept in
+  /// the settings and the profiles' small pictures made again.
+  void setColorAdjust(
+    ColorAdjustSlider slider,
+    double value, {
+    bool settled = true,
+  }) => _setColorAdjust(colorAdjust.withValue(slider, value), settled);
+
+  /// The picture shown's profile as it is again: no adjustment.
+  void resetColorAdjust() => _setColorAdjust(ColorAdjust.none, true);
+
+  void _setColorAdjust(ColorAdjust next, bool settled) {
+    final name = colorAdjustProfile;
+    if (name == null) {
+      return;
+    }
+    final changed = next != colorAdjust;
+    if (changed) {
+      if (next.isNone) {
+        _adjusts.remove(name);
+      } else {
+        _adjusts[name] = next;
+      }
+      notifyListeners();
+      unawaited(_compose());
+    }
+    if (settled && (changed || _adjustsUnkept)) {
+      _adjustsUnkept = false;
+      _remember(colorAdjustKey, colorAdjustsSaved(_adjusts));
+      // The Review page's pictures and the profiles' made again.
+      review.clear();
+      reviewLarge.clear();
+      _looksOf = null;
+      _stripsOf = null;
+      unawaited(_makeLooks());
+    } else if (changed) {
+      _adjustsUnkept = true;
+    }
+  }
+
+  // Whether a slider was moved and not let go yet.
+  bool _adjustsUnkept = false;
+
+  /// The styles a photo can take, after "None".
+  List<String> get styleList => [colorStyleNone, ...colorStyleNames];
+
+  /// Whether the page offers the styles: a photo is shown (a video has
+  /// the profiles alone, owner 2026-12-23).
+  bool get stylesOffered => _frame != null && _videoPath == null;
+
+  /// What the run gives every photo without a choice of its own.
+  PhotoChoice get runChoice =>
+      (look: look, style: _style, strength: _styleStrength);
+
+  // The photos given a colour of their own on the Review page.
+  final _ownChoices = <String, PhotoChoice>{};
+
+  /// The picture shown: its file.
+  String? get shownPath => _shownPath;
+  String? _shownPath;
+
+  /// The colour of the photo at [path]: its own, or the run's.
+  PhotoChoice choiceFor(String path) => _ownChoices[path] ?? runChoice;
+
+  /// Whether the photo at [path] has something of its own: a colour,
+  /// adjustments by hand or a part kept (spec §10.261, §10.281).
+  bool hasOwnChoice(String path) =>
+      _ownChoices.containsKey(path) ||
+      _ownAdjusts.containsKey(path) ||
+      _ownCuts.containsKey(path);
+
+  /// How many of [reviewPhotos] have something of their own.
+  int get ownChoiceCount => reviewPhotos.where(hasOwnChoice).length;
+
+  /// Whether the photo shown has something of its own.
+  bool get shownHasOwn {
+    final path = _shownPath;
+    return path != null && _videoPath == null && hasOwnChoice(path);
+  }
+
+  // -- a photo's own adjustments and part kept (spec §10.281) ---------------
+
+  final _ownAdjusts = <String, ColorAdjust>{};
+  final _ownCuts = <String, PictureCut>{};
+
+  /// The adjustments by hand of the photo at [path]: its own, else those
+  /// of its look's profile.
+  ColorAdjust adjustFor(String path) =>
+      _ownAdjusts[path] ?? colorAdjustOf(choiceFor(path).look);
+
+  /// Whether the photo at [path] has adjustments of its own.
+  bool hasOwnAdjust(String path) => _ownAdjusts.containsKey(path);
+
+  /// The photos at [paths] given the adjustments [adjust] of their own; a
+  /// photo whose look's profile has just those has none.
+  void setOwnAdjust(Iterable<String> paths, ColorAdjust adjust) {
+    for (final path in paths) {
+      if (adjust == colorAdjustOf(choiceFor(path).look)) {
+        _ownAdjusts.remove(path);
+      } else {
+        _ownAdjusts[path] = adjust;
+      }
+    }
+    notifyListeners();
+    unawaited(_compose());
+  }
+
+  /// The photo at [path] takes its profile's adjustments again.
+  void clearOwnAdjust(String path) {
+    if (_ownAdjusts.remove(path) != null) {
+      notifyListeners();
+      unawaited(_compose());
+    }
+  }
+
+  /// The part kept of the photo at [path]: its own, else the whole photo.
+  PictureCut cutFor(String path) => _ownCuts[path] ?? const PictureCut();
+
+  /// The photos at [paths] written as the part [cut] of them; the whole
+  /// photo is no part of its own.
+  void setOwnCut(Iterable<String> paths, PictureCut cut) {
+    for (final path in paths) {
+      if (cut.whole || cut.shape == ShareShape.portraitBars) {
+        _ownCuts.remove(path);
+      } else {
+        _ownCuts[path] = cut;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// The colour of the picture shown: a photo's own, else the run's.
+  PhotoChoice get shownChoice {
+    final path = _shownPath;
+    final own = path == null || _videoPath != null ? null : _ownChoices[path];
+    return own ?? runChoice;
+  }
+
+  /// The photo shown has a colour of its own: its choice; `null` else.
+  PhotoChoice? get shownOwnChoice {
+    final path = _shownPath;
+    return path == null || _videoPath != null ? null : _ownChoices[path];
+  }
+
+  /// The photos at [paths] given [choice] of their own; a photo whose
+  /// choice is the run's has none.
+  void setOwnChoice(Iterable<String> paths, PhotoChoice given) {
+    // No style without a correction.
+    final choice = given.look == lookOff
+        ? (look: lookOff, style: null, strength: given.strength)
+        : given;
+    final run = runChoice;
+    for (final path in paths) {
+      if (sameChoice(choice, run, offLook: lookOff)) {
+        _ownChoices.remove(path);
+      } else {
+        _ownChoices[path] = choice;
+      }
+    }
+    notifyListeners();
+    unawaited(_compose());
+  }
+
+  /// The photo at [path] takes the run's colour again.
+  void clearOwnChoice(String path) {
+    final had = hasOwnChoice(path);
+    _ownChoices.remove(path);
+    _ownAdjusts.remove(path);
+    _ownCuts.remove(path);
+    if (had) {
+      notifyListeners();
+      unawaited(_compose());
+    }
+  }
+
+  /// Every photo takes the run's colour again (the Review page's "Reset
+  /// All").
+  void clearOwnChoices() {
+    if (_ownChoices.isNotEmpty ||
+        _ownAdjusts.isNotEmpty ||
+        _ownCuts.isNotEmpty) {
+      _ownChoices.clear();
+      _ownAdjusts.clear();
+      _ownCuts.clear();
+      notifyListeners();
+      unawaited(_compose());
+    }
+  }
+
+  /// [choice] for every photo: the run's, and no photo keeps its own.
+  /// With [adjust] those adjustments too, as the look's profile's (kept
+  /// in the settings, as the Color page's sliders'); a part kept of a
+  /// photo stays that photo's.
+  void useForAll(PhotoChoice choice, {ColorAdjust? adjust}) {
+    _ownChoices.clear();
+    _ownAdjusts.clear();
+    if (adjust != null &&
+        choice.look != lookOff &&
+        adjust != colorAdjustOf(choice.look)) {
+      if (adjust.isNone) {
+        _adjusts.remove(choice.look);
+      } else {
+        _adjusts[choice.look] = adjust;
+      }
+      _remember(colorAdjustKey, colorAdjustsSaved(_adjusts));
+      review.clear();
+      reviewLarge.clear();
+      _looksOf = null;
+      _stripsOf = null;
+      unawaited(_makeLooks());
+    }
+    _style = colorStyleNamed(choice.style)?.name;
+    _styleStrength = choice.strength.clamp(0.0, 1.0);
+    if (look != choice.look) {
+      look = choice.look;
+    } else {
+      notifyListeners();
+      unawaited(_compose());
+    }
+  }
+
+  /// The photos the Review page shows: the picked files that are photos,
+  /// one of each RAW + JPEG pair, the one the run takes.
+  /// A folder as the source gives its photos, as the run takes them (a
+  /// phone's picks are such a folder, owner, 2026-12-23).
+  List<String> get reviewPhotos {
+    if (!identical(_reviewOf, _sourceFiles) || _reviewFolder != _source) {
+      _reviewOf = _sourceFiles;
+      _reviewFolder = _source;
+      _reviewPhotos = [
+        for (final file in _reviewSource())
+          if (!_videoSuffixes.contains(p.extension(file).toLowerCase())) file,
+      ];
+    }
+    return _reviewPhotos;
+  }
+
+  List<String> _reviewSource() {
+    if (_sourceFiles.isNotEmpty) {
+      return settledPairs(_sourceFiles).files;
+    }
+    final folder = _source.trim();
+    if (folder.isEmpty || !FileSystemEntity.isDirectorySync(folder)) {
+      return const [];
+    }
+    try {
+      return settledPairs(batchFiles(folder)).files;
+    } on FileSystemException {
+      return const [];
+    }
+  }
+
+  List<String>? _reviewOf;
+  String? _reviewFolder;
+  List<String> _reviewPhotos = const [];
+
+  /// Whether the Review page is offered: two photos or more picked.
+  bool get reviewOffered => reviewPhotos.length > 1;
+
+  /// The small pictures of the Review page.
+  late final ReviewPictures review;
+
+  /// The longer side of the Review page's pictures, in pixels.
+  static const reviewSide = 480;
+
+  /// The pictures of the Review page's photo shown large (owner on the
+  /// Mac, 2026-12-26: the small one enlarged was "very low" in
+  /// resolution; spec §10.277 (e)): a few, made when one is looked at.
+  late final ReviewPictures reviewLarge;
+
+  /// The longer side of the photo shown large, in pixels.
+  static const reviewLargeSide = 2400;
+
+  Future<RgbImage?> _readSmall(String path) => _readSized(path, reviewSide);
+
+  // The photo at [path] with [side] across; `null` when it cannot be read.
+  Future<RgbImage?> _readSized(String path, int side) async {
+    final small = side <= reviewSide;
+    final quick = photoThumbReader;
+    if (quick != null && !isRawPath(path)) {
+      // The system's small picture, where it has one.
+      final read = await quick(path, side);
+      if (read != null) {
+        return read;
+      }
+    }
+    try {
+      final codec = await ui.instantiateImageCodec(
+        await photoBytes(path, thumb: small, preview: !small),
+        targetWidth: side,
+      );
+      final image = (await codec.getNextFrame()).image;
+      codec.dispose();
+      try {
+        return await _rgbOf(image);
+      } finally {
+        image.dispose();
+      }
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<RgbImage> _correctSmall(RgbImage small, String look) =>
+      _correctOwnSmall(small, look, null);
+
+  // What tells a photo's pictures apart from the same look's of the
+  // others: its own adjustments.
+  String _ownVariant(String path, String look) {
+    final own = _ownAdjusts[path];
+    return own == null
+        ? ''
+        : [
+            for (final slider in ColorAdjustSlider.values)
+              own.valueOf(slider).toStringAsFixed(3),
+          ].join(' ');
+  }
+
+  Future<RgbImage> _correctOwnSmall(
+    RgbImage small,
+    String look,
+    String? path,
+  ) async {
+    final job = (
+      ColorProfile.fromMap(
+        (_valuesFor(path, look) ?? const {}).cast<String, dynamic>(),
+      ),
+      small,
+    );
+    return _isAuto(look)
+        ? (await compute(autoCorrectedJob, job)).$1
+        : await _correct(job);
+  }
+
+  /// The frame shown as the profile chosen makes it, with the style
+  /// [name] laid over it at full strength, small; `null` until made.
+  ui.Image? styleImage(String name) => _styleLooks[name];
+  final _styleLooks = <String, ui.Image>{};
+  // The small corrected frames the styles are laid over, by look.
+  final _lookRgb = <String, RgbImage>{};
+  String? _styleLooksOf;
+  int _styleTicket = 0;
+
+  Future<void> _makeStyleLooks() async {
+    // Never while the page builds: it may be what asked.
+    await Future<void>.value();
+    if (_disposed) {
+      return;
+    }
+    final base = _lookRgb[shownChoice.look];
+    final key = '${shownChoice.look} ${identityHashCode(base)}';
+    if (!_wantLooks || key == _styleLooksOf) {
+      return;
+    }
+    if (base == null) {
+      // Not made yet for the frame shown: the last frame's go.
+      if (_styleLooks.isNotEmpty) {
+        final old = [..._styleLooks.values];
+        _styleLooks.clear();
+        notifyListeners();
+        for (final image in old) {
+          image.dispose();
+        }
+      }
+      return;
+    }
+    _styleLooksOf = key;
+    final ticket = ++_styleTicket;
+    final made = <String, ui.Image>{};
+    for (final name in colorStyleNames) {
+      final style = colorStyleNamed(name)!;
+      made[name] = await imageOfRgb(
+        RgbImage(base.width, base.height, applyColorStyle(base.rgb, style)),
+      );
+    }
+    if (ticket != _styleTicket || _disposed) {
+      for (final image in made.values) {
+        image.dispose();
+      }
+      return;
+    }
+    final old = [..._styleLooks.values];
+    _styleLooks
+      ..clear()
+      ..addAll(made);
+    notifyListeners();
+    for (final image in old) {
+      image.dispose();
+    }
+  }
+
+  // A photo's own choice as the run takes it.
+  PhotoColor _photoColorOf(PhotoChoice choice, String path) {
+    final off = choice.look == lookOff;
+    return PhotoColor(
+      profileName: choice.look,
+      profile: off
+          ? null
+          : ColorProfile.fromMap(
+              (_valuesFor(path, choice.look) ?? const {})
+                  .cast<String, dynamic>(),
+            ),
+      auto: !off && _isAuto(choice.look),
+      style: choice.style,
+      styleStrength: choice.strength,
+    );
+  }
+
+  // -- a video's profiles at its start, middle and end ------------------------
+
+  /// The video shown at a tenth, half and nine tenths of its length as
+  /// the profile [name] corrects each of those frames, small; `null`
+  /// until made (spec §10.261).
+  List<ui.Image>? videoStrip(String name) => _strips[name];
+  final _strips = <String, List<ui.Image>>{};
+  // The video the strips were last made for, and the one they show.
+  String? _stripsOf;
+  String? _stripsVideo;
+  int _stripsTicket = 0;
+
+  /// How many frames a strip has.
+  static const stripFrames = 3;
+
+  /// Where in a video of [seconds] the strips' frames are (owner,
+  /// 2026-12-26; spec §10.261): a second in, half way, and a second
+  /// before the end, so that the first and the last are not a fade or
+  /// the camera being raised. A video shorter than 4 s: a quarter in,
+  /// half way and three quarters.
+  static List<double> stripTimes(double seconds) => seconds < 4
+      ? [seconds / 4, seconds / 2, seconds * 3 / 4]
+      : [1, seconds / 2, seconds - 1];
+
+  Future<void> _makeStrips() async {
+    final path = _videoPath;
+    if (!_wantLooks || path == null || path == _stripsOf || _playing) {
+      return;
+    }
+    _stripsOf = path;
+    final ticket = ++_stripsTicket;
+    final made = <String, List<ui.Image>>{};
+    try {
+      // Asked for while the page builds: what it shows changes after.
+      final tools = await engine();
+      if (ticket != _stripsTicket || _disposed) {
+        return;
+      }
+      if (_stripsVideo != path) {
+        // Another video: the last one's frames are not shown meanwhile.
+        _stripsVideo = path;
+        final old = [for (final strip in _strips.values) ...strip];
+        _strips.clear();
+        notifyListeners();
+        for (final image in old) {
+          image.dispose();
+        }
+      }
+      final seconds = _scrubMax / (_fps > 0 ? _fps : 30);
+      final width = lookSide;
+      final height = math.max(1, (lookSide * _viewH / _viewW).round());
+      final frames = <RgbImage>[];
+      for (final at in stripTimes(seconds)) {
+        final frame = await tools.frameAt(path, at, width, height);
+        if (ticket != _stripsTicket || _disposed) {
+          return;
+        }
+        if (frame == null) {
+          // Asked again with the next frame shown.
+          _stripsOf = null;
+          return;
+        }
+        frames.add(frame);
+      }
+      for (final name in everyLook) {
+        if (ticket != _stripsTicket || _disposed) {
+          break;
+        }
+        final strip = <ui.Image>[];
+        for (final frame in frames) {
+          // A video under Auto takes the profile Auto starts from (spec
+          // §10.119 (b)); each frame is analysed by itself, as the run
+          // analyses the video every two seconds.
+          final done = name == lookOff
+              ? frame
+              : await _correct((_shownProfile(_valuesOf(name)), frame));
+          strip.add(await imageOfRgb(done));
+        }
+        made[name] = strip;
+      }
+    } on Object {
+      // A strip that cannot be made is shown without its pictures.
+    }
+    if (ticket != _stripsTicket || _disposed) {
+      for (final strip in made.values) {
+        for (final image in strip) {
+          image.dispose();
+        }
+      }
+      return;
+    }
+    final old = [for (final strip in _strips.values) ...strip];
+    _strips
+      ..clear()
+      ..addAll(made);
+    notifyListeners();
+    for (final image in old) {
+      image.dispose();
     }
   }
 
@@ -3760,9 +4599,11 @@ class ColorController extends ChangeNotifier
         identical(_looksOf, frame)) {
       return;
     }
+    unawaited(_makeStrips());
     final ticket = ++_looksTicket;
     _looksOf = frame;
     final made = <String, ui.Image>{};
+    final rgbs = <String, RgbImage>{};
     try {
       final scale = lookSide / math.max(frame.width, frame.height);
       final width = math.max(1, (frame.width * scale).round());
@@ -3790,24 +4631,20 @@ class ColorController extends ChangeNotifier
           rgb[o + 2] = rgba[i + 2];
         }
         final sample = RgbImage(width, height, rgb);
+        rgbs[lookOff] = sample;
         // Every profile's: a computer shows them all (spec §10.223).
         for (final name in everyLook.skip(1)) {
           if (ticket != _looksTicket || _disposed) {
             break;
           }
-          final auto = name == autoProfileName && !profiles.containsKey(name);
-          final values = auto
-              ? profiles[autoBaseProfileName] ?? profiles['default']
-              : profiles[name];
-          final job = (
-            ColorProfile.fromMap((values ?? const {}).cast<String, dynamic>()),
-            sample,
-          );
+          final auto = _isAuto(name);
+          final job = (_shownProfile(_valuesOf(name)), sample);
           // A photo as Auto would choose for it; a video takes the
           // profile Auto starts from (spec §10.119 (b)).
           final done = auto && _videoPath == null
               ? (await compute(autoCorrectedJob, job)).$1
               : await _correct(job);
+          rgbs[name] = done;
           made[name] = await _imageOf(done);
         }
       }
@@ -3824,10 +4661,14 @@ class ColorController extends ChangeNotifier
     _looks
       ..clear()
       ..addAll(made);
+    _lookRgb
+      ..clear()
+      ..addAll(rgbs);
     notifyListeners();
     for (final image in old) {
       image.dispose();
     }
+    unawaited(_makeStyleLooks());
   }
 
   /// The preview frame, colour corrected when that is on, with the
@@ -3841,6 +4682,7 @@ class ColorController extends ChangeNotifier
       return;
     }
     unawaited(_makeLooks());
+    unawaited(_makeStyleLooks());
     // Copies of its own: a scrub may replace the frame meanwhile.
     final plain = frame.clone();
     final original = frame.clone();
@@ -4386,10 +5228,13 @@ class ColorController extends ChangeNotifier
           logsDir: _logs.trim().isEmpty ? null : _logs.trim(),
           keptLogsDir: keptLogsDir,
           colorProfileName: _color ? _profile : null,
+          // With the videos' sharpness (spec §10.273); photos keep their
+          // profile's.
           colorProfile: _color
-              ? ColorProfile.fromMap(
-                  (profile ?? const {}).cast<String, dynamic>(),
-                )
+              ? ColorProfile.fromMap({
+                  ...(profile ?? const {}).cast<String, dynamic>(),
+                  'video_sharpness': _videoSharpness.amount,
+                })
               : null,
           autoColor: _color && autoColor,
           overlays: [for (final o in overlays) o.instance],
@@ -4407,6 +5252,13 @@ class ColorController extends ChangeNotifier
           noOverwrite: _skipExisting,
           hwAccel: _hwAccel,
           mediaShiftSeconds: _mediaShiftSeconds,
+          colorStyle: _style,
+          colorStyleStrength: _styleStrength,
+          photoColors: {
+            for (final path in {..._ownChoices.keys, ..._ownAdjusts.keys})
+              path: _photoColorOf(choiceFor(path), path),
+          },
+          photoCuts: {..._ownCuts},
         ),
         this,
       );
@@ -4593,6 +5445,16 @@ class ColorController extends ChangeNotifier
     for (final image in _looks.values) {
       image.dispose();
     }
+    for (final image in _styleLooks.values) {
+      image.dispose();
+    }
+    for (final strip in _strips.values) {
+      for (final image in strip) {
+        image.dispose();
+      }
+    }
+    review.dispose();
+    reviewLarge.dispose();
     super.dispose();
   }
 

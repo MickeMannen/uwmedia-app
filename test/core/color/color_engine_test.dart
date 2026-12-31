@@ -4,6 +4,7 @@
 // text). The made-up frames are built here by the generator's own formula.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -96,12 +97,13 @@ void main() {
   ];
 
   test('assets/color.yaml has the Python app\'s default as the fixture has '
-      'it, and the app\'s own punchy and vivid (spec §10.101, §10.119)', () {
+      'it, and the app\'s own punchy, warm and vivid (spec §10.101, §10.119, '
+      '§10.270)', () {
     final text = File('assets/color.yaml').readAsStringSync();
     // Python's third profile, subtle, is not bundled (owner, 2026-11-24).
     expect(text, isNot(contains('subtle:')));
     final bundled = mergedColorProfiles(text, null);
-    expect(bundled.keys, ['default', 'vivid', 'punchy']);
+    expect(bundled.keys, ['default', 'punchy', 'warm', 'vivid']);
     // punchy: default with a stronger red restore and the look.
     expect(bundled['punchy'], {
       ...bundled['default']!,
@@ -110,16 +112,20 @@ void main() {
       'vibrance': 0.7,
       'contrast': 0.3,
     });
-    // vivid (owner, 2026-11-29, from the choices on 192 photos): punchy
-    // with more vibrance and a red fill that falls as red is left. The
+    // warm (owner, 2026-12-26): default with red up and blue down
+    // together, and a little of the look.
+    expect(bundled['warm'], {
+      ...bundled['default']!,
+      'vibrance': 0.5,
+      'contrast': 0.15,
+      'red_push': 0.12,
+      'blue_push': -0.12,
+    });
+    // vivid: punchy with more vibrance. Its smaller red fill turned bright
+    // water pink and is gone (owner, 2026-12-26; spec §10.270). The
     // Python app's vivid is not bundled any more; its fixtures carry
     // their own profile.
-    expect(bundled['vivid'], {
-      ...bundled['punchy']!,
-      'red_threshold': 0.45,
-      'red_scale': 0.55,
-      'vibrance': 1.0,
-    });
+    expect(bundled['vivid'], {...bundled['punchy']!, 'vibrance': 1.0});
     final pythonVivid =
         (_reference['profiles'] as Map<String, dynamic>)['vivid']
             as Map<String, dynamic>;
@@ -134,7 +140,7 @@ void main() {
         (_reference['profiles'] as Map<String, dynamic>)['default']
             as Map<String, dynamic>;
     // Every value of the profile stands in the file under its name.
-    final block = text.substring(0, text.indexOf('vivid:\n'));
+    final block = text.substring(0, text.indexOf('punchy:\n'));
     for (final e in profile.entries) {
       expect(block, contains('  ${e.key}: ${e.value}\n'), reason: e.key);
     }
@@ -274,6 +280,99 @@ void main() {
         expect(a.filter, c['filter']);
       });
     }
+  });
+
+  test('open water: the correction let go where there is no detail '
+      '(spec §10.271)', () {
+    expect(openWaterDetail(0, 100), 1.0);
+    expect(openWaterDetail(20, 100), 1.0);
+    expect(openWaterDetail(60, 100), closeTo(0.5, 1e-9));
+    expect(openWaterDetail(100, 100), 0.0);
+    expect(openWaterDetail(5000, 100), 0.0);
+    // Blue-green water, smooth from top to bottom, nothing in front.
+    RgbImage water() {
+      const w = 240, h = 160;
+      final rgb = Uint8List(w * h * 3);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final i = (y * w + x) * 3;
+          rgb[i] = 60 - y ~/ 8;
+          rgb[i + 1] = 170 - y ~/ 4;
+          rgb[i + 2] = 200 - y ~/ 5;
+        }
+      }
+      return RgbImage(w, h, rgb);
+    }
+
+    // The same with a reef across the lower half: detail to balance on.
+    RgbImage reef() {
+      final image = water();
+      for (var y = 80; y < 160; y++) {
+        for (var x = 0; x < 240; x++) {
+          final i = (y * 240 + x) * 3;
+          final spot = ((x ~/ 3) * 7 + (y ~/ 3) * 13) % 5 == 0;
+          image.rgb[i] = spot ? 140 : 70;
+          image.rgb[i + 1] = spot ? 120 : 110;
+          image.rgb[i + 2] = spot ? 60 : 100;
+        }
+      }
+      return image;
+    }
+
+    const off = ColorProfile();
+    const on = ColorProfile(gwOpenWater: 1.0);
+    // Off: as before, the water balanced towards grey.
+    final before = ColorEngine(off).analyze(water());
+    expect(before.openWater, 0.0);
+    final let = ColorEngine(on).analyze(water());
+    expect(let.openWater, 1.0);
+    // In full: no fill and no balance, the water's own blue kept.
+    expect(let.cf, (0.0, 0.0));
+    expect(let.gw, (1.0, 1.0, 1.0));
+    final rgb = ColorEngine(on).correct(water().rgb, let.filter);
+    final middle = (80 * 240 + 120) * 3;
+    expect(rgb[middle + 2], greaterThan(rgb[middle] + 60), reason: 'blue');
+    // With detail, the setting changes nothing.
+    final withReef = ColorEngine(on).analyze(reef());
+    expect(withReef.openWater, 0.0);
+    expect(withReef.filter, ColorEngine(off).analyze(reef()).filter);
+    // The setting is read and written under its key.
+    expect(ColorProfile.fromMap({'gw_open_water': 0.5}).gwOpenWater, 0.5);
+    expect(on.toMap()['gw_open_water'], 1.0);
+  });
+
+  test('no balance factor more than the limit times another (spec '
+      '§10.272)', () {
+    // No limit, or a factor that is not more than 1: as it is.
+    expect(spreadLimited((3.0, 1.0, 0.8), 0.0), (3.0, 1.0, 0.8));
+    expect(spreadLimited((3.0, 1.0, 0.8), 1.0), (3.0, 1.0, 0.8));
+    // The smaller ones raised to a half of the largest, which is kept.
+    expect(spreadLimited((3.0, 1.0, 0.8), 2.0), (3.0, 1.5, 1.5));
+    expect(spreadLimited((1.2, 1.0, 2.4), 2.0), (1.2, 1.2, 2.4));
+    // Within the limit: unchanged.
+    expect(spreadLimited((1.5, 1.0, 0.9), 2.0), (1.5, 1.0, 0.9));
+    // In the analysis: a red-poor frame's balance held, the filter too.
+    final image = RgbImage(64, 64, Uint8List(64 * 64 * 3));
+    for (var i = 0; i < image.rgb.length; i += 3) {
+      final spot = (i ~/ 3) % 7 == 0;
+      image.rgb[i] = spot ? 30 : 20;
+      image.rgb[i + 1] = spot ? 160 : 120;
+      image.rgb[i + 2] = spot ? 120 : 90;
+    }
+    const free = ColorProfile();
+    const held = ColorProfile(gwMaxSpread: 1.2);
+    final gw = ColorEngine(free).analyze(image).gw;
+    final limited = ColorEngine(held).analyze(image).gw;
+    final most = [gw.$1, gw.$2, gw.$3].reduce(math.max);
+    final least = [gw.$1, gw.$2, gw.$3].reduce(math.min);
+    expect(most / least, greaterThan(1.3), reason: 'the frame needs it');
+    final most2 = [limited.$1, limited.$2, limited.$3].reduce(math.max);
+    final least2 = [limited.$1, limited.$2, limited.$3].reduce(math.min);
+    expect(most2 / least2, closeTo(1.2, 1e-9));
+    expect(most2, closeTo(most, 1e-9));
+    // The setting is read and written under its key.
+    expect(ColorProfile.fromMap({'gw_max_spread': 1.5}).gwMaxSpread, 1.5);
+    expect(held.toMap()['gw_max_spread'], 1.2);
   });
 
   test('an all-black frame gives a filter that changes nothing (Python: '
@@ -599,8 +698,12 @@ void main() {
       );
       final text = File('assets/color.yaml').readAsStringSync();
       final bundled = mergedColorProfiles(text, null);
-      for (final name in ['default', 'vivid', 'punchy']) {
+      for (final name in ['default', 'punchy', 'warm', 'vivid']) {
         expect(bundled[name]!['black_point_max'], 0.3, reason: name);
+        // Open water let go in full (owner, 2026-12-26; spec §10.271).
+        expect(bundled[name]!['gw_open_water'], 1.0, reason: name);
+        // The balance held to a spread of 2 (owner, 2026-12-26; §10.272).
+        expect(bundled[name]!['gw_max_spread'], 2.0, reason: name);
       }
     });
 
@@ -616,6 +719,20 @@ void main() {
       expect(merged['mine'], {'black_point_max': 0.3, 'darkness': 0.1});
       expect(merged['off'], {'black_point_max': 0.0});
       expect(merged['empty'], {'black_point_max': 0.3});
+      // Open water the same way (spec §10.271).
+      expect(
+        mergedColorProfiles(
+          'default:\n  black_point_max: 0.3\n  gw_open_water: 1.0\n'
+              '  gw_max_spread: 2.0\n',
+          'mine:\n  darkness: 0.1\n',
+        )['mine'],
+        {
+          'black_point_max': 0.3,
+          'gw_open_water': 1.0,
+          'gw_max_spread': 2.0,
+          'darkness': 0.1,
+        },
+      );
       // Bundled profiles without it (a build before this): nothing added.
       expect(mergedColorProfiles('default:\n  darkness: 0.0\n', 'mine:\n'), {
         'default': {'darkness': 0.0},

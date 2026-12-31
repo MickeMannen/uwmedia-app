@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "UWMedia" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "uwmedia" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2025 Mikael Christersson. MIT License." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2025-2026 Mikael Christersson. Apache License 2.0." "\0"
             VALUE "OriginalFilename", "uwmedia.exe" "\0"
             VALUE "ProductName", "UWMedia" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

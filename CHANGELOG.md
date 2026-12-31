@@ -4,6 +4,67 @@ All notable changes to the UWMedia app are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the
 git tags.
 
+## [0.4.1] - 2026-12-31
+
+### Added
+
+- Color: sliders under the profiles, on computers and phones: Warmth, Red, Brightness and Contrast, to adjust the profile chosen by hand, and Sharpness for photos (from no sharpening to much more than the profile's own). The preview follows as you drag, photos and videos are saved the same way, and each profile remembers its own adjustments; Reset brings the profile back as it is.
+- Color: a Sharpness choice for videos, beside the profiles: Normal (as before), Crisp or Sharp. The preview shows it, and the choice is kept for the next video. Sharper videos are larger files and show more grain in dark or murky water.
+- Color: styles for a photo, under the profiles: Golden, Tropical, Deep blue, Soft, Film and Black & white, each shown as a small picture of your photo, with a strength slider. The profile still corrects the water from each photo; the style gives the result its own colour. Videos keep the profiles alone.
+- Color: with two photos or more, "Review photos…" opens a page with every photo as it will be saved. Pick any photo to give it its own profile and style, or copy one photo's colour to all or to the photos you check. These choices last until the app is closed.
+- Color: on the Review page, double-click a photo (tap it twice on a phone) to see it large over the others; click it, the cross or Escape to go back.
+- Color: on the Review page, the Adjust sliders (Warmth, Red, Brightness, Contrast, Sharpness) for the photo you picked, for that photo alone. "Reset" takes it back to its profile's; "Apply to All" gives every photo the same.
+- Color: on the Review page, crop each photo on its own: choose a shape (As shot keeps the photo's aspect ratio, or Portrait, Landscape, Square) and zoom in. Show the photo large to drag it to the part you want, and zoom there with the scroll wheel or two fingers. The photo is saved as that part.
+- Log Viewer and Dives: move the pointer over the depth profile, or a finger along it on a phone, to see the time, the depth, the deco stop, the time to surface and each tank's pressure at that point of the dive.
+- Log Viewer and Dives: the dive list is folded by month, as on the Dive Logs page, so a long list is easy to get through. The newest month is open, and each month shows how many dives it holds.
+- Log Viewer and Dives: the depth profile also draws the no-deco limit and each tank's pressure, and shows the no-deco limit at the pointer. Click a name in the legend to hide or show its line.
+- Color and Overlay Generator: when a photo or video has no dive and you have set up Subsurface's cloud on the Dive Logs page, "Fetch from Subsurface" is offered there, next to the Garmin offer.
+- Dive Logs: a "Priority of log sources" section. When the same dive came from more than one source (Garmin, Subsurface's cloud, a dive computer, imported files), you set which source counts. It is grey while all your logs come from one source.
+- Dive Logs: "Fetch from Subsurface" is beside "Import logs…" and "Fetch from Garmin" once the cloud account is set up.
+- Color: an (i) mark beside the clock offset explains how to set it.
+- Color: a RAW photo shows "RAW" in the lower right corner of the preview and of its pictures on the Review page.
+- Color: swipe the preview sideways to go to the next or previous photo or video, as well as using the arrows.
+- iPhone and Android: the Review page is there for photos picked from the library too.
+- iPhone and Android: a Dives page lists every dive kept in the app, newest first. Tap one to see its depth profile, as on a computer's Log Viewer: the deco ceiling, the PO2 of a rebreather, the tanks, the events and the dive's details, with arrows to the next dive.
+- iPhone and Android: a dive your Garmin split in two can be merged on the Dives page. The merged dive is kept in the app and listed in place of its two halves, which are kept too and come back if you delete the merged one; the Color page matches photos and videos to the merged dive.
+- Log Viewer and Dives: Merge works for UDDF and Subsurface logs too, not only Garmin. The merged dive is saved in the same format as its two halves, with both halves' samples, gases and tanks.
+- Windows and Linux: Follow a subject follows a diver or a fish by itself, as on the Mac and the phones: draw a box around it and choose "Follow it", forward and back, with the doubtful places shown. Until now the window was moved by hand there.
+- Android: Follow a subject follows a diver or a fish by itself, as on the iPhone: draw a box around it and tap "Follow it", forward and back, with the doubtful places shown. Until now the window was moved by hand on Android.
+- Dive Profile Builder: a calendar button beside Start opens a date picker and then a time picker, starting from the time typed (or now); typing the start works as before.
+- Color, on computers: a Dehaze slider for photos among the Adjust sliders, from 0 to 100. It lifts the haze of the water between you and the subject, so a murky or distant shot gets its depth and colour back; a clear shot hardly changes. High values show more grain in open water. Colours are held back at high values, so a faint tint in dark water (a night shot lit by a torch) grows less. Also for one photo on the Review page. Videos and the phones do not have it yet.
+
+### Changed
+
+- Color, on a phone held upright: the tabs and the small pictures of the profiles and styles are lower, so the profiles and the styles are both seen under the photo without scrolling. On the Review page the corrections and styles are one row each, moved sideways.
+- Color, Review photos: the Adjust sliders now change the photo while you drag them, not only when you let go, so a value can be fine-tuned by eye.
+- Color, Review photos: a photo shown large says "Loading the full picture…" until the sharp picture is there, and the photo stays in view while a change is being made instead of going blank.
+- Windows and Linux: RAW photos open faster on the Review page and at the start of a run; the app no longer works out a RAW file's white balance twice.
+- Color: Style and "Review photos…" now come before the Adjust sliders, so the Review page is easier to find; on a phone "Review photos…" is the first thing on the Color tab. The text under Auto is gone, and the text under Watermarks is behind an (i) mark beside the heading.
+- Log Viewer: the page opens on the logs imported on the Dive Logs page. Opening a log file or a folder shows only those dives; "The imported logs" in the same menu brings the others back. The lines with the file names, the number of dives added, the number of samples and the note on sensor names are gone.
+- Color: on the Review page, "Reset All" puts every photo back to the Color page's colour and "Apply to All" gives every photo the chosen photo's colour; they replace "As the others" and "Use … for all". The line above the photos is gone, its (i) stays.
+- Resize: on a computer the "Choose videos…" and "Save to…" buttons are on one row, with the number of videos and the destination under them.
+- Follow a subject: the button that opens every control (the subject's box, the window and the keyframes) is now called "Advanced".
+- Color: the "Before and after" list is gone from a computer's Color tab; the Compare button under the picture shows the original against the corrected picture. A comparison can no longer be saved as a file from the page.
+- Color: the help texts under a video's profiles and under Sharpness are gone, to leave room for the controls.
+- Color: the colour profiles are now Natural, Strong and Warm, three looks that are easy to tell apart, on phones and computers alike. Warm gives sand and reef a warmer tone. Vivid no longer turns bright water near the surface pink; it is now the same as Strong and is only shown if you chose it before.
+- Color: open blue water with nothing in front of it keeps its blue instead of turning grey, pink or peach, in photos and in the open-water stretches of a video.
+- Color: a photo that already has strong reds, such as a red sponge close up, no longer has them pushed to neon.
+- About: UWMedia is licensed under the Apache License 2.0 from this version on; versions up to 0.3 stay under the MIT License.
+- Follow a subject: a Smoothness slider on the Check step calms how the window follows the subject, and moving it changes the followed path at once. Following is a little calmer than before at the start.
+- Log Viewer: Merge offers only dives from the same dive computer, so with two computers on one dive the other computer's next dive is no longer offered.
+- Color: a video's profiles are shown as rows of three frames, a second in, the middle and a second before the end of the clip, so you can see how each profile follows the light through it.
+- Color on a computer: a video that plays keeps playing when you switch to the Edit tab or back, instead of stopping. Back on another tab it stops only if it is outside the part that will be saved.
+
+### Fixed
+
+- Color: a playing video's colours no longer jump from second to second in the preview (seen where something large moves through open water). The preview's correction is now steadied and faded as the saved video's is.
+- Windows: when you stop a run, the half-written video is removed even if Windows still holds the file for a moment. It could stay in the output folder under the name of a finished video.
+- iPhone and Android: Color failed on photos with no date in them, such as pictures saved from a chat or screenshots ("Could not extract metadata"), and saved nothing. They are now corrected and saved like any other photo, with the file's own time.
+- Color: the picture no longer changes size when you go from "Off" to a profile or back.
+- Garmin logs: the deco ceiling now uses the gradient factors set on your computer instead of 30/70, so a no-deco dive no longer shows a ceiling in the Log Viewer, on the Dives page and in overlays.
+- Overlays, Log Viewer and Dives: a log that records no NDL now gets one worked out from the dive at the log's gradient factors. A log that records its own NDL keeps it. The worked-out NDL treats each dive as the first of the day.
+- Dive Profile Builder: the readout that follows the pointer over the chart is no longer cut off at the bottom near the deepest point or in the corners; it moves above the pointer when there is no room below.
+
 ## [0.3.8] - 2026-12-24
 
 ### Fixed

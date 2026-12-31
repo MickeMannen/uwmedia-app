@@ -415,6 +415,8 @@ class MobileVideoRun {
           toneMap: clip.hdr && (luts.isNotEmpty || drawn.isNotEmpty),
           part: kept,
           compare: pictures,
+          // Sharpened with the correction (spec §10.273).
+          sharpen: luts.isEmpty ? 0.0 : color?.profile.videoSharpness ?? 0.0,
         ),
         control,
         (percent) =>

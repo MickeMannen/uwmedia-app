@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:uwmedia_app/core/color/color_engine.dart';
+import 'package:uwmedia_app/core/color/played_filter.dart';
 import 'package:uwmedia_app/core/crop/crop_track.dart';
 import 'package:uwmedia_app/core/crop/subject_follow.dart';
 import 'package:uwmedia_app/core/engine/share_sizes.dart';
@@ -205,9 +206,10 @@ const subjectPlayWidth = 960;
 /// takes the time.
 const desktopPlayWidth = 1280;
 
-/// How gently the window moves between keyframes until the user says
-/// otherwise.
-const subjectSmoothness = 0.6;
+/// How gently the window moves between keyframes, and how much a
+/// followed subject's way is steadied (spec §10.268), until the user
+/// says otherwise.
+const subjectSmoothness = followSmoothness;
 
 /// Which way [SubjectStage.follow] follows the subject from its box.
 enum FollowWay { forward, backward, both }
@@ -413,6 +415,8 @@ class SubjectStage extends ChangeNotifier {
 
   void setSmoothness(double value) {
     _smoothness = value.clamp(0.0, 1.0);
+    // The followed keyframes made again, steadied as much (spec §10.268).
+    _applyFollowed();
     notifyListeners();
   }
 
@@ -636,6 +640,7 @@ class SubjectStage extends ChangeNotifier {
       _followed,
       windowWidth: windowWidth,
       windowHeight: windowHeight,
+      smoothness: _smoothness,
       replaced: from == null
           ? null
           : (t) =>
@@ -908,6 +913,10 @@ class SubjectStage extends ChangeNotifier {
         : _grabbed(from, w, h, ticket);
     final watch = Stopwatch()..start();
     SubjectLook? look;
+    // The analyses held steady and faded, as the run's are (spec
+    // §10.290).
+    final steady = PlayedFilter();
+    var shownAt = 0.0;
     var lookAt = double.negativeInfinity;
     var looking = false;
     var first = true;
@@ -919,7 +928,12 @@ class SubjectStage extends ChangeNotifier {
         }
         if (first) {
           // The first frame waits for its own correction.
-          look = await lookOf(frame);
+          final own = await lookOf(frame);
+          look = own;
+          if (own != null) {
+            steady.add(at, own.$2);
+          }
+          shownAt = at;
           lookAt = at;
           first = false;
           watch.reset();
@@ -932,6 +946,9 @@ class SubjectStage extends ChangeNotifier {
                 .then((fresh) {
                   if (ticket == _ticket) {
                     look = fresh;
+                    if (fresh != null) {
+                      steady.add(shownAt, fresh.$2);
+                    }
                   }
                 })
                 .whenComplete(() => looking = false),
@@ -946,7 +963,12 @@ class SubjectStage extends ChangeNotifier {
         if (ticket != _ticket || _disposed) {
           break;
         }
-        final next = await imageOf(frame, _original ? null : look);
+        final now = look;
+        final next = await imageOf(
+          frame,
+          _original || now == null ? null : (now.$1, steady.at(at) ?? now.$2),
+        );
+        shownAt = at;
         if (ticket != _ticket || _disposed) {
           next.dispose();
           break;

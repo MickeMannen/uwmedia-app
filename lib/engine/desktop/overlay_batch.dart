@@ -404,13 +404,13 @@ class OverlayBatch {
         }
       }
     } on RunStopped {
-      begun.remove();
+      await begun.remove();
       rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped) {
-      begun.remove();
+      await begun.remove();
       throw const RunStopped();
     }
     // A PNG sequence is a folder: nothing to tag.
@@ -502,13 +502,13 @@ class OverlayBatch {
         control: control,
       );
     } on RunStopped {
-      begun.remove();
+      await begun.remove();
       rethrow;
     } finally {
       _running.remove(control);
     }
     if (control.stopped || _stopped) {
-      begun.remove();
+      await begun.remove();
       throw const RunStopped();
     }
     if (!FileSystemEntity.isDirectorySync(target)) {

@@ -9,6 +9,7 @@
 library;
 
 import 'package:uwmedia_app/core/model/dive.dart';
+import 'package:uwmedia_app/core/model/log_source.dart';
 import 'package:uwmedia_app/core/util/naive_time.dart';
 
 /// What the choice needs to know of a dive.
@@ -24,7 +25,36 @@ String diveChoiceKey(String file, DateTime start) =>
     '$file|${formatNaive(start)}';
 
 class DiveChoice {
-  const DiveChoice({this.prefer = const [], this.use = const {}});
+  const DiveChoice({
+    this.prefer = const [],
+    this.use = const {},
+    this.sources = const [],
+  });
+
+  /// Where the logs come from, in the user's order, the most wanted first
+  /// ([LogSource.id]; owner, 2026-12-27; spec §10.280). Empty: no order.
+  /// It comes after the computers' order: among the logs of a dive that
+  /// still count, those of the source highest here count.
+  final List<String> sources;
+
+  /// This choice with another order of the computers, or of the sources.
+  DiveChoice withOrder({List<String>? prefer, List<String>? sources}) =>
+      DiveChoice(
+        prefer: prefer ?? this.prefer,
+        use: use,
+        sources: sources ?? this.sources,
+      );
+
+  /// This choice with other dives chosen by hand.
+  DiveChoice withUse(Set<String> use) =>
+      DiveChoice(prefer: prefer, use: use, sources: sources);
+
+  /// Where the source of the log [file] stands in the order; `null` when
+  /// it is not in it.
+  int? sourceRank(String file) {
+    final at = sources.indexOf(logSourceOf(file).id);
+    return at < 0 ? null : at;
+  }
 
   /// The computers in the user's order, the most wanted first, as the
   /// logs name them. Empty: no order.
@@ -33,7 +63,7 @@ class DiveChoice {
   /// The dives the user chose by hand ([diveChoiceKey]).
   final Set<String> use;
 
-  bool get isEmpty => prefer.isEmpty && use.isEmpty;
+  bool get isEmpty => prefer.isEmpty && use.isEmpty && sources.isEmpty;
 
   factory DiveChoice.fromJson(Object? json) {
     if (json is! Map) {
@@ -47,12 +77,14 @@ class DiveChoice {
     return DiveChoice(
       prefer: strings(json['prefer']),
       use: strings(json['use']).toSet(),
+      sources: strings(json['sources']),
     );
   }
 
   Map<String, Object?> toJson() => {
     'prefer': prefer,
     'use': use.toList()..sort(),
+    if (sources.isNotEmpty) 'sources': sources,
   };
 
   /// Where [device] stands in the order; `null` when it is not in it.
@@ -97,7 +129,8 @@ typedef DiveChoices = ({
 /// aside: in a group, the dive the user chose by hand counts alone;
 /// without one, the dives of the computer highest in the order count
 /// (when the group's computers are not all outside the order, or the
-/// same). A group the choice says nothing of is left whole.
+/// same), and among those the logs of the source highest in the order of
+/// the sources. A group the choice says nothing of is left whole.
 DiveChoices chooseDives(List<DiveSpan> dives, DiveChoice choice) {
   // Groups: dives joined by [isOneDiveOnTwo], through one another.
   final group = List<int>.generate(dives.length, (i) => i);
@@ -150,13 +183,39 @@ DiveChoices chooseDives(List<DiveSpan> dives, DiveChoice choice) {
       null,
       (a, b) => a == null || b < a ? b : a,
     );
-    if (best == null) {
+    var counting = all;
+    if (best != null) {
+      final winner = all.firstWhere((i) => ranks[i] == best);
+      for (final i in all) {
+        if (ranks[i] != best) {
+          lost[i] = winner;
+        }
+      }
+      counting = [
+        for (final i in all)
+          if (ranks[i] == best) i,
+      ];
+    }
+    // Among those that still count, the source highest in the user's
+    // order (spec §10.280); a group whose sources are all outside the
+    // order, or the same, is left as it is.
+    if (choice.sources.isEmpty || counting.length < 2) {
       continue;
     }
-    final winner = all.firstWhere((i) => ranks[i] == best);
-    for (final i in all) {
-      if (ranks[i] != best) {
-        lost[i] = winner;
+    final from = {
+      for (final i in counting) i: choice.sourceRank(dives[i].file),
+    };
+    final first = from.values.nonNulls.fold<int?>(
+      null,
+      (a, b) => a == null || b < a ? b : a,
+    );
+    if (first == null) {
+      continue;
+    }
+    final taken = counting.firstWhere((i) => from[i] == first);
+    for (final i in counting) {
+      if (from[i] != first) {
+        lost[i] = taken;
       }
     }
   }

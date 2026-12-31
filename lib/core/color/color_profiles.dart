@@ -8,6 +8,20 @@ import 'package:uwmedia_app/core/config/yaml_text.dart';
 /// The file name of the colour profiles, bundled and the user's own.
 const colorYamlName = 'color.yaml';
 
+/// The names the bundled profiles are shown by (owner, 2026-12-26; spec
+/// §10.270): three told apart at a glance. The keys of `color.yaml`, and
+/// so the settings saved with them, stay as they were.
+const bundledProfileLabels = {
+  'default': 'Natural',
+  'punchy': 'Strong',
+  'warm': 'Warm',
+  'vivid': 'Vivid',
+};
+
+/// The name [profile] is shown by: a bundled profile's label, or a user's
+/// profile by its own name.
+String profileLabel(String profile) => bundledProfileLabels[profile] ?? profile;
+
 /// One tuning parameter: its key in a profile, the slider's label, range
 /// and default, and whether it is a whole number.
 typedef ColorParam = ({
@@ -297,7 +311,11 @@ Set<String> bundledProfileNames(String? bundled) =>
 /// profile was saved by a version before it) takes the bundled `default`'s
 /// and so gets the fix; one that has a value, 0 for off included, keeps
 /// its own.
-const addedToBundledProfiles = ['black_point_max'];
+const addedToBundledProfiles = [
+  'black_point_max',
+  'gw_open_water',
+  'gw_max_spread',
+];
 
 /// The bundled profiles and the user's own beside them. A bundled profile
 /// is always as it was shipped: a user profile with a bundled one's name

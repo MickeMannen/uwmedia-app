@@ -12,6 +12,7 @@ import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/plan/profile_chart.dart';
 import 'package:uwmedia_app/core/units/units.dart' as u;
+import 'package:uwmedia_app/core/util/naive_time.dart';
 import 'package:uwmedia_app/engine/file_picks.dart' as fs;
 import 'package:uwmedia_app/pages/dive_profile/dive_profile_controller.dart';
 import 'package:uwmedia_app/pages/dive_profile/profile_painter.dart';
@@ -364,13 +365,25 @@ class _DiveProfilePageState extends State<DiveProfilePage> {
         ),
         _row(
           'Start',
-          BoundField(
-            value: c.startTimeText,
-            onChanged: c.setStartTime,
-            hint: 'YYYY-MM-DD HH:MM (blank = now)',
-            tooltip:
-                'Local date and time the dive starts - set it to match your '
-                'photos and videos',
+          Row(
+            children: [
+              Expanded(
+                child: BoundField(
+                  value: c.startTimeText,
+                  onChanged: c.setStartTime,
+                  hint: 'YYYY-MM-DD HH:MM (blank = now)',
+                  tooltip:
+                      'Local date and time the dive starts - set it to match '
+                      'your photos and videos',
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('profile start pick'),
+                icon: const Icon(Icons.event),
+                tooltip: 'Pick the date and time',
+                onPressed: _pickStart,
+              ),
+            ],
           ),
         ),
         _error(c.logErrorText),
@@ -830,7 +843,7 @@ class _DiveProfilePageState extends State<DiveProfilePage> {
                     if (hover != null &&
                         _dragRow < 0 &&
                         c.cursorInfo.isNotEmpty)
-                      _hoverBox(hover * scale, canvasWidth * scale),
+                      Positioned.fill(child: _hoverBox(hover * scale)),
                   ],
                 ),
               ),
@@ -841,13 +854,11 @@ class _DiveProfilePageState extends State<DiveProfilePage> {
     );
   }
 
-  Widget _hoverBox(Offset at, double width) {
+  Widget _hoverBox(Offset at) {
     final lines = controller.cursorInfo;
     const boxW = 230.0;
-    final left = at.dx + 16 + boxW > width ? at.dx - 16 - boxW : at.dx + 16;
-    return Positioned(
-      left: left < 0 ? 0 : left,
-      top: (at.dy - 60).clamp(0.0, double.infinity),
+    return CustomSingleChildLayout(
+      delegate: HoverBoxLayout(at),
       child: IgnorePointer(
         child: Container(
           width: boxW,
@@ -891,6 +902,40 @@ class _DiveProfilePageState extends State<DiveProfilePage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// The start's date, then its time, picked (roadmap v0.4.0 P1). The
+  /// time picker cancelled keeps the time of day there was; the date
+  /// picker cancelled changes nothing.
+  Future<void> _pickStart() async {
+    final from = controller.startForPicker;
+    final day = await showDatePicker(
+      context: context,
+      // The picker's own calendar day, not a naive timestamp.
+      initialDate: DateTime(from.year, from.month, from.day),
+      firstDate: DateTime(1990),
+      lastDate: DateTime(2100),
+    );
+    if (day == null || !mounted) {
+      return;
+    }
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: from.hour, minute: from.minute),
+    );
+    if (!mounted) {
+      return;
+    }
+    controller.pickStart(
+      naive(
+        day.year,
+        day.month,
+        day.day,
+        time?.hour ?? from.hour,
+        time?.minute ?? from.minute,
+        time == null ? from.second : 0,
       ),
     );
   }
@@ -1182,4 +1227,50 @@ class _ScaleDialogState extends State<_ScaleDialog> {
       ],
     );
   }
+}
+
+/// Where the chart's readout stands (roadmap v0.4.0 P2): beside the
+/// pointer, to its right or, where there is no room, to its left; 60 px
+/// above it, or higher when its foot would leave the chart. Always wholly
+/// inside the chart, as far as the chart is larger than the box.
+class HoverBoxLayout extends SingleChildLayoutDelegate {
+  const HoverBoxLayout(this.at);
+
+  /// The pointer, in the chart's own pixels as shown.
+  final Offset at;
+
+  /// How far the box stands from the pointer, beside it and above it.
+  static const gap = 16.0;
+
+  /// How far above the pointer the box's top is when it fits there.
+  static const lift = 60.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  /// The box's top-left corner for a box of [box] in a chart of [size].
+  Offset place(Size size, Size box) => getPositionForChild(size, box);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final right = at.dx + gap;
+    final left = right + childSize.width > size.width
+        ? at.dx - gap - childSize.width
+        : right;
+    var top = at.dy - lift;
+    if (top + childSize.height > size.height) {
+      // No room below: the box's foot above the pointer.
+      top = at.dy - gap - childSize.height;
+    }
+    double within(double value, double room) =>
+        room <= 0 ? 0 : value.clamp(0.0, room);
+    return Offset(
+      within(left, size.width - childSize.width),
+      within(top, size.height - childSize.height),
+    );
+  }
+
+  @override
+  bool shouldRelayout(HoverBoxLayout oldDelegate) => oldDelegate.at != at;
 }

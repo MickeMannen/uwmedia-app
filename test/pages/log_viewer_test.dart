@@ -7,6 +7,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,10 +16,12 @@ import 'package:uwmedia_app/app/services.dart';
 import 'package:uwmedia_app/app/theme.dart';
 import 'package:uwmedia_app/core/config/config_store.dart';
 import 'package:uwmedia_app/core/config/tank_config.dart';
+import 'package:uwmedia_app/core/pages/log_viewer.dart';
 import 'package:uwmedia_app/core/parsers/registry.dart';
 import 'package:uwmedia_app/engine/dive_cache.dart';
 import 'package:uwmedia_app/engine/log_files.dart';
 import 'package:uwmedia_app/engine/log_index.dart';
+import 'package:uwmedia_app/engine/log_store.dart';
 import 'package:uwmedia_app/pages/log_viewer/dive_charts.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_controller.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_page.dart';
@@ -176,7 +179,20 @@ void main() {
     c.select(1);
     await c.addFiles([p.join(logs.path, 'Second.fit')]);
     expect(c.message, 'Added 0 dives, 1 already in the list.');
+    expect(c.readSummary, c.message);
     expect(c.currentRow, 1);
+
+    // Opened alone: the list is that file's, the dive still selected
+    // (spec §10.278).
+    await c.addFiles([p.join(logs.path, 'Second.fit')], only: true);
+    expect(c.diveCount, 1);
+    expect(c.warnings, isEmpty);
+    expect(c.currentRow, 0);
+    expect(c.selected!.file, 'Second.fit');
+    await c.addFolder(logs.path, only: true);
+    expect(c.diveCount, 3);
+    expect(c.selected!.file, 'Second.fit');
+    c.select(1);
 
     // The table and its filter.
     expect(c.tableHeadings.length, 11);
@@ -285,8 +301,59 @@ void main() {
     expect(c.canMerge, isFalse);
     expect(
       await c.mergeDives(0, false, (_, _) async => 'x'),
-      'Select a Garmin FIT dive that another FIT dive follows within 2 hours',
+      // FIT, UDDF and Subsurface since spec §10.266.
+      'Select a dive that another dive of the same computer and log format '
+      'follows within 2 hours',
     );
+  });
+
+  testWidgets('the depth profile: the no-deco limit and the tanks as lines, '
+      'hidden and shown by their names in the legend (spec §10.278)', (
+    tester,
+  ) async {
+    final samples = <ChartSample>[
+      for (var i = 0; i < 10; i++)
+        (
+          time: i * 60,
+          depth: 10.0 + i,
+          ceiling: 0,
+          readout: const [],
+          ndl: i < 8 ? 3000 - i * 100 : null,
+          pressures: {'Back gas': 200.0 - i * 10, if (i > 2) 'T2': 180.0},
+        ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 600,
+            child: ProfileChart(
+              samples: samples,
+              depthUnit: 'm',
+              showCeiling: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    Text legend(String name) => tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(ValueKey('legend $name')),
+        matching: find.byType(Text),
+      ),
+    );
+    for (final name in ['NDL', 'Back gas', 'T2']) {
+      expect(legend(name).style!.decoration, isNull, reason: name);
+    }
+    await tester.tap(find.byKey(const ValueKey('legend Back gas')));
+    await tester.pump();
+    expect(legend('Back gas').style!.decoration, TextDecoration.lineThrough);
+    expect(legend('T2').style!.decoration, isNull);
+    await tester.tap(find.byKey(const ValueKey('legend Back gas')));
+    await tester.pump();
+    expect(legend('Back gas').style!.decoration, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('on screen: open, select by keys, charts, samples, dialogs', (
@@ -295,6 +362,10 @@ void main() {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    // One log kept in the app (the Dive Logs page's folder).
+    Directory(p.join(tmp.path, logStoreFolder)).createSync();
+    File(p.join(logs.path, 'first.fit'))
+        .copySync(p.join(tmp.path, logStoreFolder, 'first.fit'));
     final dialogs = _Dialogs(logs.path);
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -306,6 +377,7 @@ void main() {
                 capabilities: const Capabilities(desktop: true),
                 config: config,
                 home: tmp.path,
+                dataDir: () => tmp,
               ),
               dialogs: dialogs,
               reader: here,
@@ -313,6 +385,13 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      // The logs kept in the app are the list from the start (spec
+      // §10.278): the one imported here.
+      expect(find.text('DIVES (1)'), findsOneWidget);
+      expect(find.textContaining('first.fit ·'), findsOneWidget);
       await tester.tap(find.text(openLogsLabel));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(MenuItemButton, folderPlaceLabel));
@@ -322,7 +401,12 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.text('DIVES (3)'), findsOneWidget);
-    expect(find.text('Added 3 dives.'), findsOneWidget);
+    // The folder opened is shown alone; how many dives it gave is not
+    // said, nor its files' names or the samples' count (spec §10.278).
+    expect(find.text('Added 3 dives.'), findsNothing);
+    expect(find.textContaining('first.fit, later.FIT'), findsNothing);
+    expect(find.textContaining(' samples'), findsNothing);
+    expect(find.textContaining('friendly name'), findsNothing);
     expect(find.byType(ProfileChart), findsOneWidget);
     // Newest first: the list opens on the latest dive.
     expect(find.textContaining('later.FIT ·'), findsOneWidget);
@@ -337,6 +421,52 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(find.textContaining('first.fit ·'), findsOneWidget);
+
+    // The list is folded by month: one month here, open; its line folds
+    // the dives away and brings them back.
+    final month = find.byWidgetPredicate(
+      (w) => switch (w.key) {
+        ValueKey<String>(:final value) => value.startsWith('month '),
+        _ => false,
+      },
+    );
+    expect(month, findsOneWidget);
+    expect(
+      find.descendant(of: month, matching: find.text('3 dives')),
+      findsOneWidget,
+    );
+    await tester.tap(month);
+    await tester.pumpAndSettle();
+    expect(find.text('Second.fit'), findsNothing);
+    await tester.tap(month);
+    await tester.pumpAndSettle();
+    expect(find.text('Second.fit'), findsOneWidget);
+
+    // The pointer over the depth profile: the sample's readout, gone when
+    // the pointer leaves.
+    final chart = find.byKey(const ValueKey('profile chart'));
+    await tester.ensureVisible(chart);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('profile readout')), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(chart));
+    await tester.pump();
+    final readout = find.byKey(const ValueKey('profile readout'));
+    expect(readout, findsOneWidget);
+    for (final name in ['Time', 'Depth']) {
+      expect(
+        find.descendant(
+          of: readout,
+          matching: find.textContaining(name, findRichText: true),
+        ),
+        findsOneWidget,
+      );
+    }
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    expect(readout, findsNothing);
 
     await tester.tap(find.text('Show'));
     await tester.pumpAndSettle();

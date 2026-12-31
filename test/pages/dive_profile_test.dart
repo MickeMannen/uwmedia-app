@@ -363,6 +363,179 @@ void main() {
     expect(find.textContaining('(auto)'), findsNothing);
   });
 
+  test('the start from the pickers: where they open, what they write', () {
+    final c = controller();
+    // Blank: the pickers open at now.
+    expect(c.startForPicker, naive(2026, 11, 13, 9, 30));
+    c.setStartTime('next week');
+    expect(c.startForPicker, naive(2026, 11, 13, 9, 30));
+    c.setStartTime('2025-04-02 14:05:30');
+    expect(c.startForPicker, naive(2025, 4, 2, 14, 5, 30));
+    c.pickStart(naive(2025, 4, 9, 7, 45));
+    expect(c.startTimeText, '2025-04-09 07:45');
+    expect(c.plan.startTime, naive(2025, 4, 9, 7, 45));
+    expect(c.logErrorText, isEmpty);
+    // A time picker cancelled keeps the seconds that were typed.
+    c.pickStart(naive(2025, 4, 9, 14, 5, 30));
+    expect(c.startTimeText, '2025-04-09 14:05:30');
+    c.dispose();
+  });
+
+  testWidgets('on screen: the start picked, and typed as before', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(
+          body: DiveProfilePage(
+            services: AppServices(
+              capabilities: const Capabilities(desktop: true),
+              config: config,
+              home: '/Users/x',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(
+      TextField,
+      'YYYY-MM-DD HH:MM (blank = now)',
+    );
+    await tester.enterText(field, '2025-04-02 14:05');
+    await tester.pump();
+    // Out of the field, so that it follows the controller again.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('profile start pick')));
+    await tester.pumpAndSettle();
+    // The calendar opens at the typed day; the 9th is picked.
+    expect(find.text('April 2025'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DatePickerDialog),
+        matching: find.text('9'),
+      ),
+    );
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    // The clock opens at the typed time and is taken as it is.
+    expect(find.byType(TimePickerDialog), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(field).controller!.text,
+      '2025-04-09 14:05',
+    );
+    // A time typed still works.
+    await tester.enterText(field, '2025-05-01 08:00');
+    await tester.pump();
+    expect(find.textContaining('Enter the start as'), findsNothing);
+    await tester.enterText(field, 'tomorrow');
+    await tester.pump();
+    expect(find.textContaining('Enter the start as'), findsOneWidget);
+  });
+
+  test('the readout box: beside the pointer, never out of the chart', () {
+    const chart = Size(700, 420);
+    const box = Size(230, 180);
+    Offset place(Offset at) => HoverBoxLayout(at).place(chart, box);
+    // Room everywhere: to the right, 60 px above the pointer.
+    expect(place(const Offset(100, 200)), const Offset(116, 140));
+    // Near the right edge: to the left.
+    expect(place(const Offset(600, 200)), const Offset(354, 140));
+    // Near the foot: the box's foot above the pointer.
+    expect(place(const Offset(100, 400)), const Offset(116, 204));
+    // In a corner at the top: held inside.
+    expect(place(const Offset(690, 5)), const Offset(444, 0));
+    // At the very foot of the right corner.
+    expect(place(const Offset(699, 419)), const Offset(453, 223));
+    // A chart smaller than the box: from its top-left corner.
+    expect(
+      const HoverBoxLayout(Offset(50, 50))
+          .place(const Size(200, 100), const Size(230, 180)),
+      Offset.zero,
+    );
+  });
+
+  testWidgets('on screen: the readout is whole at every point of the chart', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    config.updateSettings({
+      'fields': {
+        'dive_profile_max_depth': 30,
+        'dive_profile_planned_runtime_sec': 2400,
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme(),
+        home: Scaffold(
+          body: DiveProfilePage(
+            services: AppServices(
+              capabilities: const Capabilities(desktop: true),
+              config: config,
+              home: '/Users/x',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final chart = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is ProfilePainter,
+    );
+    final origin = tester.getTopLeft(chart);
+    final scale = tester.getSize(chart).width / canvasWidth;
+    // A waypoint at the scale's deepest, then the dive ended: the profile
+    // runs from the surface down to the foot of the chart and back.
+    final (x, y) = xyOf(600, 30, canvasWidth, canvasHeight, (2400.0, 33.0));
+    await tester.tapAt(origin + Offset(x, y) * scale);
+    await tester.pumpAndSettle();
+    final area = tester.getRect(chart);
+    final box = find.descendant(
+      of: find.byType(CustomSingleChildLayout),
+      matching: find.byType(IgnorePointer),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: area.center);
+    addTearDown(mouse.removePointer);
+    var seen = 0;
+    for (final fx in [0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 0.99]) {
+      for (final fy in [0.01, 0.5, 0.9, 0.99]) {
+        await mouse.moveTo(
+          Offset(area.left + area.width * fx, area.top + area.height * fy),
+        );
+        await tester.pump();
+        if (box.evaluate().isEmpty) {
+          continue;
+        }
+        seen++;
+        final shown = tester.getRect(box.first);
+        expect(
+          area.inflate(0.5).contains(shown.topLeft) &&
+              area.inflate(0.5).contains(shown.bottomRight),
+          isTrue,
+          reason: 'at ($fx, $fy) the box $shown is not inside $area',
+        );
+      }
+    }
+    // The deepest point itself.
+    await mouse.moveTo(origin + Offset(x, y) * scale);
+    await tester.pump();
+    expect(box, findsOneWidget);
+    final deepest = tester.getRect(box.first);
+    expect(deepest.bottom, lessThanOrEqualTo(area.bottom + 0.5));
+    expect(seen, greaterThan(10));
+  });
+
   testWidgets('on screen: a log opened from the imported logs', (tester) async {
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1;

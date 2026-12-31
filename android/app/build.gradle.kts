@@ -58,6 +58,11 @@ android {
 
     buildTypes {
         release {
+            // ONNX Runtime's classes kept as named (proguard-rules.pro).
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName(
                 if (keyPropertiesFile.exists()) "release" else "debug",
             )
@@ -80,4 +85,10 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-common:1.11.1")
+    // Following a subject (spec §10.267, roadmap v0.4.0 L6): VitTrack's
+    // model on ONNX Runtime (MIT).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // The tracker's own steps checked on the computer (VitTrackerStepsTest).
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

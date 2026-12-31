@@ -400,9 +400,14 @@ Future<FolderLogs> _indexFolder(
       entries: const <String, Map<String, dynamic>>{},
     );
   }
+  // Not the hidden files, nor the two logs a merged one stands for
+  // (spec §10.264).
+  final away = mergedAwayIn(folder);
   final all = [
     for (final file in Directory(folder).listSync().whereType<File>())
-      if (!p.basename(file.path).startsWith('.')) file.path,
+      if (!p.basename(file.path).startsWith('.') &&
+          !away.contains(p.basename(file.path)))
+        file.path,
   ];
   final known = index.read();
   final List<String> paths;

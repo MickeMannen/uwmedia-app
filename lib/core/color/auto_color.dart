@@ -86,9 +86,7 @@ class AutoColor {
     return RgbImage(
       image.width,
       image.height,
-      profile.sharpness > 0.0
-          ? unsharp(bytes, image.width, image.height, profile.sharpness)
-          : bytes,
+      profile.finished(bytes, image.width, image.height),
     );
   }
 
@@ -256,6 +254,30 @@ AutoColor autoColorFor(
   List<double> darkenSteps = const [],
   double punchyUnder = autoPunchyUnder,
 }) {
+  if (base.adjusted) {
+    // The Color page's adjustments by hand (spec §10.275) are no part of
+    // what Auto looks at: it chooses for the picture as the profile makes
+    // it, and they go on top of its choice. Otherwise Auto would take a
+    // raised brightness or contrast back as washed out.
+    final choice = autoColorFor(
+      frame,
+      base.unadjusted,
+      fillSlope: fillSlope,
+      fillFloor: fillFloor,
+      vibranceSteps: vibranceSteps,
+      darkenSteps: darkenSteps,
+      punchyUnder: punchyUnder,
+    );
+    return AutoColor(
+      profile: choice.profile.adjustedAs(base),
+      redLeft: choice.redLeft,
+      redFill: choice.redFill,
+      washed: choice.washed,
+      colour: choice.colour,
+      fullFill: choice.fullFill?.adjustedAs(base),
+      asBase: choice.asBase,
+    );
+  }
   final baseEngine = ColorEngine(base);
   final small = baseEngine.reduced(frame);
   final redLeft = redLeftOf(small, baseEngine);

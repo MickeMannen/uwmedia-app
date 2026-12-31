@@ -16,6 +16,7 @@ import 'package:uwmedia_app/pages/color_tuning/color_tuning_page.dart';
 import 'package:uwmedia_app/pages/convertion/convertion_page.dart';
 import 'package:uwmedia_app/pages/dive_logs/dive_logs_page.dart';
 import 'package:uwmedia_app/pages/dive_profile/dive_profile_page.dart';
+import 'package:uwmedia_app/pages/dives/dives_page.dart';
 import 'package:uwmedia_app/pages/log_viewer/log_viewer_page.dart';
 import 'package:uwmedia_app/pages/overlay_designer/overlay_designer_page.dart';
 import 'package:uwmedia_app/pages/overlay_generator/overlay_generator_page.dart';
@@ -33,12 +34,16 @@ class AppPage {
     required this.build,
     this.desktop = true,
     this.mobile = true,
+    this.where,
   });
 
   final String title;
   final IconData icon;
   final bool desktop;
   final bool mobile;
+
+  /// A page only some builds have; null for every build.
+  final bool Function(Capabilities capabilities)? where;
   final Widget Function(AppServices services) build;
 }
 
@@ -134,6 +139,14 @@ final List<AppPage> allPages = [
     mobile: false,
     build: (services) => DiveProfilePage(services: services),
   ),
+  // The phones' view of a dive, the Log Viewer's on a computer
+  // (spec §10.263).
+  AppPage(
+    title: divesTitle,
+    icon: Icons.area_chart_outlined,
+    desktop: false,
+    build: (services) => DivesPage(services: services),
+  ),
   AppPage(
     title: diveLogsTitle,
     icon: Icons.scuba_diving_outlined,
@@ -163,7 +176,9 @@ final List<AppPage> allPages = [
 /// The pages that exist with [capabilities].
 List<AppPage> pagesFor(Capabilities capabilities) => [
   for (final page in allPages)
-    if (capabilities.desktop ? page.desktop : page.mobile) page,
+    if ((capabilities.desktop ? page.desktop : page.mobile) &&
+        (page.where?.call(capabilities) ?? true))
+      page,
 ];
 
 /// The question before the desktop app closes while [running] goes on

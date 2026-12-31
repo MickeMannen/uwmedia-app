@@ -13,7 +13,10 @@ import 'package:uwmedia_app/engine/raw_photo.dart';
 
 void main() {
   late Directory tmp;
-  setUp(() => tmp = Directory.systemTemp.createTempSync('uwmedia_libraw_'));
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('uwmedia_libraw_');
+    libRawGainsForget();
+  });
   tearDown(() {
     rawBalance = true;
     tmp.deleteSync(recursive: true);
@@ -122,6 +125,21 @@ void main() {
         isNotNull,
       );
       expect(asked(), [raw.path]);
+      // The balance looked at above is kept for the file: the whole
+      // size is one development, not a look and then it (spec §10.282).
+      rawBalance = true;
+      expect(
+        await libRawDeveloper(fake.path, workDir: work)(raw.path),
+        isNotNull,
+      );
+      expect(asked(), [raw.path]);
+      // A file changed is looked at again.
+      raw.writeAsStringSync('another raw file');
+      expect(
+        await libRawDeveloper(fake.path, workDir: work)(raw.path),
+        isNotNull,
+      );
+      expect(asked(), ['--half', raw.path]);
     });
   }, skip: Platform.isWindows);
 

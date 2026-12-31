@@ -253,23 +253,32 @@ void main() {
       expect(pythons, contains('\nvivid:\n'));
       expect(pythons, contains('\nsubtle:\n'));
       const limit = '  black_point_max: 0.3\n';
-      final ourDefault = ours.substring(0, ours.indexOf('\nvivid:\n'));
+      // And open water let go (spec §10.271).
+      const openWater = '  gw_open_water: 1.0\n';
+      // And the balance held (spec §10.272).
+      const spread = '  gw_max_spread: 2.0\n';
+      final ourDefault = ours.substring(0, ours.indexOf('\npunchy:\n'));
       expect(limit.allMatches(ourDefault).length, 1);
+      expect(openWater.allMatches(ourDefault).length, 1);
+      expect(spread.allMatches(ourDefault).length, 1);
       expect(pythons, isNot(contains('black_point_max')));
+      expect(pythons, isNot(contains('gw_open_water')));
+      expect(pythons, isNot(contains('gw_max_spread')));
       expect(
-        ourDefault.replaceFirst(limit, ''),
+        ourDefault
+            .replaceFirst(limit, '')
+            .replaceFirst(openWater, '')
+            .replaceFirst(spread, ''),
         pythons.substring(0, pythons.indexOf('\nvivid:\n')),
       );
       // The app's vivid is its own since the owner's choices of
-      // 2026-11-29 (punchy with more vibrance and a falling red fill),
-      // not the Python app's.
+      // 2026-11-29 (punchy with more vibrance), not the Python app's; it
+      // is last in the file since warm came (spec §10.270).
       String block(String text, String from, String to) =>
           text.substring(text.indexOf('\n$from:\n'), text.indexOf('\n$to:\n'));
-      expect(
-        block(ours, 'vivid', 'punchy'),
-        isNot(block(pythons, 'vivid', 'subtle')),
-      );
-      expect(block(ours, 'vivid', 'punchy'), contains('  vibrance: 1.0\n'));
+      final ourVivid = ours.substring(ours.indexOf('\nvivid:\n'));
+      expect(ourVivid, isNot(block(pythons, 'vivid', 'subtle')));
+      expect(ourVivid, contains('  vibrance: 1.0\n'));
       expect(ours, isNot(contains('subtle')));
     });
 

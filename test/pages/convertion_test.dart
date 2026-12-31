@@ -601,6 +601,8 @@ void main() {
           'Resize',
           'Color Tuning',
           'Tag Editor',
+          // Each kept dive with its profile (owner, 2026-12-25; §10.263).
+          'Dives',
           'Dive Logs',
           'Settings',
           'About',
@@ -763,13 +765,23 @@ void main() {
         ),
       );
       expect(find.text(outputPreviewHint), findsOneWidget);
+      // Under each button what is chosen: nothing yet (spec §10.278).
+      expect(find.text(noVideosText), findsOneWidget);
+      expect(find.text(noDestinationText), findsOneWidget);
       // Nothing is typed: the source and the destination are buttons.
       expect(find.byType(TextField), findsNothing);
       // One place each (no Photos here): the buttons open the dialogs.
       await tester.tap(find.text(chooseVideosLabel));
       await tester.pumpAndSettle();
       expect(dialogs.asked, ['video in /Users/diver']);
-      expect(find.text('~/Dives/Reef.mp4'), findsOneWidget);
+      // How many videos, not where they are; the two buttons on one row.
+      expect(find.text('~/Dives/Reef.mp4'), findsNothing);
+      expect(find.text('1 video'), findsOneWidget);
+      expect(find.text(noVideosText), findsNothing);
+      expect(
+        tester.getTopLeft(find.text(chooseVideosLabel)).dy,
+        tester.getTopLeft(find.text(saveToLabel)).dy,
+      );
       expect(find.text('1280x720 (up to 720p)'), findsOneWidget);
       expect(find.text('about 90 MB'), findsOneWidget);
       await tester.tap(find.text(saveToLabel));
